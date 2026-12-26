@@ -124,7 +124,7 @@ def log_parts(inout r: Reading) -> Result<Unit, String> with io, actor_io {
     return Ok();
   }
   let facts = try facts_in(r.parts);
-  let pieces = r.take_pieces(facts);
+  let pieces = try r.take_pieces(facts);
   var out: Bytes = [];
   for piece in pieces {
     let b = pack(piece);
@@ -167,7 +167,7 @@ def program_now(source: Int, o: Options) -> Result<Program, String> with io {
     }
     let piece: Piece = try unpack(slice(c.data, c.at, c.at + n));
     c.at += n;
-    try prog.add_piece(piece, source, o);
+    prog.add_piece(piece, source, o);
   }
   return Ok(prog);
 }

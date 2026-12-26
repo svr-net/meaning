@@ -8,6 +8,9 @@
 //
 // A datasets-server answer (`rows`: FineWeb-Edu's /rows or /filter) is read the same way; its source's text is the texts
 // of its rows, each after a blank line but the first.
+//
+// Once a text has said what a short form stands for, "the Climate Action Fund (CAF)", its facts that name the CAF name the
+// fund, to the end of that text (Shorts): another text's CAF may be something else.
 
 import "std:hash";
 import "std:links";
@@ -37,11 +40,114 @@ struct Reading {
   bases: List<Int>,       // where each starts in its text
   raw: Bytes,             // with rows: bytes of the answer not scanned yet
   texts: Int,             // with rows: the rows read so far
+  shorts: Shorts,         // what the short forms of the text stand for
+}
+
+// What the short forms of the text being read stand for, as far as it has said.
+struct Shorts {
+  starts: List<Int>,                  // where the texts of the rows not read to their end yet start in the source's text
+  known: Map<String, List<Standing>>, // each short form, and what the text says it stands for
+}
+
+struct Standing {
+  at: Int,      // where in the source's text it is said
+  full: End,
+}
+
+// Where the text that holds a place of the source's starts.
+def Shorts.start_of(s: Shorts, at: Int) -> Int {
+  var start = 0;
+  for x in s.starts {
+    if (x <= at) {
+      start = max(start, x);
+    }
+  }
+  return start;
+}
+
+// A name as the sentence at a place means it: what a sentence of its text before there said last that it stands for; else itself.
+// The sentence that says so keeps the name it gives: "an organization called TEALS (Technology Education and Literacy in Schools)".
+def Shorts.meant(s: Shorts, e: End, at: Int) -> End {
+  match (e) {
+    Name(n, _) => {
+      match (get(s.known, one_of(n))) {
+        Some(all) => {
+          let start = s.start_of(at);
+          var said = -1;
+          var out = e;
+          for x in all {
+            if (x.at == at) {
+              return e;
+            }
+            if (x.at >= start && x.at < at && x.at >= said) {
+              said = x.at;
+              out = x.full;
+            }
+          }
+          return out;
+        }
+        None => {}
+      }
+    }
+    _ => {}
+  }
+  return e;
+}
+
+// The facts of the part of the source's text that starts at `base`, the next one after the last given, with what its short forms
+// stand for; the part after it starts at `next`.
+def Shorts.written_out(inout s: Shorts, facts: List<Read>, base: Int, next: Int) -> List<Read> {
+  for f in facts {
+    match (f.stands()) {
+      Some(x) => {
+        let one = Standing(base + int(f.at), x.full);
+        if (has(s.known, x.short)) {
+          s.known[x.short].append(one);
+        } else {
+          s.known[x.short] = [one];
+        }
+      }
+      None => {}
+    }
+  }
+  var out = facts;
+  if (len(s.known) > 0) {
+    for i in 0 .. len(facts) {
+      let f = facts[i];
+      let at = base + int(f.at);
+      let who = s.meant(f.s, at);
+      let whom = s.meant(f.o, at);
+      // what says the two are one stays as it is
+      if (who != whom && (who != f.s || whom != f.o)) {
+        out[i].s = who;
+        out[i].o = whom;
+      }
+    }
+  }
+  // the text that goes on into the next part, and what it said last of each
+  let start = s.start_of(next);
+  s.starts = keep(s.starts, fn(x: Int) => x >= start);
+  var known: Map<String, List<Standing>> = map();
+  for short in keys(s.known) {
+    let all = s.known[short];
+    var last = -1;
+    for i in 0 .. len(all) {
+      if (all[i].at >= start && (last < 0 || all[i].at >= all[last].at)) {
+        last = i;
+      }
+    }
+    if (last >= 0) {
+      known[short] = [all[last]];
+    }
+  }
+  s.known = known;
+  return out;
 }
 
 // A reading whose facts go into source number `source` of the program they are added to (its number of sources so far).
 def Reading.start(source: Int) -> Reading {
-  return Reading(source: source, sha: Sha1.start(), pending: [], base: 0, parts: [], bases: [], raw: [], texts: 0);
+  return Reading(source: source, sha: Sha1.start(), pending: [], base: 0, parts: [], bases: [], raw: [], texts: 0,
+                 shorts: Shorts([], map()));
 }
 
 // Where to end a part that starts at `from` and may run to `to` (not included): after the last line end in its second
@@ -95,10 +201,10 @@ def Reading.cut(inout r: Reading, max_segment: Int, last: Bool) {
   }
 }
 
-// A part read: where it starts in its source's text, and the facts the reader gave for it (packed: List<Read>).
+// A part read: where it starts in its source's text, and the facts the reader gave for it, its short forms written out.
 struct Piece {
   base: Int,
-  facts: Bytes,
+  facts: List<Read>,
 }
 
 // The facts of each part of a text (packed: List<Read>), the parts read together (on every thread: `par_collect`).
@@ -107,34 +213,36 @@ def facts_of(g: LinkReader, parts: List<String>) -> List<Bytes> {
 }
 
 // The parts cut so far with the facts read in them (facts_of), in the order of the text; the reading lets them go.
-def Reading.take_pieces(inout r: Reading, facts: List<Bytes>) -> List<Piece> {
+def Reading.take_pieces(inout r: Reading, facts: List<Bytes>) -> Result<List<Piece>, String> {
   var out: List<Piece> = [];
   for i in 0 .. len(facts) {
-    out.append(Piece(r.bases[i], facts[i]));
+    let next = match (i + 1 < len(facts)) { true => r.bases[i + 1], false => r.base, };
+    let base = r.bases[i];
+    let read: List<Read> = try unpack(facts[i]);
+    let said = r.shorts.written_out(read, base, next);
+    out.append(Piece(base, said));
   }
   r.parts = [];
   r.bases = [];
-  return out;
+  return Ok(out);
 }
 
 // A part's facts added to the program, in source `source`; past twice the facts memory holds (`track_max`) the program
 // keeps the first of them in its order (Program.bound), checked after every part, so that what is kept does not depend on
 // how the parts were grouped for reading.
-def Program.add_piece(inout p: Program, piece: Piece, source: Int, o: Options) -> Result<Unit, String> {
-  let facts: List<Read> = try unpack(piece.facts);
-  for f in facts {
+def Program.add_piece(inout p: Program, piece: Piece, source: Int, o: Options) {
+  for f in piece.facts {
     p.add(f, source, piece.base);
   }
   p.parts += 1;
   p.bound(o.track_max);
-  return Ok();
 }
 
 // The facts of the parts cut so far added to the program.
 def Reading.add_facts(inout r: Reading, inout p: Program, facts: List<Bytes>, o: Options) -> Result<Unit, String> {
-  let pieces = r.take_pieces(facts);
+  let pieces = try r.take_pieces(facts);
   for piece in pieces {
-    try p.add_piece(piece, r.source, o);
+    p.add_piece(piece, r.source, o);
   }
   return Ok();
 }
@@ -173,6 +281,7 @@ def Reading.feed(inout r: Reading, data: Bytes, last: Bool, o: Options) -> Resul
     for b in bytes(t) {
       piece.append(b);
     }
+    r.shorts.starts.append(r.base + len(r.pending) + len(piece) - len(t));
     r.take(piece, o);
     r.texts += 1;
   }

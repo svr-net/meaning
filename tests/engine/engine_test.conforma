@@ -139,6 +139,12 @@ def read_lines(g: LinkReader, text: String) -> Result<List<String>, String> {
   return Ok(out);
 }
 
+// Whether no line reads so, with the mark of what is said of only some (D) or without it.
+def lacks(lines: List<String>, line: String) -> Bool {
+  let f = split(line, " | ");
+  return !any([f[1], "D " + f[1], f[1] + " D", "D " + f[1] + " D"], fn(path: String) => contains(lines, join([f[0], path, f[2], f[3]], " | ")));
+}
+
 def end_name(e: End) -> String {
   match (e) {
     Name(n, k) => {
@@ -405,6 +411,41 @@ def check_one_stem(g: LinkReader) -> Result<Unit, String> with actor_io {
   return Ok();
 }
 
+// What is said of only some of a kind says nothing of the kind.
+def check_some(g: LinkReader) -> Result<Unit, String> with actor_io {
+  let few = try read_lines(g, "Some cats and dogs eat fish. Not all birds eat fish. People who have diabetes need insulin. Most of the students passed the exam. " +
+                              "A number of cows eat grass. In Finland there are many lakes. The town was built by some monks.");
+  check("reader: what a verb says of some is marked so, each of a list too", contains(few, "cat | D S O | eat | fish") &&
+        contains(few, "dog | D S O | eat | fish") && contains(few, "bird | D S O | not eat | fish") && contains(few, "person | D B O | have | diabetes") &&
+        contains(few, "person | D S O | need | insulin") && contains(few, "student | D S O | pass | exam") && contains(few, "cow | D S O | eat | grass") &&
+        contains(few, "lake | D SI PF J | be in | Finland*") && contains(few, "town | D S P MV J D | be built by | monk"), str(few));
+  let all = try read_lines(g, "Cats eat fish. No cats eat grass. Every dog eats meat. All cows eat grass. Marie Curie discovered radium. Dogs do not eat grass. " +
+                              "Dogs do not eat food that is spoiled. Cholera is caused by bacteria.");
+  check("reader: what it says of all is not, and a denial is of what it denies", contains(all, "cat | S O | eat | fish") && contains(all, "cat | S O | not eat | grass") &&
+        contains(all, "dog | S O | eat | meat") && contains(all, "cow | S O | eat | grass") && contains(all, "Marie Curie* | S O | discover | radium") &&
+        contains(all, "dog | S I O | not eat | grass") && contains(all, "dog | S I O D | not eat | food") && contains(all, "cholera | S P MV J | be caused by | bacteria"), str(all));
+  let in_doubt = try read_lines(g, "31 states had rates between 20% and 24%, and four states had rates at or above 25%.");
+  check("reader: where readings differ, what all of them say is of some", contains(in_doubt, "state | D S O | have | rate") &&
+        !contains(in_doubt, "state | S O | have | rate"), str(in_doubt));
+  let o = Options.standard();
+  let told = try read_text(g, "Some cats eat fish. Cats do not eat fish. Dogs eat meat. Dogs do not eat meat that is spoiled. Dogs eat grass. Dogs do not eat grass. " +
+                              "The sample was 25 degrees. The sample was 30 degrees. Not all mammals are pets. Poodles are pets. Pets are mammals.", o);
+  let against = findings_in(told, 20);
+  check("findings: what some do or is not done to some opposes nothing", contains_text(against, "contradiction\tdog eat grass\t") &&
+        !contains_text(against, "cat") && !contains_text(against, "meat") && !contains_text(against, "sample") && !contains_text(against, "pet"), against);
+  let cat = try ask_text(told, compile_program(told), "cat", 20);
+  check("ask: some is told as some, on a line of its own", contains_text(cat, "    some cat eat fish\t") && contains_text(cat, "\n    cat not eat fish\t"), cat);
+  let eats = try found_text(told, compile_program(told), "?", "eats", "fish", 20);
+  check("find: some that do are found by what they do", contains_text(eats, "  stated\n    some cat eat fish\t") && contains_text(eats, "  denied\n    cat not eat fish\t"), eats);
+  let ran = expand(told, compile_program(told));
+  let by_some = keep(entries_tagged("D"), fn(e: String) => has(ran.wordings, e));
+  check("links: what is said of some is tagged so, in the sphere of what is done", len(by_some) > 0 &&
+        !any(by_some, fn(e: String) => !told.kinds[ran.wordings[e].rel].of_few() && !told.kinds[ran.wordings[e].rel].to_few()) &&
+        grade(Meaning, "d " + Kind("S O", "eat").doing().words) > 0, str(by_some));
+  renew(Meaning);
+  return Ok();
+}
+
 // find: the facts that say a doing between two ends.
 def check_find(voices: Program) -> Result<Unit, String> with actor_io {
   let who = try found_text(voices, compile_program(voices), "?", "causes", "infection", 20);
@@ -536,9 +577,9 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   check("reader: a year is the verb's, not the name's before it", contains(once, "Marie Curie* | S P MV IN | be born in | 1867") &&
         contains(once, "Marie Curie* | S P MV J | be born in | Warsaw*") && len(once) == 2, str(once));
   let clause = try read_lines(g, "The virus that causes the disease was found in Africa.");
-  check("reader: \"that\" stands for the noun before it", contains(clause, "virus | B O | cause | disease"), str(clause));
+  check("reader: \"that\" stands for the noun before it", contains(clause, "virus | D B O | cause | disease"), str(clause));
   let several = try read_lines(g, "The program was created by them and the teachers.");
-  check("reader: a pronoun names nothing", several == ["program | S P MV J | be created by | teacher"], str(several));
+  check("reader: a pronoun names nothing", several == ["program | D S P MV J D | be created by | teacher"], str(several));
   let short = try read_lines(g, "Whales aren't fish. Cats don’t eat grass. Tom’s a doctor.");
   check("reader: a verb with \"not\" written into it, or cut short, by either apostrophe",
         short == ["whale | S O | not be | fish", "cat | S I O | not eat | grass", "Tom* | S O | be | doctor"], str(short));
@@ -550,49 +591,49 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
         contains(fund, "Climate Action Fund* | S O | support | farmer") && len(fund) == 2, str(fund));
   let grown = try read_lines(g, "Farmers grow the wheat and the grapes of the valley. The museum shows the type and quantity of grain.");
   check("reader: what follows a list is said of the last item alone where that has a determiner, else of each",
-        contains(grown, "grape | M J | of | valley") && !contains(grown, "wheat | M J | of | valley") &&
+        contains(grown, "grape | M J | of | valley") && lacks(grown, "wheat | M J | of | valley") &&
         contains(grown, "type | M J | of | grain") && contains(grown, "quantity | M J | of | grain"), str(grown));
   let sorts = try read_lines(g, "The country has roads, and features such as hills and lakes.");
   check("reader: \"such as\" says the sorts of the noun before it alone", contains(sorts, "feature | M J | such as | hill") &&
-        contains(sorts, "feature | M J | such as | lake") && !contains(sorts, "road | M J | such as | hill"), str(sorts));
+        contains(sorts, "feature | M J | such as | lake") && lacks(sorts, "road | M J | such as | hill"), str(sorts));
   let crops = try read_lines(g, "Farmers feared the storms, floods and drought, a danger to crops. Mercury, not the Moon, is a planet.");
   check("reader: one thing after a list is the last item's other name, and after \"not\" it is none",
-        contains(crops, "drought | D MX | be | danger") && !contains(crops, "storm | MX | be | danger") &&
-        !contains(crops, "Moon* | MX | be | mercury"), str(crops));
+        contains(crops, "drought | D MX | be | danger") && lacks(crops, "storm | MX | be | danger") &&
+        lacks(crops, "Moon* | MX | be | mercury"), str(crops));
   let north = try read_lines(g, "In the north, Arab culture dominates. Paul bought the house Anna owned.");
   check("reader: a clause takes a name out of it only where it follows a common noun", contains(north, "Anna* | S B | own | house") &&
-        !contains(north, "culture | S B | dominate | Arab*"), str(north));
+        lacks(north, "culture | S B | dominate | Arab*"), str(north));
   let lived = try read_lines(g, "The house that Jack lived in was old. The drugs, which doctors had prescribed, cause pain.");
   check("reader: what a clause after \"that\" or \"which\" takes from it is the noun before",
         contains(lived, "Jack* | S MV B | live in | house") && contains(lived, "doctor | S PP B | prescribe | drug") &&
-        contains(lived, "drug | S O | cause | pain"), str(lived));
+        contains(lived, "drug | D S O | cause | pain"), str(lived));
   let died = try read_lines(g, "Rome, where Caesar died, is old. The rate at which the system grows is high.");
   check("reader: where and in which something happens", contains(died, "Caesar* | S CV | die where | Rome*") &&
-        contains(died, "system | S CV | grow at | rate"), str(died));
+        contains(died, "system | D S CV | grow at | rate"), str(died));
   let eating = try read_lines(g, "Eating fruit reduces the risk of cancer.");
   check("reader: an activity that is the subject is named with what it is done to",
         contains(eating, "eating fruit | S O | reduce | risk"), str(eating));
   let three = try read_lines(g, "The recipe needs three things: flour, sugar and butter. Quincy likes whales: two new teachers.");
   check("reader: a list after a colon says the sorts of the noun before it, one noun does not",
         contains(three, "thing | M J | include | flour") && contains(three, "thing | M J | include | butter") &&
-        !contains(three, "whale | M J | include | new teacher"), str(three));
+        lacks(three, "whale | M J | include | new teacher"), str(three));
   let law = try read_lines(g, "The law requires companies to publish reports. The report calls on governments to introduce a tax.");
   check("reader: what someone is bidden to do is said of them", contains(law, "company | O TO O | be required to publish | report") &&
         contains(law, "government | O TO O | be called on to introduce | tax") &&
-        !contains(law, "law | S TO O | require to publish | report"), str(law));
+        lacks(law, "law | S TO O | require to publish | report"), str(law));
   let juba = try read_lines(g, "The accumulation of plaques in the brains of patients is slow. The parts include Judea (Israel).");
   check("reader: what may hang from several nouns hangs from the nearest, and a bracket from the noun before it",
-        contains(juba, "plaque | M J | in | brain") && !contains(juba, "accumulation | M J | in | brain") &&
+        contains(juba, "plaque | M J | in | brain") && lacks(juba, "accumulation | M J | in | brain") &&
         contains(juba, "Judea* | MX | be | Israel*"), str(juba));
   let ash = try read_lines(g, "Doctors found a layer of ash in Mongolia. The guide describes a week of exercise that causes rapid breathing.");
   check("reader: a preposition right after a noun is the noun's, and a clause after \"that\" is of the nearest noun",
-        contains(ash, "ash | M J | in | Mongolia*") && !contains(ash, "layer | M J | in | Mongolia*") &&
-        contains(ash, "exercise | B O | cause | rapid breathing") && !contains(ash, "week | B O | cause | rapid breathing"), str(ash));
+        contains(ash, "ash | M J | in | Mongolia*") && lacks(ash, "layer | M J | in | Mongolia*") &&
+        contains(ash, "exercise | D B O | cause | rapid breathing") && lacks(ash, "week | B O | cause | rapid breathing"), str(ash));
   let visits = try read_lines(g, "The nurse keeps a record of visits after lunch. The company moved the head of the office to Berlin. The museum shows a set of drawings in this way.");
   check("reader: a preposition that one linkage joins to the verb and to the noun before it is said of both",
-        contains(visits, "nurse | S MV J | keep after | lunch") && contains(visits, "visit | M J | after | lunch") &&
-        contains(visits, "company | S MV J | move to | Berlin*") && contains(visits, "museum | S MV J | show in | way") &&
-        contains(visits, "record | M J | of | visit") && !contains(visits, "record | M J | after | lunch"), str(visits));
+        contains(visits, "nurse | D S MV J | keep after | lunch") && contains(visits, "visit | M J | after | lunch") &&
+        contains(visits, "company | D S MV J | move to | Berlin*") && contains(visits, "museum | D S MV J | show in | way") &&
+        contains(visits, "record | M J | of | visit") && lacks(visits, "record | M J | after | lunch"), str(visits));
   let homes = try read_lines(g, "California was constructing only about 100,000 new homes per year.");
   check("reader: \"was\" before an \"-ing\" is its verb's", contains(homes, "California* | S P O | construct | new home"), str(homes));
   let job = try read_lines(g, "A clear job analysis is important for the company. The wolf (Canis lupus) lives in packs.");
@@ -601,22 +642,22 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
         contains(job, "wolf | D MX | be | Canis lupus"), str(job));
   let unlisted = try read_lines(g, "The dog has lupus. They study the major religions of the world, including Islam and Buddhism.");
   check("reader: a word the dictionary does not list is a noun where it is linked as one; a list of sorts is of the many, not of the one",
-        contains(unlisted, "dog | S O | have | lupus") && contains(unlisted, "major religion | MX J | include | Islam*") &&
-        contains(unlisted, "major religion | MX J | include | Buddhism*") && !contains(unlisted, "world | MX J | include | Islam*"),
+        contains(unlisted, "dog | D S O | have | lupus") && contains(unlisted, "major religion | MX J | include | Islam*") &&
+        contains(unlisted, "major religion | MX J | include | Buddhism*") && lacks(unlisted, "world | MX J | include | Islam*"),
         str(unlisted));
   let near = try read_lines(g, "The dog chased a cat in the park on a hill. The house is near the bridge over the river of the town.");
   check("reader: of readings that cost the same the one whose links are the shortest: each preposition with the nearest word",
-        contains(near, "park | M J | on | hill") && !contains(near, "cat | M J | on | hill") &&
+        contains(near, "park | M J | on | hill") && lacks(near, "cat | M J | on | hill") &&
         contains(near, "bridge | M J | over | river") && contains(near, "river | M J | of | town") &&
-        !contains(near, "bridge | M J | of | town"), str(near));
+        lacks(near, "bridge | M J | of | town"), str(near));
   let quoted = try read_lines(g, "The “Treaty of Paris” ended the war. He visited the \"old town\" of Lagos. The dog's owner likes the dogs' food.");
   check("reader: quotation marks join nothing and an apostrophe stays", contains(quoted, "Treaty of Paris* | S O | end | war") &&
-        contains(quoted, "old town | M J | of | Lagos*") && contains(quoted, "owner | YS | 's | dog") && contains(quoted, "owner | S O | like | food"),
+        contains(quoted, "old town | M J | of | Lagos*") && contains(quoted, "owner | YS | 's | dog") && contains(quoted, "owner | D S O | like | food"),
         str(quoted));
   let bracket = try read_lines(g, "Iodine prevents goitre (thyroid enlargement). The museum (the building was once a bank) displays coins. Homer (Odyssey 9.1) praised wine.");
   check("reader: what brackets hold is read by itself, a name in them is what the name before it is, and a place to look up none",
         contains(bracket, "goitre | D MX | be | thyroid enlargement") && contains(bracket, "iodine | S O | prevent | goitre") &&
-        contains(bracket, "building | D S O | be | bank") && contains(bracket, "museum | S O | display | coin") &&
+        contains(bracket, "building | D S O | be | bank") && contains(bracket, "museum | D S O | display | coin") &&
         contains(bracket, "Homer* | S O | praise | wine") && len(bracket) == 5, str(bracket));
   let placed = try read_facts(g, "Iodine helps. The museum (the building was once a bank) displays coins.");
   var places: List<Int> = [];
@@ -626,7 +667,7 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   sort(inout places);
   check("reader: what brackets hold is placed where it is written", places == [14, 26], str(places));
   let plan = try read_lines(g, "The company made an effort to reform customs. Darwin published the first theory of evolution.");
-  check("reader: what a noun is to do; \"first\" is a part of the name", contains(plan, "effort | TO O | to reform | custom") &&
+  check("reader: what a noun is to do; \"first\" is a part of the name", contains(plan, "effort | D TO O | to reform | custom") &&
         contains(plan, "first theory | M J | of | evolution"), str(plan));
   let nor = try read_lines(g, "Neither Anna nor Peter likes fish. The committee elected Anna president. Mount Everest is taller than K2.");
   check("reader: \"nor\" denies each, what one is elected, and what is compared", contains(nor, "Anna* | S O | not like | fish") &&
@@ -634,7 +675,7 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
         contains(nor, "Mount Everest* | S P MV J | be taller than | K2*"), str(nor));
   let cleft = try read_lines(g, "It was Fleming who discovered penicillin. What the company sells is furniture. In Finland there are many lakes.");
   check("reader: \"it was\", \"what\" and \"there are\" stand for what they are said to be", contains(cleft, "Fleming* | B O | discover | penicillin") &&
-        contains(cleft, "company | S B | sell | furniture") && contains(cleft, "lake | SI PF J | be in | Finland*"), str(cleft));
+        contains(cleft, "company | D S B | sell | furniture") && contains(cleft, "lake | D SI PF J | be in | Finland*"), str(cleft));
   let both = try read_lines(g, "Bees as well as butterflies pollinate flowers. Maria visited Rome and Paris.");
   check("reader: \"as well as\" and \"and\" between proper names make a list", contains(both, "bee | S O | pollinate | flower") &&
         contains(both, "butterfly | S O | pollinate | flower") && contains(both, "Maria* | S O | visit | Rome*") &&
@@ -642,45 +683,45 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   let upward = try read_lines(g, "Music can change the nature of routine tasks, facilitating new connections. Governments can influence growth through policies that help people exercise their rights, thus expanding the choices.");
   check("reader: what an \"-ing\" after a comma says goes back up to the clause, out of one that hangs from a noun",
         contains(upward, "music | MV O | facilitate | new connection") &&
-        !contains(upward, "routine task | MX O | facilitate | new connection") &&
-        contains(upward, "government | MV O | expand | choice") && !contains(upward, "person | MV O | expand | choice"), str(upward));
+        lacks(upward, "routine task | MX O | facilitate | new connection") &&
+        contains(upward, "government | MV O | expand | choice") && lacks(upward, "person | MV O | expand | choice"), str(upward));
   let opened = try read_lines(g, "The village fights drought by creating artificial glaciers. After forcing the army from the north, the separatists seized Timbuktu. The vaccine prevents disease without causing inflammation.");
   check("reader: a clause a preposition opens without a subject is said of who does what it hangs from, denied after \"without\"",
-        contains(opened, "village | M O | create | artificial glacier") && contains(opened, "separatist | M O | force | army") &&
-        contains(opened, "vaccine | M O | not cause | inflammation"), str(opened));
+        contains(opened, "village | D M O | create | artificial glacier") && contains(opened, "separatist | D M O | force | army") &&
+        contains(opened, "vaccine | D M O | not cause | inflammation"), str(opened));
   let unsaid = try read_lines(g, "The wall was built by laying bricks. The law keeps people from selling fireworks. Engineers design processes for cleaning water. By mixing solvents, results can be improved.");
   check("reader: of nobody when the verb is said of what it is done to, or when the preposition is the verb's",
-        !contains(unsaid, "wall | M O | lay | brick") && !contains(unsaid, "law | M O | sell | firework") &&
-        !contains(unsaid, "person | M O | sell | firework") && !contains(unsaid, "engineer | M O | clean | water") &&
-        !contains(unsaid, "result | M O | mix | solvent"), str(unsaid));
+        lacks(unsaid, "wall | M O | lay | brick") && lacks(unsaid, "law | M O | sell | firework") &&
+        lacks(unsaid, "person | M O | sell | firework") && lacks(unsaid, "engineer | M O | clean | water") &&
+        lacks(unsaid, "result | M O | mix | solvent"), str(unsaid));
   let none = try read_lines(g, "Dogs are no longer wolves. Cats are by no means dogs. The company in no way supports the plan. None of the farmers sell cars. No village sells cars. A longer arm has a longer reach.");
   check("reader: \"no longer\", \"by no means\", \"in no way\", \"none of\" and \"no\" before the subject deny",
         contains(none, "dog | S O | not be | wolf") && contains(none, "cat | S O | not be | dog") &&
-        contains(none, "company | S O | not support | plan") && contains(none, "farmer | S O | not sell | car") &&
+        contains(none, "company | D S O D | not support | plan") && contains(none, "farmer | D S O | not sell | car") &&
         contains(none, "village | S O | not sell | car") && contains(none, "longer arm | S O | have | longer reach"), str(none));
   let ahead = try read_lines(g, "Shackleton died before reaching Rome. Anna sold the car rather than selling the house.");
-  check("reader: what a clause after \"before\" or \"than\" says need not have come about", !contains(ahead, "Shackleton* | M O | reach | Rome*") &&
-        contains(ahead, "Anna* | S O | sell | car") && !contains(ahead, "Anna* | M O | sell | house"), str(ahead));
+  check("reader: what a clause after \"before\" or \"than\" says need not have come about", lacks(ahead, "Shackleton* | M O | reach | Rome*") &&
+        contains(ahead, "Anna* | S O | sell | car") && lacks(ahead, "Anna* | M O | sell | house"), str(ahead));
   let kinds_of_dash = try read_lines(g, "In our reign (1952 - ....) the Duke, her husband, has improved the gardens – redesigning the borders and adding a water garden.");
   check("reader: a dash closes what one of its own kind opens", contains(kinds_of_dash, "Duke* | S PP O | improve | garden") &&
         contains(kinds_of_dash, "Duke* | MX | be | husband") && !contains_text(str(kinds_of_dash), "\"1952"), str(kinds_of_dash));
   let but = try read_lines(g, "A whale is not a fish but a mammal.");
   check("reader: \"not a fish but a mammal\" denies the first alone", contains(but, "whale | S O | not be | fish") &&
-        !contains(but, "whale | S O | be | fish") && contains(but, "whale | S O | be | mammal"), str(but));
+        lacks(but, "whale | S O | be | fish") && contains(but, "whale | S O | be | mammal"), str(but));
   let nobody = try read_lines(g, "It swallows other storms that wander too close, adding their energy to its own. The town, built by Romans, is old.");
   check("reader: up to \"it\", which names nothing; what was done to a noun stays with it",
-        !contains(nobody, "storm | MV O | add | energy") && !contains(nobody, "other storm | MV O | add | energy") &&
-        contains(nobody, "town | MX MV J | be built by | Romans*"), str(nobody));
+        lacks(nobody, "storm | MV O | add | energy") && lacks(nobody, "other storm | MV O | add | energy") &&
+        contains(nobody, "town | D MX MV J | be built by | Romans*"), str(nobody));
   let bricks = try read_lines(g, "The wall was built using bricks. The city may show the radius using cheap materials.");
-  check("reader: \"using\" says how something is done", contains(bricks, "wall | S P MV O | be built using | brick") &&
-        contains(bricks, "city | S I MV O | may may show using | cheap material") &&
-        !contains(bricks, "radius | M O | use | cheap material"), str(bricks));
+  check("reader: \"using\" says how something is done", contains(bricks, "wall | D S P MV O | be built using | brick") &&
+        contains(bricks, "city | D S I MV O | may may show using | cheap material") &&
+        lacks(bricks, "radius | M O | use | cheap material"), str(bricks));
   let dashes = try read_lines(g, "Mayim Hayyim—living waters—is an old association. The company owes one of its successes - a tax on drinking water - to Kromko.");
   check("reader: what stands between two dashes is a level of its own", contains(dashes, "Mayim Hayyim* | S O | be | old association") &&
-        contains(dashes, "company | S MV J | owe to | Kromko*") && !contains(dashes, "drinking water | M J | to | Kromko*"), str(dashes));
+        contains(dashes, "company | D S MV J | owe to | Kromko*") && lacks(dashes, "drinking water | M J | to | Kromko*"), str(dashes));
   let items = try read_lines(g, "Check the blade. - The guard holds the sword. • The room has a wall.");
-  check("reader: an item of a list is a sentence of its own", contains(items, "guard | S O | hold | sword") &&
-        contains(items, "room | S O | have | wall"), str(items));
+  check("reader: an item of a list is a sentence of its own", contains(items, "guard | D S O | hold | sword") &&
+        contains(items, "room | D S O | have | wall"), str(items));
   let general = try read_lines(g, "A poodle is a dog. Detectors are devices. Copper, zinc and other minerals are useful. A whale isn't a fish.");
   check("reader: what is said of a kind says it of all of that kind", contains(general, "poodle | S O | be | dog") &&
         contains(general, "detector | S O | be | device") && contains(general, "zinc | SJ | be | mineral") &&
@@ -702,10 +743,10 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   check("reader: a role is one in a list too, and \"this\" before an adjective is of one thing", contains(roles, "coin | D SJ | be | piece") &&
         contains(roles, "oxygen | SJ | be | gas") && contains(roles, "simple lever | D S O | be | tool"), str(roles));
   let endings = try read_lines(g, "A wolf bites the wire. The nurse tapes the wound. The crew passes the bridge. The judge raises the tax. The man goes to Rome. The states agreed to the treaty. The farmer seeds the field. Prices ranging from ten to twenty cents surprised the farmers. The company founded the town.");
-  check("reader: a verb by its base, whatever its ending", contains(endings, "wolf | S O | bite | wire") && contains(endings, "nurse | S O | tape | wound") &&
-        contains(endings, "crew | S O | pass | bridge") && contains(endings, "judge | S O | raise | tax") &&
-        contains(endings, "man | S MV J | go to | Rome*") && contains(endings, "state | S MV J | agree to | treaty") &&
-        contains(endings, "farmer | S O | seed | field") && contains(endings, "company | S O | found | town") && !contains_text(join(endings, "\n"), "| rang "), str(endings));
+  check("reader: a verb by its base, whatever its ending", contains(endings, "wolf | S O | bite | wire") && contains(endings, "nurse | D S O | tape | wound") &&
+        contains(endings, "crew | D S O | pass | bridge") && contains(endings, "judge | D S O | raise | tax") &&
+        contains(endings, "man | D S MV J | go to | Rome*") && contains(endings, "state | D S MV J | agree to | treaty") &&
+        contains(endings, "farmer | D S O | seed | field") && contains(endings, "company | D S O | found | town") && !contains_text(join(endings, "\n"), "| rang "), str(endings));
   let dotted = try read_lines(g, "Dog....is a sign of the Dog. The dog is an animal.");
   check("reader: a name has a letter or a digit", !contains_text(join(dotted, "\n"), "...") && contains(dotted, "dog | D S O | be | animal"),
         str(dotted));
@@ -718,6 +759,8 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
     offsets.append(int(r.at));
   }
   check("reader: a fact is placed at its sentence", offsets == [0, 19], str(offsets));
+
+  try check_some(g);
 
   // ---- a program read from a text
   let p0 = try read_text(g, WORLD, o);
@@ -765,6 +808,48 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   let rsrc = try rr.finish(inout rp, g, rows);
   let joined = "A poodle is a dog.\nIt \"barks\".\n\nA dog is a mammal. \u{C9}cole";
   check("rows: the source is the rows' texts", rsrc.sha1 == sha1(bytes(joined)) && rp.sources == [rsrc] && rr.texts == 2, str(rr.texts) + " texts");
+  // ---- short forms: what each stands for, from where a text says so to its end
+  let fund_text = "The Climate Action Fund (CAF) supports farmers. The CAF was founded in 1990. " + WORLD + " CAF opposes tariffs.";
+  let funds = try read_text(g, fund_text, o);
+  check("short forms: after a text says what one stands for, its facts name that", contains(lines_of(funds), "Climate Action Fund be CAF") &&
+        contains(lines_of(funds), "Climate Action Fund be founded in 1990") && contains(lines_of(funds), "Climate Action Fund oppose tariff") &&
+        !contains(lines_of(funds), "CAF oppose tariff"), str(lines_of(funds)));
+  var cut = o;
+  cut.max_segment = 120;
+  let in_parts = try read_text(g, fund_text, cut);
+  check("short forms: from one part of a text to the next", in_parts.parts > 3 && lines_of(in_parts) == lines_of(funds), str(lines_of(in_parts)));
+  let two_texts = "{\"rows\":[{\"row\":{\"text\":\"CAF buys coal. The Climate Action Fund (CAF) supports farmers. CAF opposes tariffs.\"}}," +
+                  "{\"row\":{\"text\":\"CAF trains pilots.\"}},{\"row\":{\"text\":\"The Canadian Armed Forces (CAF) use ships. The CAF needs sailors.\"}}]}";
+  let bounds: List<Int> = [65536, 60];
+  for bound in bounds {
+    var each = rows;
+    each.max_segment = bound;
+    let forms = lines_of(try read_text(g, two_texts, each));
+    check("short forms: each text says for itself, from there on, in parts of " + str(bound), contains(forms, "CAF buy coal") &&
+          contains(forms, "Climate Action Fund oppose tariff") && contains(forms, "CAF train pilot") &&
+          contains(forms, "Canadian Armed Forces need sailor"), str(forms));
+  }
+  let plural = try read_lines(g, "Non-governmental organizations (NGOs) help refugees.");
+  check("short forms: of one thing", contains(plural, "NGO* | MX | be | non-governmental organization"), str(plural));
+  let own_words = lines_of(try read_text(g, "TEALS (Technology Education and Literacy in Schools) trains teachers. TEALS needs money.", o));
+  check("short forms: the sentence that gives one keeps the name it uses", contains(own_words, "TEALS train teacher") &&
+        contains(own_words, "Technology Education and Literacy in Schools need money"), str(own_words));
+  let one_text = try read_text(g, "TEALS (Technology Education and Literacy in Schools) trains teachers. TEALS needs money.", o);
+  let long_name = try ask_text(one_text, compile_program(one_text), "Technology Education and Literacy in Schools", 20);
+  check("ask: a name asks for its short form too", contains_text(long_name, "TEALS train teacher") &&
+        contains_text(long_name, "Technology Education and Literacy in Schools need money"), long_name);
+  let two_things = try read_text(g, "The Climate Action Fund (CAF) helps farmers. The Canadian Armed Forces (CAF) use ships. The CAF needs sailors.", o);
+  let of_two = compile_program(two_things);
+  check("short forms: one given twice stands for the last, and is asked for by neither name", contains(lines_of(two_things), "Canadian Armed Forces be CAF") &&
+        contains(lines_of(two_things), "Canadian Armed Forces need sailor") && len(of_two.full) == 1 && len(of_two.short) == 0, str(lines_of(two_things)));
+  let caf = try ask_text(funds, compile_program(funds), "CAF", 20);
+  check("ask: a short form asks for what it stands for", contains_text(caf, "\nClimate Action Fund (individual)\n") &&
+        contains_text(caf, "Climate Action Fund oppose tariff"), caf);
+  let who_opposes = try found_text(funds, compile_program(funds), "CAF", "opposes", "?", 20);
+  check("find: by a short form", contains_text(who_opposes, "  stated\n    Climate Action Fund oppose tariff\t"), who_opposes);
+  check("short forms: by the letters of the words", is_short_for("CAF", "Climate Action Fund") && is_short_for("CDC", "Centers for Disease Control and Prevention") &&
+        !is_short_for("CAF", "Canadian Force Academy") && !is_short_for("Bach", "Big and calm house"), "");
+
   check("rows: facts", contains(lines_of(rp), "dog be mammal") && contains(lines_of(rp), "poodle be dog"), str(lines_of(rp)));
 
   // ---- the facts the rest is checked on

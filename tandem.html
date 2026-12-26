@@ -88,13 +88,13 @@ footer{color:var(--soft);font-size:14px;background:var(--deep)}
 <h2>Nine tenths of reading is Conforma's link grammar</h2>
 <div class="times">
 <div class="time"><h3>Reading 400 KB of web text, one thread</h3>
-<div class="bar" role="img" aria-label="Conforma links the words 90.4 percent, Meaning takes the facts 9.5 percent, Meaning makes the text ready 0.1 percent"><span class="bc" style="flex:90.4">90.4%</span><span class="bm" style="flex:9.6;padding-left:3px;font-size:13px">9.6%</span></div>
-<dl><dt>11.2 s</dt><dd><b class="c">Conforma</b> links the words of 4,143 sentences</dd><dt>1.2 s</dt><dd><b class="m">Meaning</b> takes 10,273 facts from the links</dd><dt>0.01 s</dt><dd><b class="m">Meaning</b> makes the text ready</dd></dl></div>
-<div class="time"><h3>The first question to 275,416 facts</h3>
-<div class="bar" role="img" aria-label="Loading the file 0.6 seconds by both, compiling 0.3 seconds by Meaning, putting everything in the space 7.5 seconds by Conforma"><span class="bb thin" style="flex:0.58"></span><span class="bm thin" style="flex:0.32"></span><span class="bc" style="flex:7.5">7.5 s</span></div>
-<dl><dt>0.6 s</dt><dd>loading the file: <b class="m">Meaning's</b> records, <b class="c">Conforma's</b> unpacking</dd><dt>0.3 s</dt><dd><b class="m">Meaning</b> compiles what lies in what and what each wording says</dd><dt>7.5 s</dt><dd><b class="c">Conforma</b> places and links the 201,421 entries and 292,477 edges <b class="m">Meaning</b> gives it</dd><dt>16 ms</dt><dd>the answer to “find ? is toxic”, by both</dd></dl></div>
+<div class="bar" role="img" aria-label="Conforma links the words 91.0 percent, Meaning takes the facts 8.9 percent, Meaning makes the text ready 0.1 percent"><span class="bc" style="flex:91">91.0%</span><span class="bm" style="flex:9;padding-left:3px;font-size:13px">9.0%</span></div>
+<dl><dt>9.4 s</dt><dd><b class="c">Conforma</b> links the words of 4,143 sentences</dd><dt>0.9 s</dt><dd><b class="m">Meaning</b> takes 10,273 facts from the links</dd><dt>0.01 s</dt><dd><b class="m">Meaning</b> makes the text ready</dd></dl></div>
+<div class="time"><h3>The first question to 275,456 facts</h3>
+<div class="bar" role="img" aria-label="Loading the file 0.4 seconds by both, compiling 0.3 seconds by Meaning, putting everything in the space 4.8 seconds by Conforma"><span class="bb thin" style="flex:0.37"></span><span class="bm thin" style="flex:0.27"></span><span class="bc" style="flex:4.8">4.8 s</span></div>
+<dl><dt>0.4 s</dt><dd>loading the file: <b class="m">Meaning's</b> records, <b class="c">Conforma's</b> unpacking</dd><dt>0.3 s</dt><dd><b class="m">Meaning</b> compiles what lies in what and what each wording says</dd><dt>4.8 s</dt><dd><b class="c">Conforma</b> places and links the 211,270 entries and 292,517 edges <b class="m">Meaning</b> gives it</dd><dt>18 ms</dt><dd>the answer to “find ? is toxic”, by both</dd></dl></div>
 </div>
-<p class="sub" style="margin-top:20px">All but the answer happens once while the file stays the same, and the space then takes about 350 MiB more than the program alone. Asked again, “find ? is toxic” takes 0.4 ms. In this page’s engine, on one thread, the first question to the same facts takes 12.7 s. Medians of 2 runs for reading, 3 for the parts of the first question and 10 for asking again, on 4 processors; the first answer and the page’s engine were timed once. How much of the 7.5 s is Meaning’s own work was not measured apart.</p>
+<p class="sub" style="margin-top:20px">All but the answer happens once while the file stays the same, and the engine then takes up to 488 MiB, where a question on its own, with only its part in the space, takes 168. Asked again, “find ? is toxic” takes 0.4 ms. In this page’s engine, on one thread, the first question to the same facts takes 8.8 s. Medians of 2 runs for reading, 3 for the parts of the first question, 4 for its answer and 10 for asking again, on 4 processors; the page’s engine was timed once. How much of the 4.8 s is Meaning’s own work was not measured apart.</p>
 </div></section>
 
 <section><div class="in">
@@ -114,7 +114,7 @@ footer{color:var(--soft);font-size:14px;background:var(--deep)}
 </div>
 </div></section>
 
-<footer><div class="in">Recorded on 25 December 2026 from Meaning 7.3.0 on Conforma 3.5.0. This page replays that output. Each build of the site puts the same sentences and questions to the engine and compares the facts, the answers and the file's size with what is shown here; the times and the drawings are not compared. To run the engine yourself, open <a href="index.html#try">the Meaning page</a>.</div></footer>
+<footer><div class="in">Recorded on 26 December 2026 from Meaning 7.4.0 on Conforma 3.6.0. This page replays that output. Each build of the site puts the same sentences and questions to the engine and compares the facts, the answers and the file's size with what is shown here; the times and the drawings are not compared. To run the engine yourself, open <a href="index.html#try">the Meaning page</a>.</div></footer>
 
 <script>{
 const $=i=>document.getElementById(i);
@@ -123,7 +123,7 @@ const S=[
 {t:'A poodle is a dog.',w:['A','poodle','is','a','dog'],l:[[0,1,'Ds**c'],[1,2,'Ss*s',1],[2,4,'Ost',1],[3,4,'Ds**c']],f:[['poodle','be','dog','S O',0]]},
 {t:'A dog is a mammal.',w:['A','dog','is','a','mammal'],l:[[0,1,'Ds**c'],[1,2,'Ss*s',1],[2,4,'Ost',1],[3,4,'Ds**c']],f:[['dog','be','mammal','S O',19]]},
 {t:'Lead is toxic to children.',w:['Lead','is','toxic','to','children'],l:[[0,1,'Ss',1],[1,2,'Pa',1],[2,3,'MVp',1],[3,4,'Jp',1]],f:[['lead','be toxic to','child','S P MV J',38]]},
-{t:'The toxicity of mercury is well known.',w:['The','toxicity','of','mercury','is','well','known'],l:[[0,1,'D*u',1],[1,2,'Mp',1],[2,3,'Ju',1],[1,4,'Ss',1],[4,5,'Out',1],[5,6,'Mv']],f:[['toxicity','of','mercury','M J',65],['toxicity','be','well','D S O',65,'Wrong: the links take “well” for a thing.']]}];
+{t:'The toxicity of mercury is well known.',w:['The','toxicity','of','mercury','is','well','known'],l:[[0,1,'D*u',1],[1,2,'Mp',1],[2,3,'Ju',1],[1,4,'Ss',1],[4,5,'Out',1],[5,6,'Mv']],f:[['toxicity','of','mercury','M J',65],['some toxicity','be','well','D S O',65,'Wrong: the links take “well” for a thing.']]}];
 const arcs=s=>{let x=6;const at=s.w.map(w=>{const n=Math.max(w.length*8.4+4,32),c=x+n/2;x+=n+26;return c}),W=x-20,H=156,y=126;
  return `<svg width="${W}" style="max-width:100%;min-width:${W*.8}px;height:auto" viewBox="0 0 ${W} ${H}" role="img" aria-label="Links: ${s.l.map(l=>s.w[l[0]]+' '+l[2]+' '+s.w[l[1]]).join(', ')}">`+
  s.l.map(([a,b,n,on])=>{const near=b-a>1?1:7,p=at[a]+near,q=at[b]-near,h=b-a>2?90:b-a>1?64:32,m=(p+q)/2,c=on?'var(--gold)':'var(--soft)',k=Math.min(12,(q-p)/2);

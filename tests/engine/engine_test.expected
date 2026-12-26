@@ -66,6 +66,13 @@ ok reader: a verb by its base, whatever its ending
 ok reader: a name has a letter or a digit
 ok reader: "other" before the first of a list says nothing of the rest
 ok reader: a fact is placed at its sentence
+ok reader: what a verb says of some is marked so, each of a list too
+ok reader: what it says of all is not, and a denial is of what it denies
+ok reader: where readings differ, what all of them say is of some
+ok findings: what some do or is not done to some opposes nothing
+ok ask: some is told as some, on a line of its own
+ok find: some that do are found by what they do
+ok links: what is said of some is tagged so, in the sphere of what is done
 ok facts read
 ok the kinds are the grammar's
 ok source is the SHA-1 of the text
@@ -74,6 +81,17 @@ ok incremental reading gives the same SHA-1
 ok incremental reading gives the same facts
 ok parts are cut at most max_segment
 ok rows: the source is the rows' texts
+ok short forms: after a text says what one stands for, its facts name that
+ok short forms: from one part of a text to the next
+ok short forms: each text says for itself, from there on, in parts of 65536
+ok short forms: each text says for itself, from there on, in parts of 60
+ok short forms: of one thing
+ok short forms: the sentence that gives one keeps the name it uses
+ok ask: a name asks for its short form too
+ok short forms: one given twice stands for the last, and is asked for by neither name
+ok ask: a short form asks for what it stands for
+ok find: by a short form
+ok short forms: by the letters of the words
 ok rows: facts
 ok facts given
 ok provenance is the offset of the sentence

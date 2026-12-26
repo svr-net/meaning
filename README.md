@@ -3,7 +3,7 @@
 Text in, its meaning out. The meaning engine reads text and keeps only what it means: the names of the things it names and
 the facts it states between them, each with where it was first read (the source's SHA-1 and the offset of its sentence). No
 sentence, no word and no wording is kept. What it keeps is one program file per branch holding every fact it read (no limit
-is put on its size: 10.7 MB of FineWeb-Edu gives a program of 2.8 MB, 1/3.8 of the text);
+is put on its size: 10.7 MB of FineWeb-Edu gives a program of 2.9 MB, 1/3.7 of the text);
 running the program works out what follows from them, which is never stored.
 
 The engine is a [Conforma](https://github.com/svr-net/conforma) program (`src/engine/*.conforma`), compiled ahead of time by
@@ -12,7 +12,7 @@ the page. It reads text by a link grammar: the Link Grammar project's English di
 `std:links`; nothing is learned and nothing is counted. The only C++ of its own splits a datasets-server answer into its
 texts (`src/bridge.cpp`, through Conforma's `extern`).
 
-Release 7.3.0, program format 5, built with Conforma 3.5.0. Every release passes the quality gate of `tests/quality` (below),
+Release 7.4.0, program format 5, built with Conforma 3.6.0. Every release passes the quality gate of `tests/quality` (below),
 and carries its report.
 
 ## How it works
@@ -22,7 +22,8 @@ and carries its report.
    links it may make to its left and to its right (a verb wants a subject to its left and may take an object to its right),
    and a sentence is read by linking its words so that every definition is met. Where linkages overlap, which one holds has
    an order: the least cost by the grammar, then the shortest links, so that a word hangs from the nearest word it can hang
-   from; of those still equal none is put before another, and a fact is what all of them say. The reader
+   from; of those still equal none is put before another, and a fact is what all of them say (of some of a kind, where they differ in
+   whether it is of all). The reader
    (`src/engine/reader.conforma`) walks the links in every direction, as deep as they go: left and right along a list, down
    from a verb to its objects and their prepositions, up from what a comma adds to the one that does it ("Music can change
    the nature of routine tasks, facilitating new connections": the music facilitates them) or a clause without a subject says
@@ -36,14 +37,22 @@ and carries its report.
    no means" or "without" denies a fact, as "no" or "none of" before its subject does; a modal says it may hold, and so does
    "if", "whether", "unless" or "lest" before its clause ("he asked whether whales are fish": "whale may be fish"), of which
    nothing follows. What is
-   said of one thing or a few and not of their whole kind ("the event was a success", "values such as life in a town")
-   begins with the link of their determiner, `D`: it is a fact like any other, and says nothing of every event. A number can
+   said of one thing or a few and not of their whole kind ("some cats eat fish", "not all birds fly", "people who have diabetes
+   need insulin", "the event was a success", "values such as life in a town") begins with the link of their determiner, `D`, and is
+   told with "some": "some cat eat fish". It is a fact like any other, and says nothing of every cat. The object is marked the same
+   way, at the end, where that changes what is said: in a denial ("dogs do not eat meat that is spoiled": "dog not eat some meat")
+   and of who does it ("built by some monks"). A number can
    be the object ("Homer died in 1910"), or a figure ("the population of Paris is 2,100,000").
 2. **Stream.** A source is read 64 KiB at a time and cut into parts of at most 64 KiB, each ending at a line or sentence end;
    64 parts are read together on every thread (`par_collect`). The SHA-1 of the source's text is worked out as it streams
    by. Every fact read is kept, and memory stays bounded however long the source: past twice `--track-max` facts (16,777,216
    by default; the page holds at most 1,048,576, as its WebAssembly memory stops at 2 GiB) the facts that come first in a
    fixed order are kept. That cap is the only reason a fact is let go.
+   Once a sentence says what a short form stands for, by its letters ("the Climate Action Fund (CAF)", "obstructive sleep apnea
+   (OSA)"), the facts of the sentences after it name that and not the short form, from one part to the next and to the end of that
+   text: of 731 short forms given in 10.7 MB of web pages 43 stand for different things in different pages. The fact that says so
+   is kept, and by it a question that asks by the short form asks for what it stands for too, and one by the full name for a short
+   form that stands for nothing else. A text that never says what its short form stands for keeps it as a name.
 3. **Keep.** A program holds names (each an individual or a kind), facts between names, values or dates, and the place each
    fact was first read. A fact read again is the fact already held: nothing is counted. Names that differ only in case are
    one name ("INDIA" in a headline, "India" in the text): it is spelled the way, of those read, with the most lower-case
@@ -79,7 +88,7 @@ and carries its report.
 6. **Place what is said.** Everything a question asks by lies in that one space (`src/engine/world.conforma`). The kinds of
    link have a world of their own, across from the names: each stem a sphere, the verb that tells what is done ("cause") or the
    word that tells what a thing is ("toxic" of "be toxic to"), in it a sphere for each thing said by it that is worded in several ways, and in that a point for
-   each wording ("cause", "can cause", "be caused by", denied), tagged with the link types the grammar read it by. What a noun
+   each wording ("cause", "can cause", "be caused by", denied, of some), tagged with the link types the grammar read it by. What a noun
    made of the stem by a suffix says lies there too, tagged with the suffix: "production of", "production by" and "be producer of"
    with "produce", "toxicity of" with "toxic". Where they lie is worked out from the words alone, so it is the same in every
    program. The suffixes ("-ion", "-er", "-ness", "-ship") are a point each in a sphere of their own, and a noun has an edge to
@@ -183,7 +192,9 @@ layer of the search graph, the spheres the space links it into, the holders it l
 spheres it crosses), the names that hold nothing in each, the search graph's links on each layer, how many entries and
 edges the space holds, and how many spheres lie where two holders or more cross, how many holders are followed by the stated edge alone and how many names found no place;
 the page draws it. Findings are: a fact stated and denied; a denial of what follows in
-the space; two figures or two dates of one kind for one thing; names on a cycle.
+the space; two figures or two dates of one kind for one thing; names on a cycle. What is said of only some of a kind opposes
+nothing ("some cats eat fish", "cats do not eat fish"), nor does a denial of only some ("dogs do not eat meat that is spoiled"), as
+the ones meant may be others.
 
 ```
 $ meaning put tests/texts/world.txt
@@ -223,42 +234,41 @@ puts the same sentences and questions to the site's engine and fails when a fact
 
 ## Measured
 
-Release 7.3.0, the native executable, 4 processors. Reading is 7.2.0's: the 2 MB text took 19.3 s with 7.3.0 and gave the same
-file, byte for byte. The table is 7.2.0's, `ingest --rows`, one run each with nothing else running:
+Release 7.4.0, the native executable, 4 processors, `ingest --rows`, one run each with nothing else running:
 
 | Text | Read and written | Peak memory | Program bytes | Of the text | Facts kept | Names | Let go |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| 2,021,245 bytes of FineWeb-Edu | 18.2 s | 609 MiB | 574,270 | 1/3.5 | 51,836 | 28,912 | 0 |
-| 10,700,241 bytes of FineWeb-Edu | 95.1 s | 779 MiB | 2,851,998 | 1/3.8 | 275,416 | 123,144 | 0 |
+| 2,021,245 bytes of FineWeb-Edu | 17.6 s | 609 MiB | 589,523 | 1/3.4 | 51,839 | 28,908 | 0 |
+| 10,700,241 bytes of FineWeb-Edu | 90.7 s | 797 MiB | 2,926,518 | 1/3.7 | 275,456 | 123,125 | 0 |
 
-`meaning serve` holds the whole program in the space. On the 10.7 MB, each question 6 times, in 3 processes, both releases on the
-same machine:
+The files are 2.6 to 2.7% larger than 7.3.0's, for the marks of what is said of only some.
 
-| Question to `serve` | 7.3.0 | 7.2.0 |
+`meaning serve` holds the whole program in the space. On the 10.7 MB, each question 6 times, in 3 processes, both releases in turn on
+the same machine, each on the program it wrote; Conforma 3.6.0 puts things in the space faster than 3.5.0:
+
+| Question to `serve` | 7.4.0 | 7.3.0 |
 |---|---:|---:|
-| the program read, and put in the space by 7.3.0, before the first answer | 7.5 to 8.5 s | 0.8 to 0.9 s |
-| `ask dog`, `ask bacteria`, `ask city`, `ask leadership` | 2 to 21 ms | 21 to 67 ms |
-| `path dog animal`, `path cat animal` | 1 to 3 ms | 19 to 25 ms |
-| `impact water`, `impact bacteria`, `impact smoking` | 1 to 3 ms | 19 to 105 ms |
-| `find ? cause cancer`, `find bacteria cause ?`, `find ? is toxic`, `find ? produces oil` | 0.3 to 5 ms | 9 to 98 ms |
-| `findings`, and `findings` again | 544 to 614 ms, then under 1 ms | 675 to 728 ms, then 5 to 11 ms |
-| Peak memory | 582 to 587 MiB | 233 to 252 MiB |
-
-Holding the program costs about 7 seconds once and 350 MiB for as long as it is held, so it pays when many questions follow. Of the 7.5 s it takes to put the program in
-(the median of 3), its 123,144 names take 2.7 s, the wordings 2.0 s, the facts 1.2 s, the tree 0.8 s and the stems 0.6 s; most of that is
-Conforma linking the entries. The slowest question of 537 was `find ? of ?`, 0.8 s.
+| the program read and put in the space, before the first answer | 5.4 to 6.1 s | 7.3 to 7.4 s |
+| `ask dog`, `ask bacteria`, `ask city`, `ask leadership` | 2 to 10 ms | 2 to 12 ms |
+| `path dog animal`, `path cat animal` | 1 to 3 ms | 1 to 4 ms |
+| `impact water`, `impact bacteria`, `impact smoking` | 0.5 to 3 ms | 0.7 to 4 ms |
+| `find ? cause cancer`, `find bacteria cause ?`, `find ? is toxic`, `find ? produces oil` | 0.4 to 5 ms | 0.5 to 6 ms |
+| `findings`, and `findings` again | 477 to 537 ms, then under 1 ms | 553 to 617 ms, then under 1 ms |
+| Peak memory | 476 to 488 MiB | 582 to 607 MiB |
 
 A question in a process of its own (`ask water`, `ask dog`, `ask leadership`, `path dog animal`, `impact water`, `find ? cause cancer`,
-`find ? is toxic`, `findings`) puts in only its part and takes 0.6 to 1.3 s and 156 to 186 MiB on that program (the median of 3 each), as
-with 7.2.0; `space`, which places all of it, 8.6 s and 614 MiB (one run).
+`find ? is toxic`, `findings`) puts in only its part and takes 0.7 to 1.2 s and 168 to 181 MiB on that program (the median of 3 each;
+7.3.0 0.7 to 1.3 s); `space`, which places all of it, 6.0 s and 561 MiB (one run; 7.3.0 8.3 s and 583 MiB). So holding the program
+pays from about the eighth question on.
 
-In the page's engine (WebAssembly, one thread, under Node.js, one run each) the first question to the 2 MB program took 2.8 s and to the
-10.7 MB one 12.7 s, at 250 and 509 MiB, and the next ones 0.2 to 29 ms. A program made up to hold 524,288 facts, the most held whole, took
-27 s and 728 MiB; one of 550,832, asked part by part, 2.7 s for the first question and 12 to 77 ms for the next.
+In the page's engine (WebAssembly, one thread, under Node.js, one run each) the first question to the 2 MB program took 1.6 s and to the
+10.7 MB one 8.8 s, at 251 and 505 MiB (7.3.0: 2.8 and 12.7 s, 250 and 509 MiB), and the next ones 0.3 to 24 ms. A program made up to hold
+524,288 facts, the most held whole, took 27 s and 728 MiB with 7.3.0; one of 550,832, asked part by part, 2.7 s for the first question
+and 12 to 77 ms for the next.
 
 On a program of 1,800,156 facts 6.0.0 took 3.4 to 4.0 s for `ask` and `path` at 492 to 728 MiB; 7.0.0 and later are not measured there.
 
-- **Speed:** about 110 KB/s on the 4 processors, 100 to 130 KB/s on other days: the machine is shared. At those rates 50 GB would
+- **Speed:** about 115 KB/s on the 4 processors, 100 to 130 KB/s on other days: the machine is shared. At those rates 50 GB would
   take four and a half to six days. Not run beyond 11.8 MB: not verified. The page's engine (WebAssembly, one thread, under
   Node.js) read 1,000,000 bytes in 31.1 and 40.3 s (two runs) at 558 MiB.
 - **Long headings:** a table of contents of 231 words, nearly all capitalized, is one sentence no linkage links whole:
@@ -269,28 +279,32 @@ What was measured of earlier releases is in [docs/earlier-releases.md](docs/earl
 ## Quality
 
 Every release passes the quality gate, `docker build --target quality` (`tests/quality`, its README says how it is made):
-the executable reads two gold sets of FineWeb-Edu sentences, each annotated with the facts it states, and 108 constructed
+the executable reads two gold sets of FineWeb-Edu sentences, each annotated with the facts it states, and 113 constructed
 checks of what is read, what follows and what is found. CI deploys and releases only after it passes, and the release
 carries its report (`quality-<version>.md`). It fails when a check fails or a number falls below `tests/quality/baseline.txt`.
 
-Release 7.3.0 on the two sets, scored the same way as 7.2.0:
+Release 7.4.0 on the two sets, scored the same way as 7.3.0:
 
-| Set | Sentences | Precision 7.3.0 | Precision 7.2.0 | Recall 7.3.0 | Recall 7.2.0 |
+| Set | Sentences | Precision 7.4.0 | Precision 7.3.0 | Recall 7.4.0 | Recall 7.3.0 |
 |---|---:|---:|---:|---:|---:|
 | Held out | 150 | 63.8% (335 of 525) | 63.8% (335 of 525) | 70.2% (106 of 151) | 70.2% (106 of 151) |
-| Development | 580 | 47.9% (1,102 of 2,302) | 47.9% (1,102 of 2,302) | 82.3% (455 of 553) | 82.3% (455 of 553) |
+| Development | 580 | 47.8% (1,101 of 2,301) | 47.9% (1,102 of 2,302) | 82.3% (455 of 553) | 82.3% (455 of 553) |
 
-- **The facts read are the same,** and so is what answers them. Of 1,389 questions on the two texts above, each asked of the whole program
-  in the space and of the part it needs, all have the same answer both ways. Against 7.2.0, the 1,062 `find` answers and the
-  `findings` are the same; where several
-  things are equally near or several paths equally short, `ask`, `impact` and `path` may name another of them first, or cut a long list
-  elsewhere, as the order now comes from the program and not from where things were placed.
+- **The two sets do not score what 7.4.0 changes,** whether a fact is said of all of a kind or of some: they compare names and
+  denials. The one fact fewer was held twice, once as of some and once not, and is now held once.
+- **Of some, not of all:** 85,762 of the 275,456 facts of the 10.7 MB are said of only some of a kind, 8,279 of them known as such to
+  7.3.0. The 40 looked at beside their sentences, drawn at random from marked and unmarked ones, were marked rightly (a build before the last
+  changes, which mark 43 more).
+- **Short names:** of the ends that name a short form after its text gave it, 1,756 in 7.3.0, 59 are left: 58 in a sentence that
+  gives the form itself, which is kept as written, and one after "(CMB, lower left)", which is taken for a remark. 870 are in texts that
+  never say what the form stands for, and stay.
 - **What a thing is said to be:** the facts of that text are said by 6,695 stems. 11,557 of them say it by one of 2,525 words after "be"
   ("be toxic to"), which `find ? is toxic` finds since 7.2.0, besides the 2,050 a noun says ("toxicity of"); 77 more say by "is a
   producer of" who produces.
-- **Contradictions in web text are mostly not ones:** of the 23 that 6.10.0 added on that program, 3 oppose each other. In the
-  other 20 one general word stands for different ones: the people who have diabetes and the people who don't, the government of
-  one country and of another.
+- **Contradictions in web text:** on that program 7.3.0 lists 34, most of them one general word for different ones: the people who
+  have diabetes and the people who don't, the government of one country and of another. With what is said of only some told apart
+  5 are left. In 3 of them the text says both (black is and is not a color, white too, and a force is and is not required to keep
+  a thing in motion: each quotes a view); the other 2 are of different times, and of what is only supposed.
 - **What a thing is:** 40 of 45 answers of `ask`'s `is` line, drawn at random from the 10.7 MB, are right (measured with 6.9.0).
 - **What follows is still mostly wrong on web text:** of 24 answers with one statement on the way 5 are right, of 24 with two 3.
   A word means one thing in one text and another in the next, and a fact is one author's. So `ask` gives them apart from what

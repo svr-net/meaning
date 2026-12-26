@@ -41,6 +41,10 @@
 - "Hold it all in the space" (settled as: the page and `meaning serve`, which answer many questions, hold the whole program in the space once per version, so that a question's facts are found there, by the space's edges and what lies in what, and not picked by lists beside it; a command that answers one question still puts in the part it needs, as do both for a program too large for a page's memory; the answers are the same both ways; nothing of it is stored)
 - "2^n=exp(n*ln2) exponential expansion should help with memory on qpu circuit instruction as memory compression" (settled as: not done for the space in memory, as a simulated QPU keeps all 2^n amplitudes, 64 MiB for the 3.2 million coordinates of a 10.7 MB text that take 25 MiB as numbers, and n real qubits give back n bits when read; the idea holds where a short rule gives the rest: the file keeps the facts, and what follows is expanded from them)
 - "suffixes and links as precompiled templates with balanced stack/heap allocations" (settled as: the rules of the suffixes and of where a stem or a wording lies are compiled into the engine already, and the words they are used on come from the text; measured, working the places out on the stack takes as long as on the heap, 0.3 s of the 7.4 s it takes to hold a 10.7 MB text, and on all threads no less in all, so neither was kept)
+- "fix "some" stored as "all" and short names next" (settled as: what a verb says of only some of a kind is marked with the link of
+  the determiner, `D`, for who does it and, in a denial or after "by", for whom or what it is done to; it is a part of the wording, as a
+  denial is, in the same sphere of what is done, and opposes nothing in the findings; and once a sentence says what a short form stands
+  for, the facts of the sentences after it name that to the end of that text, and a question by either name asks for both)
 
 The specification these add up to, as confirmed with the owner:
 

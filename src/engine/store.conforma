@@ -40,7 +40,7 @@ def Store.path(s: Store) -> String {
   return branch_path(s.repo, s.branch);
 }
 
-// A file read whole, a mebibyte at a time. Only program files are read so: they are a thousandth of their text.
+// A file read whole, a mebibyte at a time. Only program files are read so, as a question needs all of one.
 def read_all(path: String) -> Result<Bytes, String> with io {
   let f = try open(path);
   var out: Bytes = [];

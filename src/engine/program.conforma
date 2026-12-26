@@ -5,7 +5,7 @@
 // SHA-1 of its text) and the offset of its sentence there. A fact read again is the fact already held: nothing is counted.
 //
 // In memory a program is a table of facts keyed by the fact itself; on disk it is a file of packed records
-// (src/engine/file.conforma), at most a thousandth of the text it read. Running it expands it (src/engine/expand.conforma).
+// (src/engine/file.conforma), with every fact it read. Running it expands it (src/engine/expand.conforma).
 
 import "std:hash" as hash;
 import "std:list" as list;
@@ -13,7 +13,7 @@ import "reader.conforma";
 import "english.conforma";
 
 // The engine's release (.github/release.sh reads it here).
-const RELEASE: String = "7.3.0";
+const RELEASE: String = "7.4.0";
 
 // A name of the program: a thing the text names, and whether it names a kind of thing (a dog) or one individual (Rex). Bill
 // the person and a bill are two names.
@@ -201,16 +201,16 @@ def Program.add(inout p: Program, r: Read, source: Int, base: Int) {
 // codes, so that the order does not depend on the order the text came in.
 
 // Whether a kind places its subject in a space when running the program: what says that one thing is another and no more, by
-// whatever links ("X is a Y"; "X, a Y"; "the astronaut X"; expand.conforma, Schema.of), but not what says it of one of a kind
-// or a few, whose links begin with their determiner's (reader.conforma, Pred.of_these: "the event was a success").
+// whatever links ("X is a Y"; "X, a Y"; "the astronaut X"; expand.conforma, Schema.of), but not what says it of some of a kind
+// ("the event was a success").
 def Kind.places(k: Kind) -> Bool {
-  return k.words == "be" && !starts_with(k.path, "D ");
+  return k.words == "be" && !k.of_few() && !k.to_few();
 }
 
 // Whether a kind places its object in its subject: what says which sorts a thing has ("crops such as almonds"), but not some of
 // one ("values such as life in a town").
 def Kind.sorts(k: Kind) -> Bool {
-  return k.words == "such as" && !starts_with(k.path, "D ");
+  return k.words == "such as" && !k.of_few();
 }
 
 // What a kind of relation says is done, whichever way the text put it.
@@ -219,13 +219,20 @@ struct Doing {
   stem: String,     // the word that tells what is done, or what a thing is said to be (doing_stem)
   turned: Bool,     // said from the side of what it is done to: the fact's object does it to its subject
   acts: Bool,       // done to something, so it can be said from either side
+  by_few: Bool,     // done by only some of the kind that does it ("some cats eat fish")
+  to_few: Bool,     // done to only some of the kind it is done to, as far as the text says so (reader.conforma, Sent.tell)
+}
+
+// Whether a denial of it denies what `d` states, when both say it of the same two names: what some do, others need not, and what is
+// not done to some may be done to others.
+def Doing.denies(no: Doing, d: Doing) -> Bool {
+  return !no.by_few && !no.to_few && !d.by_few;
 }
 
 // The doing a kind says. "X causes Y", "X that causes Y", "X can cause Y" and "Y is caused by X" say one: the links tell how the
 // sentence was built and a modal how sure it is, not what is done, and a passive with "by" is its verb with the two sides
-// exchanged. What is said of one thing or a few stays apart from what is said of a kind (Kind.places).
+// exchanged. Whether it is said of a kind or of some of it is no part of what is done, but goes with it, as a denial does.
 def Kind.doing(k: Kind) -> Doing {
-  let lead = match (starts_with(k.path, "D ")) { true => "D ", false => "", };
   var w = split(k.words, " ");
   if (len(w) > 1 && is_modal(w[0])) {
     w = slice(w, 1, len(w));
@@ -234,19 +241,19 @@ def Kind.doing(k: Kind) -> Doing {
   if (n > 2 && w[0] == "be" && w[n - 1] == "by" && !list.contains(w, "to")) {
     let verb = verb_mark(w[1], true);
     if (verb != "") {
-      return Doing(lead + join(list.concat([verb], slice(w, 2, n - 1)), " "), "v " + verb, true, true);
+      return Doing(join(list.concat([verb], slice(w, 2, n - 1)), " "), "v " + verb, true, true, k.to_few(), k.of_few());
     }
   }
   // what the subject's own verb has for its object, with no more than helping verbs between ("has eaten the fish"): not what
   // another verb of the sentence does ("spreads without needing a host")
-  let steps = split(k.path, " ");
+  let steps = k.links();
   let last = len(steps) - 1;
   var acts = last > 0 && steps[last] == "O" && !has_no_passive(w[0]);
   for i in 1 .. last {
     acts = acts && list.contains(["I", "PP", "P"], steps[i]);
   }
   w[0] = verb_mark(w[0], false);
-  return Doing(lead + join(w, " "), doing_stem(w), false, acts);
+  return Doing(join(w, " "), doing_stem(w), false, acts, k.of_few(), k.to_few());
 }
 
 // The word that tells what a doing is, as the key of what is made of it (english.conforma, Made.key): "v" and the verb's mark, that
@@ -268,7 +275,7 @@ def doing_stem(w: List<String>) -> String {
 // "production of" what "produce" does, "toxicity of" what "be toxic" does. That is said by the noun, so nothing is acted on.
 def Made.doing(m: Made, turned: Bool) -> Doing {
   let words = match (m.of) { "a" => verb_mark("be", false) + " " + m.stem, _ => m.stem, };
-  return Doing(words, m.key(), turned, false);
+  return Doing(words, m.key(), turned, false, false, false);
 }
 
 // A fact's identity: a hash of its names and codes, which does not depend on the numbers the names have.
@@ -447,7 +454,7 @@ def Program.merge(inout p: Program, other: Program) {
 }
 
 // A fact as a line: its subject, its kind's words and its object: "Marie Curie be born in Warsaw", "whale not be fish",
-// "Homer die in 1910".
+// "Homer die in 1910"; with "some" before a kind of which it says so of only some: "some cat eat fish".
 def Program.end_str(p: Program, o: Obj) -> String {
   match (o) {
     Ent(id) => {
@@ -475,7 +482,10 @@ def pad2(n: Int) -> String {
 }
 
 def Program.gate_str(p: Program, g: Gate) -> String {
-  return p.names[g.s].name + " " + said_str(p.kinds[g.rel].words, g.neg, g.hedged) + " " + p.end_str(g.o);
+  let k = p.kinds[g.rel];
+  let who = match (k.of_few() && p.names[g.s].kind) { true => "some ", false => "", };
+  let whom = match (g.o) { Ent(o) => match (k.to_few() && p.names[o].kind) { true => "some ", false => "", }, _ => "", };
+  return who + p.names[g.s].name + " " + said_str(k.words, g.neg, g.hedged) + " " + whom + p.end_str(g.o);
 }
 
 // A kind's words as a fact says them: "not" before what is denied, and "may" before what is only possible where the words do not
