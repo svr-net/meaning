@@ -15,7 +15,7 @@ has() { if printf '%s\n' "$2" | grep -qF -- "$3"; then ok "$1"; else bad "$1: no
 lacks() { if printf '%s\n' "$2" | grep -qF -- "$3"; then bad "$1: \"$3\" in:"; printf '%s\n' "$2" | sed 's/^/    /'; else ok "$1"; fi; }
 size() { wc -c < "$1" | tr -d ' '; }
 
-out=$("$M" version); has "version" "$out" "meaning 7.2.0, program format 5, reading by the English link grammar"
+out=$("$M" version); has "version" "$out" "meaning 7.3.0, program format 5, reading by the English link grammar"
 has "math: the CPU when the host chose none" "$out" "math cpu"
 # The engine's kernels on the math backend the host chose in CONFORMA_MATH (Conforma's chains, each taking the first of its
 # levels that is there): the level is named, and the program file and the answers are the CPU's.
@@ -94,8 +94,8 @@ cp -r "$R" "$T/bad-store"
 printf 'x' >> "$T/bad-store/$g.grammar"
 out=$("$M" --repo "$T/bad-store" verify); has "grammar: a changed grammar is found" "$out" "its bytes are not the grammar its name says"
 
-# serve: the program read once, then each question of the standard input answered, as the command alone answers it,
-# each answer ended by a line ".", and read while the input is still open
+# serve: the program read once and all of it put in the space, then each question of the standard input answered from there, as
+# the command alone answers it from the part it puts in, each answer ended by a line ".", and read while the input is still open
 printf 'ask\tMarie Curie\nask\tpoodle\t5\nimpact\tPoland\npath\tMarie Curie\tEurope\nfindings\nspace\nspace\tmammal\nask\tAtlantis\nask\tMarie Curie\nfind\t?\tis born in\tWarsaw\n' \
   | "$M" --repo "$R" serve > "$T/served.txt" 2>&1
 awk -v dir="$T" 'BEGIN { n = 1; f = dir "/answer.1" } /^\.$/ { close(f); n++; f = dir "/answer." n; next } { print > f }' "$T/served.txt"
@@ -106,7 +106,9 @@ same 3 "$("$M" --repo "$R" impact Poland)" "impact"
 same 4 "$("$M" --repo "$R" path "Marie Curie" Europe)" "path"
 same 5 "$("$M" --repo "$R" findings)" "findings"
 same 6 "$("$M" --repo "$R" space)" "the whole space"
-same 7 "$("$M" --repo "$R" space mammal)" "a name's space"
+drawn() { grep "^sphere" | cut -f 3-5; }   # each sphere's world, what it is called, and how many hold it
+if [ -s "$T/answer.7" ] && [ "$("$M" --repo "$R" space mammal | drawn)" = "$(drawn < "$T/answer.7")" ]; then ok "serve: a name's spheres"; else bad "serve: a name's spheres"; fi
+if [ "$(grep "^entries" "$T/answer.7")" = "$(grep "^entries" "$T/answer.6")" ]; then ok "serve: all of the program is in the space, whatever is asked"; else bad "serve: all of the program is in the space, whatever is asked"; fi
 has "serve: an unknown name is an error, and serving goes on" "$(cat "$T/answer.8")" "error: "
 same 9 "$("$M" --repo "$R" ask "Marie Curie")" "the next question after an error"
 same 10 "$("$M" --repo "$R" find "?" "is born in" Warsaw)" "find"

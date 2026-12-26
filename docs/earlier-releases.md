@@ -5,6 +5,33 @@ report. These are kept as they were written with each release: the texts, sizes 
 
 ## Time, memory and size
 
+Release 7.2.0, the native executable, 4 processors, `ingest --rows`, one run each with nothing else running:
+
+| Text | Read and written | Peak memory | Program bytes | Of the text | Facts kept | Names | Let go |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 2,021,245 bytes of FineWeb-Edu | 18.2 s | 609 MiB | 574,270 | 1/3.5 | 51,836 | 28,912 | 0 |
+| 10,700,241 bytes of FineWeb-Edu | 95.1 s | 779 MiB | 2,851,998 | 1/3.8 | 275,416 | 123,144 | 0 |
+
+A question in a process of its own (`ask water`, `ask dog`, `ask leadership`, `path dog animal`, `impact water`, `find ? cause cancer`,
+`find ? is toxic`, `findings`) takes 0.6 to 1.2 s and 164 to 187 MiB on the 10.7 MB program (the median of 5 each); `space`, which
+places all of it, 9.2 s and 617 MiB (one run).
+
+`meaning serve` keeps the program and what is compiled from it. On the same 10.7 MB, each question 6 times, in 3 processes:
+
+| Question to `serve` | 7.2.0 |
+|---|---:|
+| the first, which reads and compiles the program | 728 to 790 ms |
+| `ask dog`, `ask bacteria`, `ask city`, `ask leadership` | 20 to 57 ms |
+| `path dog animal`, `path cat animal` | 16 to 27 ms |
+| `impact water`, `impact bacteria`, `impact smoking` | 19 to 95 ms |
+| `find ? cause cancer`, `find bacteria cause ?`, `find ? is toxic`, `find ? produces oil` | 9 to 48 ms |
+| `findings`, and `findings` again | 556 to 669 ms, then 5 to 17 ms |
+
+Against the releases before, in turn on the same machine: 1,500,000 bytes took 12.7 s to read with 7.0.0 and with 7.1.0, the faster of
+two runs each; 7.2.0 takes as long as 7.1.0 and writes the same file, byte for byte. A question in a process of its own also works out
+which nouns are made of which words, which 7.2.0 does with fewer passes: `ask infection` on 11.8 MB took 0.62 s with 7.0.0, 0.88 s with
+7.1.0 and 0.72 s with 7.2.0 (the median of 14 each, in turn), `find ? produces ?` 1.21 s with 7.1.0 and 0.86 s with 7.2.0 (of 5 each).
+
 Release 7.0.0, the native executable, 4 processors, `ingest --rows`, one run each with nothing else running:
 
 | Text | Read and written | Peak memory | Program bytes | Of the text | Facts kept | Names | Let go |
@@ -432,6 +459,18 @@ gives a Promise (`meaning.gpu` is `true`), and the page awaits each. In Chromium
 gave the CPU's answer character for character. Not verified: a hardware GPU, and the time against the CPU.
 
 ## Quality
+
+Releases 7.2.0 and 7.1.0 on the same two sets, as they stood in 7.2.0, scored the same way:
+
+| Set | Sentences | Precision 7.2.0 | Precision 7.1.0 | Recall 7.2.0 | Recall 7.1.0 |
+|---|---:|---:|---:|---:|---:|
+| Held out | 150 | 63.8% (335 of 525) | 63.8% (335 of 525) | 70.2% (106 of 151) | 70.2% (106 of 151) |
+| Development | 580 | 47.9% (1,102 of 2,302) | 47.9% (1,102 of 2,302) | 82.3% (455 of 553) | 82.3% (455 of 553) |
+
+- **The facts read are the same;** what changes is where the kinds of link lie, one sphere for each stem, and so what one lookup finds.
+  Of 104 questions drawn at random on 11,784,340 bytes of FineWeb-Edu, `ask`, `find` and `path` lost no line of 7.1.0's answers and
+  9 gained some; `impact` reaches the same names at the same number of steps (10 names, without a limit), in another order.
+  `findings` says the same 280 lines.
 
 Releases 7.1.0 and 7.0.0 on the same two sets, as they stood in 7.1.0, scored the same way:
 

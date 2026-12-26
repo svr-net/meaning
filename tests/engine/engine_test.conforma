@@ -224,6 +224,11 @@ def grammar_path() -> String with io {
   }
 }
 
+// The spheres of a drawing: each one's world, what it is called, and how many hold it.
+def spheres_of(drawn: String) -> List<String> {
+  return collect(keep(lines(drawn), fn(l: String) => starts_with(l, "sphere\t")), fn(l: String) => join(slice(split(l, "\t"), 2, 5), " "));
+}
+
 // The number of a kind in a program (-1: none).
 def kind_of(p: Program, path: String, words: String) -> Int {
   let k = Kind(path, words);
@@ -236,6 +241,61 @@ def findings_in(p: Program, limit: Int) -> String with actor_io {
   return findings_text(p, c, findings_of(p, c), limit);
 }
 
+// The edge that says a fact of a program put in the space.
+def edge_said(r: Run, p: Program, g: Gate) -> List<String> {
+  return r.edge(g, compile_program(p).wording(p, g));
+}
+
+// Questions of every kind about a program, each asked of the whole of it held in the space and of the part put in for it alone:
+// the same answers, and the whole left as it was.
+def check_both_ways(what: String, p: Program, names: List<String>, finds: List<List<String>>) with actor_io, approx_route {
+  let c = compile_program(p);
+  var answers: List<List<String>> = [];
+  for whole in [true, false] {
+    let most = match (whole) { true => 1 << 20, false => 0, };
+    var r = run_of(p, c, most);
+    let there = [size(Meaning), edge_count(Meaning)];
+    var its: List<String> = [];
+    for n in names {
+      let asked = r.ask(p, c, n, 20);
+      its.append("ask " + n + "\n" + str(asked));
+      r.answered();
+      let struck = r.impact(p, c, n, 2, 20);
+      its.append("impact " + n + "\n" + str(struck));
+      r.answered();
+      for m in names {
+        let way = r.path(p, c, n, m);
+        its.append("path " + n + ", " + m + "\n" + str(way));
+        r.answered();
+      }
+      for f in [[n, "?", "?"], ["?", "?", n]] {
+        let found = r.find(p, c, f[0], f[1], f[2], 20);
+        its.append("find " + str(f) + "\n" + str(found));
+        r.answered();
+      }
+    }
+    for f in finds {
+      let found = r.find(p, c, f[0], f[1], f[2], 20);
+      its.append("find " + str(f) + "\n" + str(found));
+      r.answered();
+    }
+    let against = r.findings(p, c);
+    its.append("findings\n" + str(against));
+    r.answered();
+    check(what + match (most > 0) { true => ": the questions of a program held leave all of it in the space", false => ": those of a part leave the space empty", },
+          [size(Meaning), edge_count(Meaning)] == there && r.whole() == (most > 0) && (there[0] > 0) == (most > 0), str(there) + " " + str([size(Meaning), edge_count(Meaning)]));
+    answers.append(its);
+    renew(Meaning);
+  }
+  var other = "";
+  for i in 0 .. len(answers[0]) {
+    if (answers[0][i] != answers[1][i]) {
+      other += answers[0][i] + "\n  of the part: " + answers[1][i] + "\n";
+    }
+  }
+  check(what + ": " + str(len(answers[0])) + " questions answered the same of the whole as of a part", other == "" && len(answers[0]) == len(answers[1]), other);
+}
+
 // The entries of the space that have a tag.
 def entries_tagged(tag: String) -> List<String> with actor_io {
   var out: List<String> = [];
@@ -246,7 +306,7 @@ def entries_tagged(tag: String) -> List<String> with actor_io {
 }
 
 // The nouns a suffix makes of an adjective or of another noun.
-def check_stems(g: LinkReader) -> Result<Unit, String> with actor_io {
+def check_stems(g: LinkReader) -> Result<Unit, String> with actor_io, approx_route {
   let sorts_text = "The toxicity of mercury is known. Mercury is a metal. The length of the river is known. Rivers are waters. The awareness of patients is low. The hardness of steel is known. The leadership of the party resigned. Leaders lead people. Student leadership is a skill. A botanist met a colonist. Botany is a science. The colony is a town. Hospitality is a virtue. Hospitals treat patients. The battleship is a vessel. A battle is a fight. Women's hardship is a problem. The scarcity of water is a problem. Scarce water is a problem.";
   let sorts = program_of(try read_facts(g, sorts_text), sorts_text);
   let of_sorts = compile_program(sorts);
@@ -266,7 +326,7 @@ def check_stems(g: LinkReader) -> Result<Unit, String> with actor_io {
         stem_of("leadership") == "-ship " + run_sorts.entry(sorts.find("leader")[0]), stem_of("toxicity") + ", " + stem_of("leadership"));
   check("made of an adjective or a noun: that places nothing", len(names_above(run_sorts, sorts, 1, "leadership")) == 0 &&
         len(names_above(run_sorts, sorts, 1, "colonist")) == 0, "");
-  run_sorts.clear();
+  renew(Meaning);
   let steps = try ask_text(sorts, of_sorts, "leadership", 20);
   check("ask: what a word is made of, step by step, and what is made of it", contains_text(steps, "\n  made of    leader + -ship, leader = lead + -er\n") &&
         contains_text(try ask_text(sorts, of_sorts, "leader", 20), "\n  makes      leadership\n"), steps);
@@ -277,6 +337,8 @@ def check_stems(g: LinkReader) -> Result<Unit, String> with actor_io {
         try found_text(sorts, of_sorts, "?", "is", "long", 20) == "nothing says so\n" &&
         try found_text(sorts, of_sorts, "patient", "is", "aware", 20) == "nothing says so\n" &&
         !is_ok(found_text(sorts, of_sorts, "?", "is", "green", 20)), "");
+  check_both_ways("adjectives and nouns", sorts, ["leadership", "leader", "toxicity", "mercury", "metal", "patient", "colonist"],
+                  [["?", "is", "toxic"], ["metal", "is", "toxic"], ["?", "is", "long"], ["?", "is", "green"], ["?", "of", "?"], ["toxicity", "of", "?"]]);
   try check_one_stem(g);
   return Ok();
 }
@@ -324,7 +386,7 @@ def check_one_stem(g: LinkReader) -> Result<Unit, String> with actor_io {
   sort(inout stems);
   check("one stem: \"be toxic to\" and \"toxicity of\" lie in the sphere of \"toxic\", \"be more toxic than\" does not", stems == ["be toxic to", "of"] &&
         meets(Meaning, "a toxic", "inside") == [LINKS], str(stems));
-  r.clear();
+  renew(Meaning);
   let toxic = try found_text(p, c, "?", "is", "toxic", 20);
   check("find: what is so, in the adjective's words and by its noun", starts_with(toxic, "  stated\n    cobalt be toxic to child\t") &&
         contains_text(toxic, "\n  by a noun made of it\n    toxicity of mercury\t") && !contains_text(toxic, "tin") &&
@@ -442,9 +504,9 @@ def check_doings() -> Result<Unit, String> with actor_io {
         said_so == ["bacteria cause infection", "infection be caused by bacteria", "infection not be caused by wound", "wound cause infection"],
         str(said_so));
   check("links: an edge goes from who does it, whichever way the text says it",
-        ran.edge(Gate(voices.find("infection")[0], kind_of(voices, "S P MV J", "be caused by"), Ent(voices.find("bacteria")[0]), false, false)) ==
+        edge_said(ran, voices, Gate(voices.find("infection")[0], kind_of(voices, "S P MV J", "be caused by"), Ent(voices.find("bacteria")[0]), false, false)) ==
         [bacteria, by_a, infection], "");
-  ran.clear();
+  renew(Meaning);
   try check_find(voices);
   check("impact: what a thing does something to, said either way", contains_text(struck, "1\thorse\thorse be killed by earthquake\n") &&
         contains_text(struck, "1\ttown\tearthquake destroy town\n") && !contains_text(struck, "May"), struck);
@@ -1045,7 +1107,7 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
     crosses.append(p.names[k].name);
   }
   check("caps: concepts that cross", contains(crosses, "pet"), str(crosses));
-  run.clear();
+  renew(Meaning);
   let below_cycle = program_of([is_a("kitten", "cat", 0), is_a("cat", "feline", 20), is_a("feline", "cat", 40), is_a("feline", "animal", 60)],
                                "cycle");
   let run2 = expand(below_cycle, compile_program(below_cycle));
@@ -1057,7 +1119,7 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   for k in run2.tree(kind).above(below_cycle.id_of(Named("feline", true))) {
     feline_is.append(below_cycle.names[k].name);
   }
-  run2.clear();
+  renew(Meaning);
   check("caps: below a cycle, what is on it does not follow", kitten_is == ["cat"] && feline_is == ["animal"],
         str(kitten_is) + " " + str(feline_is));
 
@@ -1083,7 +1145,7 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   check("caps: a sort lies in what has it", barley == ["crop"], str(barley));
   let samaki = names_above(run3, by_name, kind, "Samaki");
   check("caps: nothing lies in one individual", samaki == [], str(samaki));
-  run3.clear();
+  renew(Meaning);
 
   // ---- the questions
   let asked = try ask_text(p, compile_program(p), "poodle", 20);
@@ -1167,7 +1229,7 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
         meets(Meaning, MADE_BY, "inside") == [LINKS], str(nouns));
   check("made of a verb: what a word is made of places nothing", len(names_above(of_words, made, 1, "production")) == 0 &&
         len(names_above(of_words, made, 1, "producer")) == 0 && names_above(of_words, made, 1, "crop production") == ["production"], "");
-  of_words.clear();
+  renew(Meaning);
   let who = try found_text(made, words_of, "?", "produces", "oil", 20);
   check("find: what is said by a noun made of the verb, apart from what is stated", starts_with(who, "  by a noun made of it\n    production of oil\t") &&
         contains_text(who, "\tproducer = produce + -er\n") && !contains_text(who, "stated"), who);
@@ -1214,14 +1276,14 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
     out_of_curie.append(join([str(e[0]), str(e[1]), str(e[2])], " "));
   }
   check("expanded: a fact is found from the name it is of, by the space's edges",
-        has(q.facts, born) && contains(out_of_curie, curie + " " + ran.edge(born)[1] + " " + ran.entry(q.find("Warsaw")[0])), str(out_of_curie));
-  check("expanded: and says the fact it is an edge for", ran.fact(ran.edge(born)) == born, str(ran.edge(born)));
+        has(q.facts, born) && contains(out_of_curie, curie + " " + edge_said(ran, q, born)[1] + " " + ran.entry(q.find("Warsaw")[0])), str(out_of_curie));
+  check("expanded: and says the fact it is an edge for", ran.fact(edge_said(ran, q, born)) == born, str(edge_said(ran, q, born)));
   let first_time = save_bytes(Meaning);
   let whole_entries = size(Meaning);
-  ran.clear();
+  renew(Meaning);
   let twice_over = expand(q, compile_program(q));
   check("expanded: the same program expands to the same space", save_bytes(Meaning) == first_time, "");
-  twice_over.clear();
+  renew(Meaning);
   let every = try space_text(q, compile_program(q), "", 500);
   check("space: a verb said only as a participle is called by it", contains_text(every, "\tkind of link\tborn\t1\t"), every);
   check("space: how many entries and edges it holds", contains_text(every, "\nentries\t" + str(whole_entries) + "\t" + str(facts_between) + "\n"), every);
@@ -1262,8 +1324,11 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   check("store: a branch with a stored space is written again without it", !has_record(written, "G") && len(before) > 0 &&
         rewritten.program.previous == before && len(rewritten.program.facts) == len(q.facts), "");
 
-  // ---- the program kept between questions (Held): read once, then each question answered from it, as a question that
-  // reads the file alone answers
+  // ---- the program kept between questions (Held): read once, all of it in the space, then each question answered from there, as
+  // a question that reads the file alone answers
+  check_both_ways("kinds, places and dates", q, ["Marie Curie", "mammal", "poodle", "dog", "shark", "Paris", "Poland", "Europe", "cat", "nowhere"],
+                  [["?", "is", "?"], ["?", "is", "mammal"], ["mammal", "is", "?"], ["?", "is born in", "Warsaw"], ["?", "?", "1800..1900"], ["?", "?", "1..3000000"],
+                   ["Paris", "has population", "?"], ["?", "has population", "2000000..2200000"]]);
   let held_path = held_dir + "/held.meaning";
   try write_all(held_path, file);
   var alone: List<String> = [];
@@ -1289,8 +1354,14 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   check("held: a path answers as the file read alone", kept_path == alone_path, kept_path);
   let kept_space = try await Held("main") ? Draw(held_path, "", 500);
   check("held: the whole space is drawn as the file read alone", kept_space == every, "");
+  check("held: all of the program is in the space between its questions", size(Meaning) == whole_entries && edge_count(Meaning) == facts_between,
+        str(size(Meaning)) + " " + str(edge_count(Meaning)));
   let kept_drawn = try await Held("main") ? Draw(held_path, "mammal", 50);
-  check("held: a name's space is drawn as the file read alone", kept_drawn == alone_drawn, kept_drawn);
+  check("held: a name's spheres are drawn as the file read alone, in the space of the whole program", spheres_of(kept_drawn) == spheres_of(alone_drawn) &&
+        contains_text(kept_drawn, "\nentries\t" + str(whole_entries) + "\t" + str(facts_between) + "\n") &&
+        !contains_text(alone_drawn, "\nentries\t" + str(whole_entries) + "\t"), kept_drawn);
+  check("held: what is held is let go, and the space with it", await Held("main") ? Forget(), "");
+  check("held: the space is empty once it is", size(Meaning) == 0 && edge_count(Meaning) == 0, str(size(Meaning)));
   // another file at the same path is read again: a program of other facts
   let others = program_of([is_a("kitten", "cat", 0), is_a("cat", "mammal", 20)], "other");
   let k = try decode(sealed(encode_body(others)));
@@ -1304,7 +1375,7 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   try write_all(held_path, file);
   let held_again = try await Held("main") ? Ask(held_path, "mammal", 50);
   check("held: the first file read again after another", held_again == alone[1], held_again);
-  check("held: what is held is let go", await Held("main") ? Forget(), "");
+  check("held: what is held is let go before a program is written", await Held("main") ? Forget(), "");
   let after_forget = try await Held("main") ? Ask(held_path, "mammal", 50);
   check("held: once let go, the next question reads its file", after_forget == alone[1], after_forget);
   for fname in try list_dir(held_dir) {

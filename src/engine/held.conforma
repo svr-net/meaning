@@ -1,17 +1,26 @@
-// Questions answered from a program held between them: the page and `meaning serve` answer many questions in one process,
-// and ask Held, which keeps the program file a question names decoded for as long as the file stays as it is. A process
-// that answers one question (each other command of `meaning`) reads the file itself.
+// Questions answered from a program held between them: the page and `meaning serve` answer many questions in one process, and
+// ask Held, which keeps the program file a question names, decoded, for as long as the file stays as it is, and with it the
+// space `Meaning` that the whole program expands into (world.conforma, expand). Every question after the first asks that space,
+// and the space's index alone says which facts it is about: the names, the kinds of link, the figures and the dates are its
+// entries and every fact is an edge of it. Nothing of this is stored in the file. A process that answers one question (each other
+// command of `meaning`) reads the file itself and puts in only what that question needs, as is done here for a program of more
+// than WHOLE facts.
 
 import "program.conforma";
 import "file.conforma";
 import "store.conforma";
+import "expand.conforma";
 import "compiled.conforma";
 import "world.conforma";
 import "query.conforma";
 
+// The most facts of a program held in the space whole, well within the 2 GiB a page's memory stops at: as WebAssembly that many
+// took 27 seconds to put in and 728 MiB in all (275,416 facts 12.7 seconds and 509 MiB). A larger program is asked part by part
+// instead, with the same answers.
+const WHOLE = 1 << 19;
+
 // A program file read and compiled (compiled.conforma) once for the questions that follow it: again only when it is no longer
-// the file held (its digest differs), and its findings worked out once, when they are first asked for. What a question asks of
-// the space is put in for that question (world.conforma), and the space `Meaning` is empty between questions.
+// the file held (its digest differs), and its findings worked out once, when they are first asked for.
 struct Kept {
   path: String,
   digest: Bytes,       // the digest the file held was written with; empty when nothing is held
@@ -26,85 +35,105 @@ def Kept.none() -> Kept {
 
 // The program file at `path` read and compiled, unless it is the one held, which was at `held` with the digest `digest`.
 def newer(path: String, held: String, digest: Bytes) -> Result<Option<Kept>, String> with io {
-  let data = try program_bytes(path);
-  let its = try digest_of(data);
-  if (path == held && len(its) > 0 && its == digest) {
-    return Ok(None);
+  if (path == held && len(digest) > 0) {
+    match (digest_in(path)) {
+      Ok(its) => {
+        if (its == digest) {
+          return Ok(None);
+        }
+      }
+      Err(e) => {}   // told below, by reading the file
+    }
   }
-  let l = try decode_at(data, path);
+  let l = try decode_at(try program_bytes(path), path);
   let c = compile_program(l.program);
   return Ok(Some(Kept(path, l.digest, l.program, c, None)));
 }
 
+// The program file at `path` held, and the whole of it in the space, unless it is already.
+def ready(path: String, inout kept: Kept, inout run: Run) -> Result<Unit, String> with io, actor_io {
+  match (try newer(path, kept.path, kept.digest)) {
+    Some(k) => {
+      let_go(inout run);
+      kept = k;
+      run = run_of(kept.program, kept.compiled, WHOLE);
+    }
+    None => {}
+  }
+  return Ok();
+}
+
+// What the questions of a held program are asked of: the whole of it in the space, or, of one with more than `most` facts, a part
+// for each.
+def run_of(p: Program, c: Compiled, most: Int) -> Run with actor_io {
+  return match (len(c.facts) <= most) { true => expand(p, c), false => Run.part(p, c), };
+}
+
+// The space emptied, and what the run held of it let go.
+def let_go(inout run: Run) with actor_io {
+  renew(Meaning);
+  run = Run.none(Schema.of(Program.empty()), None);
+}
+
 actor Held [pinned: true] {
   state kept: Kept = Kept.none();
+  state run: Run = Run.none(Schema.of(Program.empty()), None);
+
+  // The program at `path` held before a question asks for it, so that the first has not to wait.
+  on Hold(path: String) -> Result<Unit, String> with io, actor_io {
+    try ready(path, inout kept, inout run);
+    return Ok();
+  }
 
   on Ask(path: String, name: String, limit: Int) -> Result<String, String> with io, actor_io {
-    match (try newer(path, kept.path, kept.digest)) {
-      Some(k) => {
-        kept = k;
-      }
-      None => {}
-    }
-    return ask_text(kept.program, kept.compiled, name, limit);
+    try ready(path, inout kept, inout run);
+    let answer = run.ask(kept.program, kept.compiled, name, limit);
+    run.answered();
+    return answer;
   }
 
   on Find(path: String, subject: String, kind: String, object: String, limit: Int) -> Result<String, String> with io, actor_io {
-    match (try newer(path, kept.path, kept.digest)) {
-      Some(k) => {
-        kept = k;
-      }
-      None => {}
-    }
-    return found_text(kept.program, kept.compiled, subject, kind, object, limit);
+    try ready(path, inout kept, inout run);
+    let answer = run.find(kept.program, kept.compiled, subject, kind, object, limit);
+    run.answered();
+    return answer;
   }
 
   on Impact(path: String, name: String, hops: Int, limit: Int) -> Result<String, String> with io, actor_io {
-    match (try newer(path, kept.path, kept.digest)) {
-      Some(k) => {
-        kept = k;
-      }
-      None => {}
-    }
-    return impact_text(kept.program, kept.compiled, name, hops, limit);
+    try ready(path, inout kept, inout run);
+    let answer = run.impact(kept.program, kept.compiled, name, hops, limit);
+    run.answered();
+    return answer;
   }
 
   on Findings(path: String, limit: Int) -> Result<String, String> with io, actor_io {
-    match (try newer(path, kept.path, kept.digest)) {
-      Some(k) => {
-        kept = k;
-      }
-      None => {}
-    }
+    try ready(path, inout kept, inout run);
     if (is_none(kept.found)) {
-      kept.found = Some(findings_of(kept.program, kept.compiled));
+      let found = run.findings(kept.program, kept.compiled);
+      run.answered();
+      kept.found = Some(found);
     }
     return Ok(findings_text(kept.program, kept.compiled, unwrap_or(kept.found, []), limit));
   }
 
   on Path(path: String, a: String, b: String) -> Result<String, String> with io, actor_io {
-    match (try newer(path, kept.path, kept.digest)) {
-      Some(k) => {
-        kept = k;
-      }
-      None => {}
-    }
-    return path_text(kept.program, kept.compiled, a, b);
+    try ready(path, inout kept, inout run);
+    let answer = run.path(kept.program, kept.compiled, a, b);
+    run.answered();
+    return answer;
   }
 
-  // The space drawn: of every name, or the part a question about `name` runs in.
+  // The space drawn: all of it, or the part a question about `name` finds its answer in.
   on Draw(path: String, name: String, most: Int) -> Result<String, String> with io, actor_io, approx_route {
-    match (try newer(path, kept.path, kept.digest)) {
-      Some(k) => {
-        kept = k;
-      }
-      None => {}
-    }
-    return space_text(kept.program, kept.compiled, name, most);
+    try ready(path, inout kept, inout run);
+    let answer = run.drawn(kept.program, kept.compiled, name, most);
+    run.answered();
+    return answer;
   }
 
-  // What is held let go.
-  on Forget() -> Bool {
+  // What is held let go, the space with it.
+  on Forget() -> Bool with actor_io {
+    let_go(inout run);
     kept = Kept.none();
     return true;
   }

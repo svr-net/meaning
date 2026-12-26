@@ -297,6 +297,35 @@ def Tree.ways_up(t: Tree, n: Int) -> Map<Int, Int> {
   return before;
 }
 
+// Every name below `n` in the tree, the fewest steps first.
+def Tree.below(t: Tree, n: Int) -> List<Int> {
+  var seen: Map<Int, Bool> = map();
+  seen[n] = true;
+  var out: List<Int> = [n];
+  var at = 0;
+  while (at < len(out)) {
+    for k in t.children_of(out[at]) {
+      if (!has(seen, k)) {
+        seen[k] = true;
+        out.append(k);
+      }
+    }
+    at += 1;
+  }
+  return slice(out, 1, len(out));
+}
+
+// Names read off the space, in the order of the tree they are in, which says how many steps away each is: where the space put
+// them, which depends on what else is in it, decides nothing of an answer. A name the order lacks comes last.
+def in_order(names: List<Int>, order: List<Int>) -> List<Int> {
+  var those: Map<Int, Bool> = map();
+  for n in names {
+    those[n] = true;
+  }
+  let out = keep(order, fn(n: Int) => has(those, n));
+  return match (len(out) == len(names)) { true => out, false => concat(out, keep(names, fn(n: Int) => !contains(order, n))), };
+}
+
 // The tree's strongly connected components (Tarjan's, without recursion), by name (the program has `count` of them): a name's
 // component, by number, -1 when the tree does not have it. Names on one cycle (each lies in the other through the tree) share
 // one; every other name has one of its own.
@@ -999,7 +1028,7 @@ def Geometry.fit(inout g: Geometry, asks: List<Ask>) with actor_io {
 
 // What holds `node`: the names whose spheres hold its sphere, as `over` walks the space's links up, and the holders it
 // and each of those lie in by the stated edge alone, with what holds them; the holders of a name that is no sphere, by
-// the stated edges. What it is, or where it lies, everything that follows, each once.
+// the stated edges. What it is, or where it lies, everything that follows, each once and the fewest steps first.
 def Geometry.above(g: Geometry, node: Int) -> List<Int> with actor_io {
   var out: List<Int> = [];
   var seen: Map<Int, Bool> = map();
@@ -1033,18 +1062,18 @@ def Geometry.above(g: Geometry, node: Int) -> List<Int> with actor_io {
       }
     }
   }
-  return out;
+  return in_order(out, keys(g.tree.ways_up(node)));
 }
 
-// What lies in `node`, at most `limit`: the spheres in its sphere, as `under` walks the space's links down (nearest the
-// centre first), the names in each of those and in it by the stated edge, and what lies in those in turn.
+// What lies in `node`, the fewest steps first and at most `limit`: the spheres in its sphere, as `under` walks the space's links
+// down, the names in each of those and in it by the stated edge, and what lies in those in turn.
 def Geometry.below(g: Geometry, node: Int, limit: Int) -> List<Int> with actor_io {
   var out: List<Int> = [];
   var seen: Map<Int, Bool> = map();
   seen[node] = true;
   var todo: List<Int> = [node];
   var at = 0;
-  while (at < len(todo) && len(out) < limit) {
+  while (at < len(todo)) {
     let x = todo[at];
     at += 1;
     var inside: List<Int> = [x];
@@ -1077,7 +1106,7 @@ def Geometry.below(g: Geometry, node: Int, limit: Int) -> List<Int> with actor_i
       }
     }
   }
-  return slice(out, 0, min(limit, len(out)));
+  return slice(in_order(out, g.tree.below(node)), 0, min(limit, len(out)));
 }
 
 // Whether two names lie apart, but for `but` (-1 for none): neither lies in the other, and nothing lies in both other
