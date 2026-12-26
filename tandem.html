@@ -6,26 +6,26 @@
 :root{color-scheme:dark;--bg:#0a2540;--band:#0d2e4f;--deep:#071b30;--line:#2a557f;--ink:#fff;--soft:#b9cde0;--sky:#8fd3ff;--pink:#ff7ba1;--gold:#ffd27a;--mbar:#e0457a;--cbar:#3f9ad6;
 --sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace}
 *{box-sizing:border-box;min-width:0}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 var(--sans);overflow-x:clip}
-header{background:var(--deep);border-bottom:1px solid var(--line);padding:12px max(5vw,16px);font-size:15px}header a{display:inline-block;padding:4px 18px 4px 0}
-section,footer{padding:clamp(28px,4vw,56px) max(5vw,16px)}section:nth-of-type(even){background:var(--band)}
+body{margin:0;background:var(--bg);color:var(--ink);font:15.5px/1.5 var(--sans);overflow-x:clip}
+header{background:var(--deep);border-bottom:1px solid var(--line);padding:8px max(5vw,16px);font-size:14.5px}header a{display:inline-block;padding:4px 18px 4px 0}
+section,footer{padding:clamp(18px,2.2vw,30px) max(5vw,16px)}section:nth-of-type(even){background:var(--band)}
 .in{max-width:1240px;margin:0 auto}
-h1{font-weight:300;font-size:clamp(34px,5vw,52px);line-height:1.05;margin:0 0 14px}
-h2{font-weight:300;font-size:clamp(25px,3.3vw,35px);line-height:1.12;margin:0 0 10px}
+h1{font-weight:300;font-size:clamp(30px,4vw,42px);line-height:1.05;margin:0 0 10px}
+h2{font-weight:300;font-size:clamp(22px,2.6vw,28px);line-height:1.12;margin:0 0 8px}
 h3{font-size:16px;font-weight:600;margin:0 0 6px}
-p{max-width:70ch;margin:0 0 12px}.lede{font-size:18px}.sub{color:var(--soft);font-size:15px}
+p{max-width:92ch;margin:0 0 8px}.lede{font-size:17px}.sub{color:var(--soft);font-size:15px}
 a{color:var(--sky)}code,pre{font-family:var(--mono);font-size:13px}code{overflow-wrap:anywhere;color:var(--gold)}
 pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ink);line-height:1.6}
 .m{color:var(--pink)}.c{color:var(--sky)}b.m,b.c{font-weight:600}
-.pick{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0 18px}
-button{font:inherit;font-size:15px;min-height:44px;padding:8px 14px;border-radius:6px;border:1px solid var(--line);background:transparent;color:var(--ink);cursor:pointer;text-align:left}
+.pick{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 12px}
+button{font:inherit;font-size:15px;min-height:40px;padding:6px 12px;border-radius:6px;border:1px solid var(--line);background:transparent;color:var(--ink);cursor:pointer;text-align:left}
 button:hover{border-color:var(--sky)}button[aria-pressed=true]{background:var(--gold);border-color:var(--gold);color:#071b30;font-weight:600}
 :focus-visible{outline:3px solid var(--gold);outline-offset:2px}
 /* the two lanes, and what crosses between them */
 .flow{display:grid;grid-template-columns:minmax(0,1fr) minmax(118px,.42fr) minmax(0,1.25fr);grid-template-areas:"hm . hc" "a x c" "b y c"}
 .flow>.hm{grid-area:hm}.flow>.hc{grid-area:hc}.flow>.a{grid-area:a}.flow>.b{grid-area:b}.flow>.x{grid-area:x}.flow>.y{grid-area:y}.flow>.big{grid-area:c}
 .head{font-size:20px;font-weight:600;padding-bottom:8px}
-.card{background:var(--deep);padding:14px 16px;border-top:3px solid var(--pink)}
+.card{background:var(--deep);padding:10px 14px;border-top:3px solid var(--pink)}
 .a{margin-bottom:14px}.big{border-color:var(--sky);display:flex;flex-direction:column}.big .draw{flex:1;display:flex;align-items:center;overflow-x:auto}
 .cross{align-self:center;text-align:center;font-size:13px;line-height:1.35;color:var(--soft);padding:0 6px}
 .cross i{display:block;height:2px;background:currentColor;margin:7px 2px;position:relative}
@@ -40,38 +40,38 @@ svg{display:block;flex:none;margin:auto;font-family:var(--sans)}#space svg{width
 @media(min-width:560px) and (max-width:900px){.a,.b{margin-right:14%}.big{margin-left:14%}}
 @media(max-width:640px){#space svg{flex:none;width:470px;max-width:none}}
 /* times */
-.time{margin:22px 0 0}.bar{display:flex;gap:2px;height:28px;margin:8px 0}.bar span{border-radius:4px;color:#071b30;font-size:14px;font-weight:600;line-height:28px;padding-left:8px;overflow:hidden;white-space:nowrap}
-.bar .bm{background:var(--mbar);color:#fff}.bar .bc{background:var(--cbar)}.bar .bb{background:repeating-linear-gradient(135deg,var(--mbar) 0 6px,var(--cbar) 6px 12px)}.bar .thin{padding:0}h2.first{margin-top:34px}
+.time{margin:10px 0 0}.bar{display:flex;gap:2px;height:28px;margin:8px 0}.bar span{border-radius:4px;color:#071b30;font-size:14px;font-weight:600;line-height:28px;padding-left:8px;overflow:hidden;white-space:nowrap}
+.bar .bm{background:var(--mbar);color:#fff}.bar .bc{background:var(--cbar)}.bar .bb{background:repeating-linear-gradient(135deg,var(--mbar) 0 6px,var(--cbar) 6px 12px)}.bar .thin{padding:0}h2.first{margin-top:20px}
 dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:2px 16px;margin:0;font-size:15px}dt{text-align:right;font-variant-numeric:tabular-nums;font-weight:600}dd{margin:0;color:var(--soft)}
 .times{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:12px 48px}
 /* whose is what */
-.own{border-top:1px solid var(--line)}.own>div{display:grid;grid-template-columns:9.5em minmax(0,1fr) minmax(0,1fr);gap:4px 28px;padding:12px 0;border-bottom:1px solid var(--line)}
+.own{border-top:1px solid var(--line)}.own>div{display:grid;grid-template-columns:9.5em minmax(0,1fr) minmax(0,1fr);gap:4px 28px;padding:7px 0;border-bottom:1px solid var(--line)}
 .own h3{margin:0}.own p{margin:0;font-size:15px}
 @media(max-width:640px){.own>div{grid-template-columns:minmax(0,1fr)}.own p::before{content:"Meaning: ";color:var(--pink);font-weight:600}.own p+p::before{content:"Conforma: ";color:var(--sky)}.own .top{display:none}}
-.not{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:26px 48px;margin-top:20px}.not p{font-size:15.5px;margin:0}.not h3{font-size:18px;color:var(--gold)}
+.not{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:14px 48px;margin-top:10px}.not p{font-size:15px;margin:0}.not h3{font-size:16px;margin:0 0 2px;color:var(--gold)}
 footer{color:var(--soft);font-size:14px;background:var(--deep)}
 </style></head><body>
 <header><div class="in"><a href="index.html">Meaning</a><a href="codemap.html">Code map</a><a href="https://svr-net.github.io/conforma/">Conforma</a></div></header>
 
 <section><div class="in">
 <h1>Meaning and Conforma in tandem</h1>
-<p class="lede"><b class="m">Meaning</b> is a program written in the <b class="c">Conforma</b> language. Conforma finds how the words of a sentence hang together, holds the space and runs the math. Meaning decides what a text states and what to put in that space. Conforma knows nothing about Meaning.</p>
+<p class="lede"><b class="m">Meaning</b> is a program in the <b class="c">Conforma</b> language. Conforma links the words of a sentence, holds the space and runs the math; Meaning decides what a text states and what goes in that space. Conforma knows nothing about Meaning.</p>
 <h2 class="first">Reading a sentence</h2>
 <div class="pick" id="sentences" role="group" aria-label="Sentence"></div>
 <div class="flow">
 <div class="head m hm">Meaning</div><div class="head c hc">Conforma</div>
-<div class="card a"><h3>Makes the text ready</h3><p class="sub" style="margin:0">Reads the source 64 KiB at a time and cuts it into parts. Notes the short forms given in brackets, and sets what brackets hold apart, to be read by itself.</p></div>
+<div class="card a"><h3>Makes the text ready</h3><p class="sub" style="margin:0">Cuts the source into parts, notes short forms, and sets what brackets hold apart.</p></div>
 <div class="cross x"><span>the text</span><i></i><code>read_links</code></div>
 <div class="card big"><h3>Links the words</h3><div class="draw" id="links"></div><p class="hint" id="linknote"></p></div>
 <div class="cross y"><span>words and links</span><i></i></div>
 <div class="card b"><h3>Takes the facts</h3><div id="facts"></div></div>
 </div>
-<p class="sub" style="margin-top:16px">Meaning then writes the five facts of these four sentences as records: names, kinds of link and byte offsets, never the text. Conforma's library packs, compresses and hashes them. The file is 321 bytes for 103 bytes of text; on a text of 10.7 MB it is 2.85 MB.</p>
+<p class="sub" style="margin-top:10px">Meaning writes the five facts of these sentences as records, never the text; Conforma's library packs, compresses and hashes them. The file is 321 bytes for 103 bytes of text, and 2.93 MB for a text of 10.7 MB.</p>
 </div></section>
 
 <section><div class="in">
 <h2>Answering a question</h2>
-<p>The file holds only facts. This page’s engine puts all of them in the space at the first question and keeps them there for the next. For these four sentences that is 37 entries (8 names, 4 wordings, 20 suffixes and the 5 spheres that hold them) and 6 edges (the 5 facts, and “toxicity” to the word it is made of). Every question is asked of that one space.</p>
+<p>The first question puts the whole program in the space, where it stays: here 37 entries (8 names, 4 wordings, 20 suffixes and the 5 spheres that hold them) and 6 edges (the 5 facts, and “toxicity” to the word it is made of).</p>
 <div class="pick" id="questions" role="group" aria-label="Question"></div>
 <div class="flow">
 <div class="head m hm">Meaning</div><div class="head c hc">Conforma</div>
@@ -81,7 +81,7 @@ footer{color:var(--soft);font-size:14px;background:var(--deep)}
 <div class="cross y"><span id="gives"></span><i></i></div>
 <div class="card b"><h3>Says it in words</h3><pre id="answer"></pre></div>
 </div>
-<p class="sub" style="margin-top:16px">The entries, what lies in what, and the edges are as recorded. Only what an answer comes from is drawn. Sizes and positions are drawn to be legible: the real space has 16 dimensions.</p>
+<p class="sub" style="margin-top:10px">Only what an answer comes from is drawn, at sizes and places that are legible: the real space has 16 dimensions.</p>
 </div></section>
 
 <section><div class="in">
@@ -94,27 +94,27 @@ footer{color:var(--soft);font-size:14px;background:var(--deep)}
 <div class="bar" role="img" aria-label="Loading the file 0.4 seconds by both, compiling 0.3 seconds by Meaning, putting everything in the space 4.8 seconds by Conforma"><span class="bb thin" style="flex:0.37"></span><span class="bm thin" style="flex:0.27"></span><span class="bc" style="flex:4.8">4.8 s</span></div>
 <dl><dt>0.4 s</dt><dd>loading the file: <b class="m">Meaning's</b> records, <b class="c">Conforma's</b> unpacking</dd><dt>0.3 s</dt><dd><b class="m">Meaning</b> compiles what lies in what and what each wording says</dd><dt>4.8 s</dt><dd><b class="c">Conforma</b> places and links the 211,270 entries and 292,517 edges <b class="m">Meaning</b> gives it</dd><dt>18 ms</dt><dd>the answer to “find ? is toxic”, by both</dd></dl></div>
 </div>
-<p class="sub" style="margin-top:20px">All but the answer happens once while the file stays the same, and the engine then takes up to 488 MiB, where a question on its own, with only its part in the space, takes 168. Asked again, “find ? is toxic” takes 0.4 ms. In this page’s engine, on one thread, the first question to the same facts takes 8.8 s. Medians of 2 runs for reading, 3 for the parts of the first question, 4 for its answer and 10 for asking again, on 4 processors; the page’s engine was timed once. How much of the 4.8 s is Meaning’s own work was not measured apart.</p>
+<p class="sub" style="margin-top:10px">All but the answer happens once while the file stays the same, and takes up to 488 MiB; asked again, the question takes 0.4 ms. In this page's engine, on one thread, the first takes 8.8 s. Medians of 2 to 10 runs on 4 processors, the page once. Meaning's part of the 4.8 s was not measured apart.</p>
 </div></section>
 
 <section><div class="in">
 <h2>Whose work it is</h2>
 <div class="own" id="own"><div class="top"><span></span><b class="m">Meaning</b><b class="c">Conforma</b></div></div>
-<p class="sub" style="margin-top:16px">Meaning's engine is written in Conforma, but for one short C++ file that unwraps the texts of a dataset download (<a href="codemap.html">every file and its size</a>). It is pinned to a released version of Conforma, so each side is tested and released on its own.</p>
+<p class="sub" style="margin-top:10px"><a href="codemap.html">Every file and its size.</a> Meaning is pinned to a released version of Conforma, so each side is tested and released on its own.</p>
 </div></section>
 
 <section><div class="in">
 <h2>What the picture must not hide</h2>
 <div class="not">
-<div><h3>No question searches by nearness</h3><p>The space says which facts a question is about: by its edges, their labels and what lies in what. As entries go in, Conforma also builds the graph that finds nearest neighbours, which HNSW is known for. No question uses it.</p></div>
-<div><h3>A command that asks one question does it another way</h3><p>Putting a whole program in pays when many questions follow, as here and in <code>meaning serve</code>. A command that answers one question picks the facts it needs by Meaning’s own lists and puts in only those. The answers are the same.</p></div>
-<div><h3>The fused kernels do not read</h3><p>They run when things are placed and fitted in the space. Linking words, the bulk of reading, is work on tables and calls none of them. A GPU would therefore not make reading faster. This is from reading the source, not from a profile.</p></div>
-<div><h3>GPU and QPU are choices, not the default</h3><p>Unless the host asks for another backend, the math runs as compiled loops on the CPU. Asked for a QPU on a machine without one, Conforma simulates it, and says so.</p></div>
-<div><h3>Conforma can link a sentence and the fact still be wrong</h3><p>“The toxicity of mercury is well known” also gives “toxicity be well”. On sentences kept aside for testing, 63.8% of the facts read are right, and 70.2% of the facts that should be read are found.</p></div>
+<div><h3>No question searches by nearness</h3><p>Facts are found by the space's edges, their labels and what lies in what. The nearest-neighbour graph HNSW is known for is built too, and no question uses it.</p></div>
+<div><h3>A command that asks one question does it another way</h3><p>It picks the facts it needs by Meaning's own lists and puts in only those. The answers are the same.</p></div>
+<div><h3>The fused kernels do not read</h3><p>They place and fit things in the space. Linking words, the bulk of reading, is work on tables, so a GPU would not make reading faster. This is from the source, not from a profile.</p></div>
+<div><h3>GPU and QPU are choices, not the default</h3><p>Unless the host asks otherwise the math runs on the CPU. A QPU that is not there is simulated, and Conforma says so.</p></div>
+<div><h3>A linked sentence can still give a wrong fact</h3><p>“The toxicity of mercury is well known” also gives “toxicity be well”. On sentences kept aside for testing, 63.8% of the facts read are right, and 70.2% of those that should be read are found.</p></div>
 </div>
 </div></section>
 
-<footer><div class="in">Recorded on 26 December 2026 from Meaning 7.4.0 on Conforma 3.6.0. This page replays that output. Each build of the site puts the same sentences and questions to the engine and compares the facts, the answers and the file's size with what is shown here; the times and the drawings are not compared. To run the engine yourself, open <a href="index.html#try">the Meaning page</a>.</div></footer>
+<footer><div class="in">Recorded on 26 December 2026 from Meaning 7.4.0 on Conforma 3.6.0. Each build of the site puts the same sentences and questions to the engine and compares the facts, the answers and the file's size with what is shown; the times and the drawings are not compared. The engine itself runs on <a href="index.html#try">the Meaning page</a>.</div></footer>
 
 <script>{
 const $=i=>document.getElementById(i);
