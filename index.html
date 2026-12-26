@@ -488,7 +488,7 @@ function pick(n) {
     ((d.leaves[n] || []).length ? ` ${s.tree === LINKS ? 'Wordings in it' : 'Names in it that hold nothing'}: ${d.leaves[n].join(', ')}.` : '') +
     (linked ? ` Search graph links: ${linked}.` : '');
   const add = (text, fn) => { const b = Object.assign(document.createElement('button'), { textContent: text }); b.onclick = fn; $('space-pick').append(' ', b); return b; };
-  if (d.from && s.label !== 'world' && s.tree !== LINKS) add('Draw the space of ' + s.label, () => drawing(d.from, s.label));
+  if (d.from && s.label !== 'world' && s.tree !== LINKS) { const name = s.label.replace(/ in [0-9a-f]{12}:\d+$/, ''); add('Draw the space of ' + name, () => drawing(d.from, name)); }   // "cell in 0289e1ca65ff:0": the cell as that text uses it
   if (d.from && s.label !== 'world' && s.tree === LINKS) {
     const say = (d.leaves[n] || [s.label])[0].replace(/^not /, '');
     add('Find the facts that say ' + say, () => {

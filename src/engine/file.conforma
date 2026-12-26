@@ -1047,12 +1047,13 @@ def decode_into(data: Bytes, inout p: Program) -> Result<Decoded, String> {
       if (merged && has(p.facts, g)) {
         let both = list.concat(p.places(g), [w]);   // one fact of two spellings: all its places
         p.place_at(g, both);
+      } else if (g == same_fact_before && where_less(before_at, w) && !p.one_text(before_at, w)) {
+        p.say(g, w);   // the fact again: said by another text, further on
       } else {
-        // the fact again: said by another text, further on
-        if (has(p.facts, g) && (same_fact_before != g || !where_less(before_at, w) || p.one_text(before_at, w))) {
+        if (has(p.facts, g)) {
           return Err("fact " + str(i) + " is written twice");
         }
-        p.say(g, w);
+        p.facts[g] = w;
       }
       same_fact_before = g;
       before_at = w;

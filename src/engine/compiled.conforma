@@ -166,6 +166,31 @@ struct Stated {
   text: Int,
 }
 
+// The names of a fact a text says, each with what its own words say it is, step by step: they are in the text, and those the text says
+// to lie in something, with those before them on the way there, are what it uses as its own.
+def Nodes.name_in(inout x: Nodes, g: Gate, text: Int, above: List<Int>, placed: List<Bool>, said: Map<Use, Bool>, inout found: Map<Use, Bool>) {
+  let o = match (g.o) { Ent(n) => n, _ => -1, };
+  for i in 0 .. match (o < 0 || o == g.s) { true => 1, false => 2, } {
+    let end = match (i == 0) { true => g.s, false => o, };
+    var top = -1;                         // the last name up from it that the text says to lie in something
+    var n = end;
+    while (n >= 0) {
+      if (x.only[n] != text) {
+        x.only[n] = match (x.only[n] == NO_TEXT) { true => text, false => SEVERAL, };
+      }
+      if (placed[n] && has(said, Use(n, text))) {
+        top = n;
+      }
+      n = above[n];
+    }
+    n = end;
+    while (top >= 0 && n >= 0) {
+      found[Use(n, text)] = true;
+      n = match (n == top) { true => -1, false => above[n], };
+    }
+  }
+}
+
 // The names as the texts use them told apart, given what the texts say of where names lie and what the names of the kinds say
 // (named_kinds). A name is in a text that names it, or that names what its own name says to be one: a text of whale sharks is of
 // sharks.
@@ -175,46 +200,29 @@ def Nodes.tell_apart(inout x: Nodes, p: Program, facts: List<Gate>, stated: List
   }
   var said: Map<Use, Bool> = map();       // the names a text says to lie in something, as it uses them
   var placed: List<Bool> = [];            // those any text does
+  var above: List<Int> = [];              // what each name's own words say it is (-1: nothing)
   for i in 0 .. len(p.names) {
     placed.append(false);
+    above.append(-1);
     x.only.append(NO_TEXT);
+  }
+  for n in keys(named) {
+    above[n] = named[n];
   }
   for s in stated {
     said[Use(s.lies.what, s.text)] = true;
     placed[s.lies.what] = true;
   }
-  let above = fn(n: Int) => match (get(named, n)) { Some(k) => k, None => -1, };
   var found: Map<Use, Bool> = map();      // of the names in each text, those said to lie in something, and by whose own name they do
-  for g in facts {
-    var ends: List<Int> = [g.s];
-    match (g.o) {
-      Ent(o) => {
-        if (o != g.s) {
-          ends.append(o);
-        }
-      }
-      _ => {}
-    }
-    for w in p.places(g) {
+  let firsts = values(p.facts);           // of each fact, in the order of `facts`
+  for i in 0 .. len(facts) {
+    let text = x.text_of(p, firsts[i]);
+    x.name_in(facts[i], text, above, placed, said, inout found);
+  }
+  for g in keys(p.again) {
+    for w in p.again[g] {
       let text = x.text_of(p, w);
-      for end in ends {
-        var n = end;
-        var top = -1;                     // the last name up from it, by the names alone, that the text says to lie in something
-        while (n >= 0) {
-          if (x.only[n] != text) {
-            x.only[n] = match (x.only[n] == NO_TEXT) { true => text, false => SEVERAL, };
-          }
-          if (placed[n] && has(said, Use(n, text))) {
-            top = n;
-          }
-          n = above(n);
-        }
-        n = end;
-        while (top >= 0 && n >= 0) {
-          found[Use(n, text)] = true;
-          n = match (n == top) { true => -1, false => above(n), };
-        }
-      }
+      x.name_in(g, text, above, placed, said, inout found);
     }
   }
   let only = x.only;
