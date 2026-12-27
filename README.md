@@ -52,7 +52,8 @@ and carries its report.
    way, at the end, where that changes what is said: in a denial ("dogs do not eat meat that is spoiled": "dog not eat some meat")
    and of who does it ("built by some monks"). A number can
    be the object ("Homer died in 1910"), or a figure ("the population of Paris is 2,100,000").
-2. **Stream.** A source is read 64 KiB at a time and cut into parts of at most 64 KiB, each ending at a line or sentence end;
+2. **Stream.** A source is read 64 KiB at a time and cut into parts of at most 64 KiB, each ending at a line end or, in a line longer
+   than 32 KB, where a sentence ends for certain (not after "Mr.");
    64 parts are read together on every thread (`par_collect`). The SHA-1 of the source's text is worked out as it streams
    by. Every fact read is kept, and memory stays bounded however long the source: past twice `--track-max` facts (16,777,216
    by default; the page holds at most 1,048,576, as its WebAssembly memory stops at 2 GiB) the facts that come first in a
@@ -274,6 +275,7 @@ Release 8.2.0, the native executable, 4 processors, `ingest --rows`, with nothin
 | Text | Read and written | Peak memory | Program bytes | Of the text | Facts kept | Names | Let go |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | 2,021,245 bytes of FineWeb-Edu | 18.1 to 22.8 s (4 runs) | 597 MiB | 584,093 | 1/3.5 | 50,731 | 29,009 | 0 |
+| 3,068,571 bytes: 6 documents of 449 to 641 KB | 66.2 s (1 run) | 765 MiB | 787,318 | 1/3.9 | 72,936 | 37,791 | 0 |
 | 10,700,241 bytes of FineWeb-Edu | 114.0 s (1 run) | 807 MiB | 2,902,917 | 1/3.7 | 269,590 | 123,406 | 0 |
 
 In turn on the same machine, slow that day as it is shared, 8.1.0 read the 2 MB in 18.4 to 20.5 s (3 runs) and the 10.7 MB in 108.9 s, at 597
@@ -321,17 +323,24 @@ What was measured of earlier releases is in [docs/earlier-releases.md](docs/earl
 ## Quality
 
 Every release passes the quality gate, `docker build --target quality` (`tests/quality`, its README says how it is made):
-the executable reads two gold sets of FineWeb-Edu sentences, each annotated with the facts it states, and 140 constructed
+the executable reads three gold sets of FineWeb-Edu sentences, each annotated with the facts it states, and 140 constructed
 checks of what is read, what follows and what is found. CI deploys and releases only after it passes, and the release
 carries its report (`quality-<version>.md`). It fails when a check fails or a number falls below `tests/quality/baseline.txt`.
 
-Release 8.2.0 on the two sets:
+Release 8.2.0 on the three sets:
 
 | Set | Sentences | Precision 8.2.0 | Precision 8.1.0 | Recall 8.2.0 | Recall 8.1.0 |
 |---|---:|---:|---:|---:|---:|
 | Held out | 150 | 68.2% (331 of 485) | 64.0% (350 of 547) | 70.9% (107 of 151) | 71.5% (108 of 151) |
+| In whole documents of 449 to 641 KB | 117 | 67.4% (205 of 304) | 66.6% (213 of 320) | 62.2% (46 of 74) | 62.2% (46 of 74) |
 | Development | 580 | 51.8% (1,158 of 2,234) | 49.5% (1,197 of 2,417) | 82.3% (455 of 553) | 82.3% (455 of 553) |
 
+- **Long documents:** the 117 sentences were drawn at random from six documents (an encyclopedia's articles, lectures, abstracts of
+  science, a novel, Darwin's notebooks, scraped pages) and annotated before any reader was run on them; each document is read whole, and
+  a sentence is given the facts read where it stands. Reading them found a fault that 8.2.0 mends: in a line longer than 32 KB (these have
+  some of 133 and 252 KB) a part could end after "Ms.", in the middle of a sentence. The six give the same facts read in one file as one
+  by one, but for one of 73,000 ("her" at the start of a part does not find the name in the sentence before) and the capitals of names
+  that two of them write differently.
 - **Which word a phrase belongs to:** where the grammar allows both the verb and the noun before it, the definitions tell one of them in
   79% of 113 such places in web text (89), and rightly in 84% of those (75). The places were drawn from texts of FineWeb-Edu and judged when the definitions were
   finished, without seeing what they say, by the one that wrote them; 16 more, where the grammar had linked something else wrongly, are not counted. The weakest step is the
@@ -390,7 +399,8 @@ make tools       # the meaning executable, into build/tools
 make quality     # docker build --target quality: the quality gate, its report in build/quality/quality.md
 ```
 
-`make fineweb-cache` downloads the FineWeb-Edu samples once into `.cache/fineweb`; the builds pass them in when present.
+`make fineweb-cache` downloads the FineWeb-Edu samples (20 documents, 8 of 43 to 108 KB, 6 of 449 to 641 KB) once into `.cache/fineweb`;
+the builds pass them in when present, and the quality gate says so when it was not given the six.
 `node tests/page_test.mjs _site` opens the built page in Chrome (playwright-core) and uses it as a reader would; CI runs it on
 every pull request and on the deployed site.
 

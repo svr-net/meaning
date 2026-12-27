@@ -1,0 +1,767 @@
+# Sentences measured inside whole documents: 117 random sentences of the first six documents of sample-10BT (FineWeb-Edu) of
+# 100,000 tokens or more, 449 to 641 KB each (README.md). After the id, the document, by the first 12 digits of its text's
+# SHA-1, and the byte the sentence starts at in it. + is a fact a reader must find, in any of its forms; ~ is acceptable.
+
+== D001 e59b31367b86:35522
+It investigated payments to politicians, especially to the former prime minister Charles Haughey, who was a recipient of large sums of money from businessmen for his personal use.
++ independent tribunal -- investigate -- payment | tribunal -- investigate -- payment
++ Charles Haughey -- be -- former prime minister | Charles Haughey -- be -- prime minister
++ Charles Haughey -- be recipient of -- large sum | Charles Haughey -- be recipient of -- sum | Charles Haughey -- be recipient of -- money | former prime minister -- be recipient of -- large sum | prime minister -- be recipient of -- large sum
+~ payment -- to -- politician
+~ payment -- to -- prime minister
+~ payment -- to -- former prime minister
+~ payment -- to -- Charles Haughey
+~ large sum -- of -- money
+~ Charles Haughey -- be -- recipient
+~ recipient -- of -- large sum
+~ large sum -- from -- businessman
+~ money -- from -- businessman
+~ money -- from -- businessmen
+~ recipient -- of -- money
+~ personal use -- 's -- Charles Haughey
+
+== D002 e59b31367b86:60942
+|Net Errors and Omissions||-1,178.0|
+
+== D003 e59b31367b86:63142
+The Irish stock exchange has its trading floor in Dublin.
++ trading floor -- in -- Dublin | Irish stock exchange -- have in -- Dublin | stock exchange -- have in -- Dublin
+~ Irish stock exchange -- have -- trading floor
+
+== D004 e59b31367b86:111131
+Despite the changeable weather, the Irish are great sports enthusiasts.
++ Irish -- be -- great sports enthusiast | Irish -- be -- sports enthusiast | Irish -- be -- enthusiast
+
+== D005 e59b31367b86:123297
+The International Women's Club formed in 1982.
++ International Women's Club -- form in -- 1982
+
+== D006 e59b31367b86:136676
+Mild winds and fog are common and winds of gale proportion may occur, especially at night, from November to May.
+~ wind -- of -- gale proportion
+~ wind -- occur at -- night
+~ wind -- occur from -- November
+~ wind -- occur to -- May
+~ November -- to -- May
+
+== D007 e59b31367b86:172379
+In spite of politics and religious rancor at times, Trinity, since the 1700s, has been one of Europe's respected institutions, highly competitive and fiercely proud of the highest academic standards.
++ Trinity -- be one of -- respected institution | Trinity -- be one of -- institution | Trinity -- be -- respected institution | Trinity -- be -- institution
+~ respected institution -- of -- Europe
+~ Trinity -- of -- Europe
+
+== D008 e59b31367b86:197057
+Then too, in 2000 and 2001, employers have claimed that a shortage exists in workers trained to use computers, which has resulted in recent governmental attention to the perceived oversight.
+~ shortage -- exist in -- worker
+~ worker -- be trained to use -- computer
+~ worker -- use -- computer
+~ employer -- claim -- shortage
+~ governmental attention -- to -- oversight
+~ recent governmental attention -- to -- perceived oversight
+
+== D009 e59b31367b86:284050
+|Television Sets per 1,000:||473.9|
+
+== D010 e59b31367b86:336394
+- 1½ teaspoons allspice
+
+== D011 e59b31367b86:375870
+Yeats became a noted member of the Hermetic order of the Golden Dawn, a ritual magic society.
++ Yeats -- become member of -- Hermetic order | Yeats -- become member of -- Golden Dawn | Yeats -- become member of -- Hermetic order of the Golden Dawn
++ Hermetic order -- be -- ritual magic society | Golden Dawn -- be -- ritual magic society | Hermetic order of the Golden Dawn -- be -- ritual magic society | Hermetic order -- be -- magic society | Golden Dawn -- be -- magic society
+~ Yeats -- become -- noted member
+~ Yeats -- become -- member
+~ Hermetic order -- of -- Golden Dawn
+~ noted member -- of -- Hermetic order
+
+== D012 e59b31367b86:380241
+London: Oxford University Press, 1915.
+
+== D013 e59b31367b86:389664
+Although children are highly valued, they are still at risk of poverty; studies consistently show that single-parent families and families with three or more children are most at risk ( Johnson 1999).
++ child -- be at risk of -- poverty | child -- be at -- risk
++ single-parent family -- be at -- risk | family -- be at -- risk
+~ risk -- of -- poverty
+~ single-parent family -- risk of -- poverty
+~ family -- with -- child
+
+== D014 e59b31367b86:391881
+The only major study on the division of household tasks of urban Irish families (Kiely 1995) found that, while more than 80 percent of mothers in the study thought that husbands should share housework equally, the reality was that mothers not only did most of the housework but also provided most of the care for the children.
++ mother -- do -- housework
++ mother -- provide -- care | mother -- provide for -- child
+~ care -- for -- child
+~ husband -- share -- housework
+~ study -- on -- division
+~ division -- of -- household task
+~ household task -- of -- urban Irish family
+~ division -- of -- urban Irish family
+~ mother -- in -- study
+~ only major study -- on -- division
+
+== D015 e59b31367b86:404814
+Vegetables and Fruit
+
+== D016 e59b31367b86:425927
+See Ireland, Republic of and Ireland, Northern.
+
+== D017 e59b31367b86:434013
+It boasts the longest river in the British Isles, the Shannon.
++ Shannon -- be -- longest river | Shannon -- be -- river
++ longest river -- in -- British Isles | river -- in -- British Isles | Shannon -- in -- British Isles
+~ interior -- boast -- longest river
+~ interior -- boast -- Shannon
+~ interior of Ireland -- boast -- longest river
+~ Ireland -- boast -- longest river
+~ Ireland -- boast -- Shannon
+
+== D018 e59b31367b86:473304
+Monogamous marriages are the norm, as supported and sanctioned by the state and the Christian churches.
++ monogamous marriage -- be -- norm | marriage -- be -- norm
++ monogamous marriage -- be supported by -- state | norm -- be supported by -- state | marriage -- be supported by -- state
++ monogamous marriage -- be supported by -- Christian church | norm -- be supported by -- Christian church | marriage -- be supported by -- Christian church
+
+== D019 e59b31367b86:473581
+The demands of farm society and economy still place great pressure on rural men and women to marry, especially in some relatively poor rural districts where there is a high migration rate among women, who go to the cities or emigrate in search of employment and social standing commensurate with their education and social expectations.
++ demand -- place -- great pressure | demand -- place -- pressure | demand -- place on -- rural man | demand -- place on -- man
+~ demand -- of -- farm society
+~ demand -- of -- economy
+~ demand -- place on -- woman
+~ demand -- place on -- rural woman
+~ great pressure -- on -- rural man
+~ great pressure -- on -- woman
+~ woman -- go to -- city
+~ woman -- emigrate in search of -- employment
+~ search -- of -- employment
+~ high migration rate -- among -- woman
+~ high migration rate -- be in -- rural district
+~ education -- 's -- woman
+~ employment -- be commensurate with -- education
+~ employment -- be commensurate with -- social expectation
+~ great pressure -- to marry in -- relatively poor rural district
+
+== D020 e59b31367b86:475312
+Children in general adopt their father's surnames.
++ child -- adopt -- father's surname | child -- adopt -- surname
+~ surname -- of -- father
+~ father -- of -- child
+
+== D021 70c793ba6815:76031
+The mechanism of every kind of machinery that works by itself is arranged and kept going by the law of rhythm; and this is another proof of the fact that the whole mechanism of the universe is based on the law of rhythm.
++ mechanism -- be arranged by -- law | mechanism -- be arranged by -- law of rhythm | mechanism -- be arranged by -- rhythm
++ whole mechanism -- be based on -- law | mechanism -- be based on -- law | universe -- be based on -- law | whole mechanism -- be based on -- law of rhythm | whole mechanism -- be based on -- rhythm
+~ mechanism -- of -- kind
+~ mechanism -- of -- machinery
+~ kind -- of -- machinery
+~ law -- of -- rhythm
+~ whole mechanism -- of -- universe
+~ mechanism -- of -- universe
+
+== D022 70c793ba6815:108480
+Hur in Aragic means the beauties of the Heaven, its real meaning is he expression of heavenly beauty.
++ Hur -- mean -- beauty | Hur -- mean -- Heaven
+~ beauty -- of -- Heaven
+~ Hur -- in -- Aragic
+~ real meaning -- be -- expression
+~ expression -- of -- heavenly beauty
+~ real meaning -- be expression of -- heavenly beauty
+~ real meaning -- of -- Hur
+~ Hur -- mean -- heavenly beauty
+
+== D023 70c793ba6815:110963
+In the word Ahud which means God, the only Being, two meanings are involved by assonance.
++ Ahud -- mean -- God | word Ahud -- mean -- God | word -- mean -- God
+~ Ahud -- mean -- only Being
+~ God -- be -- only Being
+~ meaning -- be involved in -- word Ahud
+~ meaning -- be involved in -- Ahud
+~ meaning -- be involved in -- word
+~ meaning -- be involved by -- assonance
+~ word -- be -- Ahud
+
+== D024 70c793ba6815:128286
+Every person explains to us all that they contain.
+
+== D025 70c793ba6815:180452
+Apart from the meaning a word has, even syllables of sound can bring a good result or a disastrous result.
++ syllable -- bring -- good result | syllable -- bring -- result
++ syllable -- bring -- disastrous result
+~ syllable -- of -- sound
+~ word -- have -- meaning
+
+== D026 70c793ba6815:207297
+The best or the worst, somebody likes it.
+
+== D027 70c793ba6815:230106
+It is the same way as of old.
+
+== D028 70c793ba6815:236282
+They altogether lost their idea of their own being, and in that way they deepened and became one with the thing they had come to give to the world.
+~ musician -- lose -- idea
+~ Beethoven -- lose -- idea
+~ Wagner -- lose -- idea
+~ idea -- of -- being
+~ Beethoven -- become one with -- thing
+~ musician -- become one with -- thing
+~ great musician -- lose -- idea
+~ own being -- 's -- Wagner
+~ own being -- 's -- great musician
+~ own being -- 's -- Beethoven
+~ idea -- of -- own being
+~ idea -- 's -- great musician
+~ Wagner -- come to give to -- world
+~ great musician -- come to give to -- world
+~ Beethoven -- come to give to -- world
+~ Wagner -- become with -- thing
+~ great musician -- become with -- thing
+
+== D029 70c793ba6815:256760
+Once a materialist said to me, 'I do not believe I any spirit or soul or hereafter.
+
+== D030 70c793ba6815:303201
+To the one who understands the value of time, spiritual attainment hall Spiritual attainment does not deprive one of material gains.
++ spiritual attainment -- not deprive of -- material gain
+~ value -- of -- time
+~ one -- understand -- value
+
+== D031 70c793ba6815:325500
+It is more a point of view than any teaching or dogma or theory.
++ Sufi message -- be -- point of view | Sufi message -- be -- point | message -- be -- point of view | message of wisdom -- be -- point of view
+~ Sufi message -- be -- view
+~ point -- of -- view
+
+== D032 70c793ba6815:342856
+A woman feels it more perhaps than a man.
++ woman -- feel -- intuition | woman -- feel -- feeling
+~ man -- feel -- intuition
+~ man -- feel -- feeling
+
+== D033 70c793ba6815:375082
+If it is done with love and affection, then every stitch produces a new thought and completes that living thought of love, thus giving inwardly that great help that every soul is in need of. they made?
++ stitch -- produce -- new thought | stitch -- produce -- thought
+~ stitch -- complete -- living thought
+~ stitch -- complete -- thought
+~ living thought -- of -- love
+~ stitch -- give -- great help
+~ soul -- be in need of -- help
+~ soul -- be in need of -- great help
+~ stitch -- be done with -- love
+~ stitch -- be done with -- affection
+~ soul -- be in -- need
+
+== D034 70c793ba6815:386638
+I could use some other word for it -- especially when it is in connection with saints and masters who never died.
+
+== D035 70c793ba6815:396584
+It is from that moment that the soul is born again.
+~ soul -- be born from -- moment
+
+== D036 70c793ba6815:425151
+But as we do not see the engineer before us and only see the mechanism, we involve ourselves in the laws of the working of this mechanism and forget the engineer by whose command this whole mechanism is going on.
+~ law -- of -- working
+~ working -- of -- mechanism
+~ mechanism -- go on by -- command
+~ whole mechanism -- go on by -- command
+~ command -- of -- engineer
+
+== D037 70c793ba6815:430283
+This is because the mind is an entity.
++ mind -- be -- entity
+
+== D038 70c793ba6815:448199
+Of everything else, the soul thinks that it is something else, something different, as, "It is near to me, it is dear to me, it is close to me, because it is related.
+
+== D039 70c793ba6815:449901
+When that is separated by analyzing life better, then the false ego is annihilated.
+
+== D040 70c793ba6815:466738
+Question: Why not call it detachment?
+
+== D041 dcd6daca20e5:23116
+The realized heritability (h (2)) value for spinosad resistance was 0.94.
+~ realized heritability value -- for -- spinosad resistance
+~ heritability value -- for -- spinosad resistance
+~ value -- for -- spinosad resistance
+~ value -- be -- 0.94
+
+== D042 dcd6daca20e5:41731
+We expand and provide new chaetotaxy.
+
+== D043 dcd6daca20e5:65645
+The antimicrobial systems were inhibited by X. nematophila and stimulated by B. subtilis.
++ antimicrobial system -- be inhibited by -- X. nematophila
++ antimicrobial system -- be stimulated by -- B. subtilis
+
+== D044 dcd6daca20e5:117124
+A clade Nymphomyiidae and Chironomidae is only weakly supported by characters of the larval head.
++ clade -- be supported by -- character | clade Nymphomyiidae -- be supported by -- character | Nymphomyiidae -- be supported by -- character | clade Nymphomyiidae and Chironomidae -- be supported by -- character
+~ Chironomidae -- be supported by -- character
+~ character -- of -- larval head
+
+== D045 dcd6daca20e5:166841
+Finally, the size of hosts which yielded single versus multiple parasitoids, and the sizes of these parasitoids, were compared.
+~ size -- of -- host
+~ size -- of -- parasitoid
+~ host -- yield -- multiple parasitoid
+~ host -- yield -- single parasitoid
+~ host -- yield -- parasitoid
+
+== D046 dcd6daca20e5:229711
+Males with genital damage are found in the field, suggesting that the "spare" functions under natural conditions.
++ male -- be found in -- field
+~ male -- with -- genital damage
+~ spare -- function under -- natural condition
+
+== D047 dcd6daca20e5:254195
+Salur, Ali; Darilmaz, Mustafa Cemal; Bauernfeind, Ernst
+
+== D048 dcd6daca20e5:261424
+Different sexual selection intensities may explain the parallel or divergent growth of POF within the scheme of dual ornamentation.
++ sexual selection intensity -- explain -- growth | different sexual selection intensity -- explain -- growth | sexual selection intensity -- explain -- divergent growth | different sexual selection intensity -- explain -- divergent growth | different sexual selection intensity -- explain -- parallel growth
+~ growth -- of -- POF
+~ divergent growth -- of -- POF
+~ growth -- within -- scheme
+~ scheme -- of -- dual ornamentation
+
+== D049 dcd6daca20e5:297446
+Parasitic lice (order Phthiraptera) infest birds and mammals.
++ parasitic louse -- infest -- bird | louse -- infest -- bird | parasitic lice -- infest -- bird
++ parasitic louse -- infest -- mammal | louse -- infest -- mammal | parasitic lice -- infest -- mammal
++ parasitic louse -- be -- order Phthiraptera | parasitic louse -- be -- Phthiraptera | parasitic lice -- be -- order Phthiraptera | parasitic lice -- be -- Phthiraptera
+
+== D050 dcd6daca20e5:299532
+Amongst these species, X. diptychus showed to be strongly influenced by seasonality, since 96.1% of the specimens were collected during the dry season.
++ X. diptychus -- be influenced by -- seasonality
+~ specimen -- be collected during -- dry season
+
+== D051 dcd6daca20e5:320916
+(2) How have new species discoveries changed with time?
+~ new species discovery -- change with -- time
+
+== D052 dcd6daca20e5:336598
+In the optic lobe, numerous immunostained somata were observed at the level of the first optic chiasma, around the lobula, and in the proximal optic lobe.
++ immunostained somata -- be observed in -- optic lobe | somata -- be observed in -- optic lobe | numerous immunostained somata -- be observed in -- optic lobe | immunostained somata -- be observed at -- level | numerous immunostained somata -- be observed at -- level | immunostained soma -- be observed in -- optic lobe | immunostained soma -- be observed at -- level
+~ level -- of -- first optic chiasma
+~ immunostained somata -- be observed in -- proximal optic lobe
+~ immunostained soma -- be observed in -- proximal optic lobe
+~ immunostained somata -- be observed around -- lobula
+~ immunostained soma -- be observed around -- lobula
+~ numerous immunostained somata -- be observed in -- proximal optic lobe
+
+== D053 dcd6daca20e5:337856
+The catalog lists, for all published names, details on the type series, type locality and collector, present status based on literature, all data labels, relevant references and remarks.
+~ catalog -- list -- detail
+~ detail -- on -- type series
+~ detail -- on -- type locality
+~ present status -- be based on -- literature
+~ catalog -- list for -- published name
+~ catalog list -- present -- status
+~ catalog list -- for -- published name
+~ status -- be based on -- literature
+~ detail -- on -- collector
+
+== D054 dcd6daca20e5:401142
+Assassin bugs are one of the most successful clades of predatory animals based on their species numbers (∼6,800 spp.) and wide distribution in terrestrial ecosystems.
++ assassin bug -- be one of -- successful clade | assassin bug -- be one of -- clade | assassin bug -- be -- clade | assassin bug -- be one of -- most successful clade | assassin bug -- be -- successful clade
+~ clade -- of -- predatory animal
+~ successful clade -- of -- predatory animal
+~ assassin bug -- be of -- predatory animal
+~ wide distribution -- in -- terrestrial ecosystem
+~ assassin bug -- in -- terrestrial ecosystem
+
+== D055 dcd6daca20e5:419192
+Mortality and development of the immature stages, pupal body mass, adult sex ratio, fecundity, and egg viability of C. pallens were measured.
+~ mortality -- of -- immature stage
+~ development -- of -- immature stage
+~ egg viability -- of -- C. pallens
+~ fecundity -- of -- C. pallens
+~ immature stage -- of -- C. pallens
+~ adult sex ratio -- of -- C. pallens
+~ pupal body mass -- of -- C. pallens
+
+== D056 dcd6daca20e5:425561
+However, only SbBBI was detected in parasitoid larvae, while no PI could be detected in adult parasitoids that emerged from PI-intoxicated aphids.
++ SbBBI -- be detected in -- parasitoid larva | SbBBI -- be detected in -- parasitoid larvae | SbBBI -- be detected in -- larva
++ PI -- not be detected in -- adult parasitoid | PI -- not be detected in -- parasitoid
+~ adult parasitoid -- emerge from -- PI-intoxicated aphid
+
+== D057 dcd6daca20e5:503972
+ADL and yerba mate were administered orally daily.
+
+== D058 dcd6daca20e5:528834
+While the aquatic habitat was colonized by Nepomorpha already in the Triassic, the Gerromorpha independently adapted to the semi-aquatic habitat in the Early Jurassic.
++ aquatic habitat -- be colonized by -- Nepomorpha
++ Gerromorpha -- adapt to -- semi-aquatic habitat
+~ Gerromorpha -- adapt in -- Early Jurassic
+~ aquatic habitat -- be colonized in -- Triassic
+~ Nepomorpha -- in -- Triassic
+~ habitat -- be colonized in -- Triassic
+~ habitat -- be colonized by -- Nepomorpha
+
+== D059 dcd6daca20e5:604543
+Hai||om hunters boil the milky plant sap of Adenium bohemianum Schinz (Apocynaceae) to reduce it to a thick paste that is applied to their arrows.
++ Hai||om hunter -- boil -- milky plant sap | Hai||om hunter -- boil -- plant sap | Hai||om hunter -- boil -- sap | hunter -- boil -- milky plant sap | om hunter -- boil -- milky plant sap
++ thick paste -- be applied to -- arrow | paste -- be applied to -- arrow
+~ milky plant sap -- of -- Adenium bohemianum Schinz
+~ milky plant sap -- of -- Adenium bohemianum
+~ Adenium bohemianum Schinz -- be -- Apocynaceae
+~ Hai||om hunter -- reduce to -- thick paste
+~ arrow -- of -- Hai||om hunter
+~ milky plant sap -- to -- thick paste
+
+== D060 dcd6daca20e5:635169
+In the Nyae Nyae area of Namibia, Ju|’hoan hunters use larvae of Diamphidia nigroornata Ståhl.
++ Ju|’hoan hunter -- use -- larva | hunter -- use -- larva | hoan hunter -- use -- larva | Ju|’hoan hunter -- use -- larvae | Ju|’hoan hunter -- use -- larva of Diamphidia nigroornata Ståhl | ju| hoan hunter -- use -- larvae
+~ larva -- of -- Diamphidia nigroornata Ståhl
+~ larva -- of -- Diamphidia nigroornata
+~ Nyae Nyae area -- of -- Namibia
+~ Ju|’hoan hunter -- use in -- Nyae Nyae area
+~ hunter -- use in -- Nyae Nyae area
+~ ju| hoan hunter -- use in -- Nyae Nyae area
+
+== D061 ebbc2952d67e:32602
+The sealed strongboxes are taken by armed guard to the railway station.
++ sealed strongbox -- be taken by -- armed guard | strongbox -- be taken by -- armed guard | sealed strongbox -- be taken by -- guard
++ sealed strongbox -- be taken to -- railway station | strongbox -- be taken to -- railway station
+
+== D062 ebbc2952d67e:48197
+The cabby with a scar across his forehead whipped up his horse and clattered toward the station entrance.
+~ cabby -- whip -- horse
+~ cabby -- with -- scar
+~ scar -- across -- forehead
+~ cabby -- clatter toward -- station entrance
+~ horse -- of -- cabby
+
+== D063 ebbc2952d67e:84579
+Pierce could hardly press for an introduction to such an unappetizing couple.
+~ Pierce -- press for -- introduction
+~ introduction -- to -- unappetizing couple
+~ Pierce -- press to -- unappetizing couple
+
+== D064 ebbc2952d67e:88628
+Pierce knew the routine: a young dog was first trained in sparring bouts with as old and toothless-veteran; then it was put into the pit with a “taste dog,” which was expendable but had good spirit.
++ Pierce -- know -- routine
++ young dog -- be trained in -- sparring bout | dog -- be trained in -- sparring bout | young dog -- be trained in -- bout
+~ young dog -- be put into -- pit
+~ young dog -- be put with -- taste dog
+~ taste dog -- have -- good spirit
+~ pit -- with -- taste dog
+
+== D065 ebbc2952d67e:114828
+“But of course we must wait for the weeds to grow up around the site before it takes on the proper appearance.”
+~ weed -- grow around -- site
+
+== D066 ebbc2952d67e:121982
+“Your tales are quite remarkable,” Mrs. Trent said, turning to leave.
+
+== D067 ebbc2952d67e:125521
+Barlow was a reformed buzzer turned rampsman— a pickpocket who had degenerated to plain mugging— whom Pierce had hired, some years back, as a buck cabby.
++ Barlow -- be -- rampsman | Barlow -- be -- reformed buzzer | Barlow -- be -- buzzer
++ Pierce -- hire -- Barlow | Pierce -- hire -- rampsman | Pierce -- hire -- pickpocket | Pierce -- hire as -- buck cabby | Pierce -- hire -- reformed buzzer
+~ rampsman -- be -- pickpocket
+~ Barlow -- be -- pickpocket
+~ pickpocket -- degenerate to -- plain mugging
+
+== D068 ebbc2952d67e:136009
+He lost all sense of time, and never heard the noise of the crowd that followed the execution.
+~ crowd -- follow -- execution
+~ noise -- of -- crowd
+~ noise -- follow -- execution
+~ sense -- of -- time
+
+== D069 ebbc2952d67e:166361
+Then his fingers again felt cold metal.
+~ finger -- feel -- cold metal
+~ finger -- of -- Pierce
+
+== D070 ebbc2952d67e:200171
+Criminals of the day also utilized the fracas— as a staged event— to cover illegal activities, and this maneuver was known as a “jolly gaff.”
++ criminal -- utilize -- fracas
+~ criminal -- of -- day
+~ fracas -- be -- staged event
+~ criminal -- utilize as -- staged event
+~ criminal -- cover -- illegal activity
+~ staged event -- cover -- illegal activity
+~ maneuver -- be known as -- jolly gaff
+
+== D071 ebbc2952d67e:213325
+Then Willy disappeared.
+
+== D072 ebbc2952d67e:226481
+“Bit above me,” he said finally, and turned back to stare at his glass.
+~ glass -- 's -- man
+
+== D073 ebbc2952d67e:270531
+In London, the Metropolitan Police, founded by Sir Robert Peel in 1829, was headquartered in a district known as Scotland Yard.
++ Metropolitan Police -- be founded by -- Robert Peel | Metropolitan Police -- be founded by -- Sir Robert Peel
++ Metropolitan Police -- be headquartered in -- Scotland Yard | Metropolitan Police -- be headquartered in -- district
++ Metropolitan Police -- be founded in -- 1829
+~ Metropolitan Police -- be in -- London
+~ Metropolitan Police -- be headquartered in -- London
+~ district -- be known as -- Scotland Yard
+
+== D074 ebbc2952d67e:290330
+“It was late in the day, sir, with all respects, and I was not at my best,” Bill said, staring pointedly at the gold piece.
+~ Bill -- stare at -- gold piece
+~ Bill -- say -- gold piece
+
+== D075 ebbc2952d67e:291300
+Wants me to snaffle five barkers, and I say five’s a goodly number, and he says he wants them quick-like, and he’s nervous, and in a hurry, and he’s showing plenty of ream thickers to pay up on the spot.”
+
+== D076 ebbc2952d67e:325706
+“There are things for you to do.
+
+== D077 ebbc2952d67e:329975
+Victorians dealt with their uncertainty in two ways.
++ Victorian -- deal with -- uncertainty | Victorians -- deal with -- uncertainty
+~ Victorian -- deal in -- way
+~ uncertainty -- of -- Victorian
+~ Victorians -- deal in -- way
+
+== D078 ebbc2952d67e:347754
+Instead, he remained near the far end of the platform, apparently curious about the recovery of the woman who had fainted.
++ Pierce -- remain near -- far end | Pierce -- remain near -- end | Pierce -- remain near -- platform
+~ far end -- of -- platform
+~ recovery -- of -- woman
+
+== D079 ebbc2952d67e:375593
+Agar slapped his knee.
++ Agar -- slap -- knee
+~ knee -- of -- Agar
+
+== D080 ebbc2952d67e:430258
+On February 8th, the following day, Pierce was returned to Harranby’s office and told the news.
++ Pierce -- be returned to -- office | Pierce -- be returned to -- Harranby’s office | Pierce -- be returned to -- Harranby's office
+~ office -- of -- Harranby
+~ Pierce -- be returned on -- February 8th
+~ Pierce -- be told -- news
+
+== D081 8d755b76d42e:88037
+Read: Paper on consciousness in Brutes & Animals in Black-woods Magazine, June, 1838.122
+~ paper -- on -- consciousness
+~ consciousness -- in -- brute
+~ consciousness -- in -- animal
+~ paper -- in -- Black-woods Magazine
+~ consciousness -- in -- Black-woods Magazine
+~ consciousness -- in -- Brutes & Animals
+
+== D082 8d755b76d42e:90218
+Leighton, Francis Knyvett (1772–1834), Mayor of Shrewsbury, 1834, Ref.: Morris, Joseph, "The Provosts and Bailiffs of Shrewsbury," Shropshire Archeological Society Transactions, 3rd Ser., Vol.
++ Francis Knyvett -- be mayor of -- Shrewsbury | Leighton -- be mayor of -- Shrewsbury | mayor -- of -- Shrewsbury | Leighton, Francis Knyvett -- be mayor of -- Shrewsbury
+~ provost -- of -- Shrewsbury
+~ bailiff -- of -- Shrewsbury
+~ Francis Knyvett -- be -- mayor
+~ Leighton -- be -- mayor
+~ Francis Knyvett -- be born -- 1772
+~ Francis Knyvett -- die -- 1834
+
+== D083 8d755b76d42e:105027
+Yet handwriting said to be hereditary, shows well what minute details of structure [are] hereditary."
+~ detail -- of -- structure
+~ minute detail -- of -- structure
+
+== D084 8d755b76d42e:105466
+326: "As ashes pale of hue, and seeming dead, And in his dagger still his hand he held, Trembling through hasty rage, when cholor in him swell'd."
+
+== D085 8d755b76d42e:109646
+The text passage reads, ". . . in his dreams, he [a 50-year-old man who had been deaf for nearly 30 years] always imagined that people conversed with him by signs or writing, and never that he heard any one speak to him.
+~ people -- converse with -- man
+~ people -- converse by -- sign
+~ people -- converse by -- writing
+~ man -- be deaf for -- year
+~ person -- converse by -- writing
+~ person -- converse by -- sign
+~ 50-year-old man -- be deaf for -- year
+
+== D086 8d755b76d42e:156432
+But now a different note is struck, if only in a tentative questioning way: "how little happiness depends on the senses."
+~ happiness -- depend on -- sense
+~ different note -- be struck in -- tentative questioning way
+
+== D087 8d755b76d42e:157750
+Belief arises from awareness of the relationship among ideas and events, and this requires hard, active waking work.
++ belief -- arise from -- awareness
+~ awareness -- of -- relationship
+~ relationship -- among -- idea
+~ relationship -- among -- event
+~ belief -- require -- work
+
+== D088 8d755b76d42e:190025
+226, "The general idea of showing respect is by making yourself less, but the manner, whether by bowing the body, kneeling, prostration /uncovering body/ etc etc is matter of custom."—this all applies to bodily weakness & inferiority. but now we carry it on to mental inferiority when we do not expect any bodily harm—case of habitual action.— |
+~ general idea -- of -- respect
+~ idea -- of -- respect
+~ manner -- be matter of -- custom
+~ matter -- of -- custom
+~ case -- of -- habitual action
+
+== D089 8d755b76d42e:201207
+Miss F. A. said to Mrs. B. A., how nice it would be if your son would marry Miss O. B. Mrs. B. A. blushed.
++ Miss F. A. -- say to -- Mrs. B. A. | F. A. -- say to -- B. A.
+~ son -- marry -- Miss O. B.
+~ son -- marry -- O. B.
+
+== D090 8d755b76d42e:217747
+Mackintosh first clearly insisted on assoc of ideas & emotions. ?rather ideas & bodily actions make the emotions.—
++ Mackintosh -- insist on -- assoc | Mackintosh -- insist on -- idea | Mackintosh -- insist on -- assoc of idea
+~ assoc -- of -- idea
+~ assoc -- of -- emotion
+~ idea -- make -- emotion
+~ bodily action -- make -- emotion
+
+== D091 8d755b76d42e:219154
+Habits more prevalent in proportion to intelligence less.—
+~ proportion -- to -- intelligence
+
+== D092 8d755b76d42e:227400
+Lyell has seen a little dog go to the assistance & bite a big dog. which was fast struggling with another large dog his companion.
++ Lyell -- see -- little dog | Lyell -- see -- dog
+~ little dog -- go to -- assistance
+~ little dog -- bite -- big dog
+~ big dog -- struggle with -- large dog
+
+== D093 8d755b76d42e:231708
+Our minds and bodies are so closely and intimately connected, that one is incapable of pain or pleasure without the other.'"
+~ mind -- be connected with -- body
+
+== D094 8d755b76d42e:262413
+P. 154 (footnote): "The account of the orang-utan, given by Dr. Abel, in the Narrative of a Journey in the Interior of China, accords with the habits of this animal, and the comparison is very interesting."
++ account -- be given by -- Dr. Abel | account -- be given by -- Abel
++ account -- accord with -- habit
+~ account -- of -- orang-utan
+~ habit -- of -- animal
+~ narrative -- of -- journey
+~ journey -- in -- interior
+~ interior -- of -- China
+~ account -- be given in -- narrative
+~ Journey -- in -- Interior of China
+
+== D095 8d755b76d42e:267686
+"Experience shows the problem of the mind cannot be solved by attacking the citadel itself.—the mind is function of body." [N 5]
++ mind -- be function of -- body | mind -- be -- function
+~ function -- of -- body
+~ problem -- of -- mind
+~ experience -- show -- problem
+~ problem -- not be solved by -- citadel
+
+== D096 8d755b76d42e:270966
+There is nothing very new in this passage.
+
+== D097 8d755b76d42e:319874
+habitual actions)—perhaps polypi—(so that lower animals are sleeping higher animals & not plants as supposed by Buffon) 16 Consciousness is sensation No.
+~ lower animal -- be -- higher animal
+~ lower animal -- not be -- plant
+~ consciousness -- be -- sensation
+~ lower animal -- be -- sleeping higher animal
+
+== D098 8d755b76d42e:404141
+The jotted notes in this transcribed document may not qualify as a "brief sketch," but they do constitute as complete a résumé of his theories as exists in any other single, short document.
+~ jotted note -- constitute -- résumé
+~ résumé -- of -- theory
+~ jotted note -- in -- transcribed document
+~ jotted note -- not qualify as -- brief sketch
+
+== D099 8d755b76d42e:443972
+If population was increasing between each lustrum, the number
+~ population -- increase between -- lustrum
+
+== D100 8d755b76d42e:490902
+pression of the Second Edition, Cass, London, 1967 (Original, Murray, London, 1838), extract of letter from Sir J. Hershel to Lyell, February 20, 1836, p.
+~ extract -- of -- letter
+~ letter -- from -- J. Hershel
+~ letter -- from -- Sir J. Hershel
+~ letter -- to -- Lyell
+~ extract -- from -- J. Hershel
+~ extract -- to -- Lyell
+~ impression -- of -- Second Edition
+
+== D101 dadc1e78d4a3:32259
+Lab-grown is a girl''s ...
+
+== D102 dadc1e78d4a3:34821
+Order online for free shipping & 30-day returns. .....
+
+== D103 dadc1e78d4a3:44071
+Modern ruby & diamond snake ring.
+
+== D104 dadc1e78d4a3:63944
+Halo Diamond Ring with pave-set diamonds adorn half-way along the shank, side gallery engraved in vintage style .....
+~ Halo Diamond Ring -- with -- pave-set diamond
+~ halo diamond ring -- with -- pave-set diamond
+~ diamond -- adorn along -- shank
+
+== D105 dadc1e78d4a3:70421
+Stars personalized engagement rings aren''t standard solitaire diamond rings.
+~ star -- personalize -- engagement ring
+~ engagement ring -- not be -- standard solitaire diamond ring
+
+== D106 dadc1e78d4a3:81835
+Star fans adore label''s .....
+~ star fan -- adore -- label
+
+== D107 dadc1e78d4a3:115424
+For all occasions in life that call for a Eternity ring.
+~ occasion -- in -- life
+~ occasion -- call for -- Eternity ring
+~ occasion -- call for -- eternity ring
+
+== D108 dadc1e78d4a3:151180
+Browsing leading bridal jewelry magazines for rings?
+~ bridal jewelry magazine -- for -- ring
+~ leading bridal jewelry magazine -- for -- ring
+~ browsing leading bridal jewelry magazine -- for -- ring
+
+== D109 dadc1e78d4a3:158617
+Ruby, emerald and sapphire engagement rings take turn to change colors in the light.
++ sapphire engagement ring -- change -- color | engagement ring -- change -- color | ruby -- change -- color
+~ ruby engagement ring -- change -- color
+~ emerald -- change -- color
+~ color -- in -- light
+~ sapphire engagement ring -- change in -- light
+~ ruby -- change in -- light
+~ emerald -- change in -- light
+~ turn -- to -- change color
+~ emerald -- take to -- change color
+~ emerald -- take -- turn
+~ change color -- in -- light
+~ ruby -- take -- turn
+~ ruby -- take to -- change color
+~ sapphire engagement ring -- take -- turn
+~ sapphire engagement ring -- take to -- change color
+
+== D110 dadc1e78d4a3:159209
+Blue Sapphire & Diamond Double Halo Ring.
+
+== D111 dadc1e78d4a3:170813
+Diamond Cluster Rings, Snowflake Earrings & Other Jewelry � Stone Color.
+
+== D112 dadc1e78d4a3:181892
+Offer ranges from jewelry engraving, trellis rings, diamond frame to emerald cuts, opal, ruby, sapphire colors, shapes & ring patterns - take a peek at the elegant options for rings.
+~ elegant option -- for -- ring
+~ option -- for -- ring
+~ range -- from -- jewelry engraving
+
+== D113 dadc1e78d4a3:215740
+Find a stunning edit of inimitable top alternative engagement ring trends on the market.
+~ stunning edit -- of -- engagement ring trend
+~ inimitable top alternative engagement ring trend -- on -- market
+
+== D114 dadc1e78d4a3:225032
+Visit us at Sndgems today and shop our stunning edit of inimitable style diamond eternity rings imbued with spirit of celebrating the eternal love of your life.
+~ spirit -- of -- love
+~ love -- of -- life
+~ eternal love -- of -- life
+~ spirit -- of celebrate -- eternal love
+
+== D115 dadc1e78d4a3:277502
+Choose Your Setting; 2.
+
+== D116 dadc1e78d4a3:332141
+In AIDS era these NTM have gained much importance but the conventional methods of identification are neither reproducible nor very specific.
++ NTM -- gain -- much importance | NTM -- gain -- importance | non-tuberculous mycobacteria -- gain -- importance
+~ NTM -- gain in -- AIDS era
+~ conventional method -- of -- identification
+~ non-tuberculous mycobacteria -- gain in -- AIDS era
+
+== D117 dadc1e78d4a3:467488
+However, Americas courts never let us down when we need comic relief, and free speech cases are no exceptionThis week, California''s Second District Court of Appeal ruled on a particularly perplexing constitutional quandary.
++ California''s Second District Court -- rule on -- quandary | Second District Court of Appeal -- rule on -- quandary | Second District Court -- rule on -- quandary | California's Second District Court -- rule on -- quandary | Second District Court -- rule on -- constitutional quandary | California''s Second District Court -- rule on -- constitutional quandary
+~ Second District Court -- of -- Appeal

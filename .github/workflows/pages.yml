@@ -146,10 +146,10 @@ jobs:
           EXPECT_BUILD: ${{ github.sha }}  # the footer must name the commit the site was built from
         run: node tests/page_test.mjs _site
   quality:
-    # The quality gate (tests/quality): precision and recall of the facts read from two gold sets of FineWeb-Edu sentences,
-    # and constructed checks of what is read, what follows and what is found. It fails when a number falls below
-    # tests/quality/baseline.txt or a check fails; nothing deploys or releases without it. The report is the artifact
-    # "quality", which the release attaches.
+    # The quality gate (tests/quality): precision and recall of the facts read from three gold sets of FineWeb-Edu sentences,
+    # one of them read in whole documents of 449 to 641 KB, and constructed checks of what is read, what follows and what is
+    # found. It fails when a number falls below tests/quality/baseline.txt or a check fails; nothing deploys or releases without
+    # it. The report is the artifact "quality", which the release attaches.
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -161,6 +161,11 @@ jobs:
           submodules: true  # conforma/: the Conforma compiler the engine is built with
           # svr-net/conforma is read with this token; set CONFORMA_TOKEN (read access to it) if that repository is private.
           token: ${{ secrets.CONFORMA_TOKEN || github.token }}
+      - uses: ./.github/actions/fineweb
+        with:
+          hf-token: ${{ secrets.HF_TOKEN }}
+      - name: The whole documents the gate reads are there
+        run: test -s .cache/fineweb/larger.json
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
         with:
           # The builder runs every build step, so its image is pinned too (buildx-stable-1 as of this pin).
@@ -174,6 +179,7 @@ jobs:
         with:
           context: .
           target: quality
+          build-contexts: fineweb=.cache/fineweb
           outputs: type=local,dest=_quality
           cache-from: |
             type=registry,ref=ghcr.io/svr-net/meaning-cache:quality

@@ -982,6 +982,17 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   check("incremental reading gives the same SHA-1", got.sha1 == p0.sources[0].sha1 && pieces.sources == [got], hex(got.sha1));
   check("incremental reading gives the same facts", lines_of(pieces) == lines_of(p0), str(lines_of(pieces)));
   check("parts are cut at most max_segment", pieces.parts >= len(b) / 300, str(pieces.parts) + " parts");
+  // one line longer than a part: "Ms." ends no sentence, so the part ends before it, wherever the bound falls after it
+  let one_line = "The village of Marlow keeps a small library. Its owner is a farmer. Ms. Cappello founded the Marlow Bakery.";
+  let uncut = try read_text(g, one_line, o);
+  let after_ms: List<Int> = [76, 80, 90];
+  for bound in after_ms {
+    var short = o;
+    short.max_segment = bound;
+    let in_two = try read_text(g, one_line, short);
+    check("a long line is cut where a sentence ends, not after \"Ms.\", in parts of " + str(bound), in_two.parts == 2 &&
+          contains(lines_of(uncut), "Ms. Cappello found Marlow Bakery") && lines_of(in_two) == lines_of(uncut), str(lines_of(in_two)));
+  }
 
   // ---- rows, a datasets-server answer streamed
   let answer = "{\"features\":[{\"name\":\"text\"}],\"rows\":[{\"row_idx\":0,\"row\":{\"text\":\"A poodle is a dog.\\nIt \\\"barks\\\".\",\"id\":\"x\"}}," +

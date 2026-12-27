@@ -151,13 +151,35 @@ def Reading.start(source: Int) -> Reading {
                  shorts: Shorts([], map()));
 }
 
+// Whether a sentence ends for certain with the space at `k` of a text: a full stop is before it, and a word of five small letters or
+// more before that ("Mr.", "v." and "etc." are shorter, and end nothing), and a capital letter comes after it.
+def ends_sentence(data: Bytes, k: Int) -> Bool {
+  if (k < 6 || k + 1 >= len(data) || data[k] != 32 || data[k - 1] != 46 || data[k + 1] < 65 || data[k + 1] > 90) {
+    return false;
+  }
+  for i in k - 6 .. k - 1 {
+    if (data[i] < 97 || data[i] > 122) {
+      return false;
+    }
+  }
+  return true;
+}
+
 // Where to end a part that starts at `from` and may run to `to` (not included): after the last line end in its second
-// half; else after the last ". "; else after the last space; else before a byte that starts a character.
+// half; else after the last place there where a sentence ends for certain; else after the last ". "; else after the last space;
+// else before a byte that starts a character.
 def cut_at(data: Bytes, from: Int, to: Int) -> Int {
   let half = from + (to - from) / 2;
   var k = to - 1;
   while (k >= half) {
     if (data[k] == 10) {
+      return k + 1;
+    }
+    k -= 1;
+  }
+  k = to - 1;
+  while (k > half) {
+    if (ends_sentence(data, k)) {
       return k + 1;
     }
     k -= 1;

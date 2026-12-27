@@ -72,6 +72,9 @@
   which types of things go together; the types are WordNet's, put in a space when the grammar is built, and the nearest type a word lies
   in is read off it by what lies in what; the grammar file keeps what each word says by them, so reading asks no space; where nothing
   tells, both facts stay. How near two entries lie told nothing more than that, so no question searches by it)
+- "include in testing larger fineweb documents" (settled as: the first six documents of sample-10BT of 100,000 tokens or more, 449 to
+  641 KB each, are downloaded once and cached, never committed; the command's tests read them whole, and the quality gate measures 117
+  random sentences where they stand in them, annotated before any reader was run on them; a release needs them)
 
 The specification these add up to, as confirmed with the owner:
 

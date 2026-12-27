@@ -187,12 +187,44 @@ if "$M" --repo "$R" --ratio 1000 info > "$T/r.txt" 2>&1; then bad "no option lim
 else has "no option limits a file's size (--ratio)" "$(cat "$T/r.txt")" "no command --ratio"; fi
 
 # FineWeb-Edu samples, streamed as datasets-server answers (when the build was given them)
+sample() { [ -f "$1" ] && [ "$(size "$1")" -ge 100 ]; }
 for f in tests/fineweb/rows.json tests/fineweb/large.json; do
-  if [ "$(size "$f")" -lt 100 ]; then echo "skip $f: no sample in this build (make fineweb-cache)"; continue; fi
+  if ! sample "$f"; then echo "skip $f: no sample in this build (make fineweb-cache)"; continue; fi
   out=$("$M" --repo "$R" --branch fineweb ingest --rows "$f"); has "rows: $f" "$out" "wrote $R/fineweb.meaning"
 done
 if [ -f "$R/fineweb.meaning" ]; then
   out=$("$M" --repo "$R" --branch fineweb verify); has "fineweb: verify" "$out" "ok: "
   "$M" --repo "$R" --branch fineweb info
+fi
+# The same facts, to the byte of the file, whether one thread reads a long document's parts or all do
+if sample tests/fineweb/large.json; then
+  "$M" --repo "$T/threads" --branch all ingest --rows tests/fineweb/large.json > /dev/null
+  "$M" --threads 1 --repo "$T/threads" --branch one ingest --rows tests/fineweb/large.json > /dev/null
+  if cmp -s "$T/threads/all.meaning" "$T/threads/one.meaning"; then ok "large: one thread reads what all do"; else bad "large: one thread reads what all do"; fi
+fi
+# Whole documents of 449 to 641 KB, some with lines of 250 KB: all of what is said is kept, at a place in the file, and questions are
+# answered the same from the whole program (serve) and from the part a command takes
+f=tests/fineweb/larger.json
+if ! sample "$f"; then echo "skip $f: no sample in this build (make fineweb-cache)"; else
+  L="$T/larger"
+  out=$("$M" --repo "$L" ingest --rows "$f"); has "larger: every fact read is kept" "$out" " 0 let go;"
+  printf '%s\n' "$out" | tail -1 | cut -d: -f2-
+  out=$("$M" --repo "$L" verify); has "larger: verify" "$out" "ok: "
+  "$M" --repo "$L" facts --fields > "$T/larger.facts"
+  bytes=$("$M" --repo "$L" sources | cut -f3)
+  if awk -F'\t' -v n="$bytes" 'NF == 7 { k++; sub(/.*:/, "", $7); if ($7 + 0 >= n + 0) far++ } END { exit !(k > 60000 && n > 3000000 && !far) }' "$T/larger.facts"; then
+    ok "larger: each fact at a place in the file"; else bad "larger: each fact at a place in the file ($bytes bytes, $(wc -l < "$T/larger.facts") facts)"; fi
+  # six names from all over the file, and what their facts join
+  awk -F'\t' 'NF == 7 && NR % 12000 == 6000 { print $1 "\t" $6 }' "$T/larger.facts" > "$T/larger.names"
+  while IFS="$(printf '\t')" read -r a b; do
+    printf 'ask\t%s\nfind\t%s\t?\t%s\nimpact\t%s\t2\n' "$a" "$a" "$b" "$b"
+    "$M" --repo "$L" ask "$a" >> "$T/larger.alone" 2>&1
+    "$M" --repo "$L" find "$a" '?' "$b" >> "$T/larger.alone" 2>&1
+    "$M" --repo "$L" impact "$b" 2 >> "$T/larger.alone" 2>&1
+  done < "$T/larger.names" > "$T/larger.questions"
+  "$M" --repo "$L" serve < "$T/larger.questions" 2>&1 | grep -v '^\.$' | grep . > "$T/larger.serve"
+  grep . "$T/larger.alone" > "$T/larger.parts"
+  if [ "$(wc -l < "$T/larger.questions")" -ge 18 ] && cmp -s "$T/larger.serve" "$T/larger.parts"; then ok "larger: serve answers as the commands do"
+  else bad "larger: serve answers as the commands do"; diff "$T/larger.serve" "$T/larger.parts" | head -5; fi
 fi
 exit $failed

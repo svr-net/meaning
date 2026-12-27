@@ -2,3 +2,5 @@ fineweb precision 0.518
 fineweb recall 0.822
 heldout precision 0.682
 heldout recall 0.708
+documents precision 0.674
+documents recall 0.621

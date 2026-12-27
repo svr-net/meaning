@@ -93,6 +93,9 @@ ok a fact read again is one fact
 ok incremental reading gives the same SHA-1
 ok incremental reading gives the same facts
 ok parts are cut at most max_segment
+ok a long line is cut where a sentence ends, not after "Ms.", in parts of 76
+ok a long line is cut where a sentence ends, not after "Ms.", in parts of 80
+ok a long line is cut where a sentence ends, not after "Ms.", in parts of 90
 ok rows: the source is the rows' texts
 ok short forms: after a text says what one stands for, its facts name that
 ok short forms: from one part of a text to the next

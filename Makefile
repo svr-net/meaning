@@ -10,15 +10,17 @@
 
 # The FineWeb-Edu samples, as the datasets server answers, downloaded once into .cache/fineweb (git-ignored) and reused from
 # then on by every docker build (passed as the Dockerfile's fineweb stage) and by CI (which keeps them in the Actions cache).
-# rows.json is 20 documents from the start of sample-10BT; large.json the first 8 of 8,000 tokens or more. fineweb-cache
+# rows.json is 20 documents from the start of sample-10BT; large.json the first 8 of 8,000 tokens or more; larger.json the
+# first 6 of 100,000 tokens or more (3 MB), which the quality gate reads whole (tests/quality/documents.txt). fineweb-cache
 # downloads only a file that is missing, and keeps a download only when it holds rows with a text: a failure leaves no file,
 # and is retried next time (builds meanwhile pass over the checks that read them). HF_TOKEN, if set, is sent only to
-# huggingface.co. With a new FINEWEB_URL or FINEWEB_LARGE_URL, change the key in .github/actions/fineweb/action.yml too.
+# huggingface.co. With a new URL, change the key in .github/actions/fineweb/action.yml too.
 FINEWEB_URL = https://datasets-server.huggingface.co/rows?dataset=HuggingFaceFW/fineweb-edu&config=sample-10BT&split=train&offset=0&length=20
 FINEWEB_LARGE_URL = https://datasets-server.huggingface.co/filter?dataset=HuggingFaceFW/fineweb-edu&config=sample-10BT&split=train&where=%22token_count%22%3E%3D8000&offset=0&length=8
+FINEWEB_LARGER_URL = https://datasets-server.huggingface.co/filter?dataset=HuggingFaceFW/fineweb-edu&config=sample-10BT&split=train&where=%22token_count%22%3E%3D100000&offset=0&length=6
 fineweb-cache:
 	@mkdir -p .cache/fineweb; \
-	for pair in "rows.json $(FINEWEB_URL)" "large.json $(FINEWEB_LARGE_URL)"; do \
+	for pair in "rows.json $(FINEWEB_URL)" "large.json $(FINEWEB_LARGE_URL)" "larger.json $(FINEWEB_LARGER_URL)"; do \
 	  set -- $$pair; f=.cache/fineweb/$$1; \
 	  if [ -s $$f ]; then echo "fineweb: reusing $$f"; continue; fi; \
 	  if curl -sSf --max-time 300 $${HF_TOKEN:+-H "Authorization: Bearer $$HF_TOKEN"} -o $$f.part "$$2" && grep -q '"text"' $$f.part; then \
@@ -35,6 +37,6 @@ wasm-test:
 	docker build --target wasm-test -o build/wasm-test .
 site: fineweb-cache
 	docker build $(DOCKER_FINEWEB) --target site --build-arg BUILD_ID=local -o _site .
-quality:
-	docker build --target quality -o build/quality .
+quality: fineweb-cache
+	docker build $(DOCKER_FINEWEB) --target quality -o build/quality .
 check: test wasm-test site quality

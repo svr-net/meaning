@@ -1,9 +1,10 @@
 name: FineWeb-Edu samples
 description: >-
-  The FineWeb-Edu samples (20 documents, and 8 long ones) in .cache/fineweb, kept in the Actions cache under a fixed key. Every
-  job that builds a suite or the site restores them and passes them to its docker build as the Dockerfile's fineweb stage, so
-  nothing downloads them again. Only a cache miss downloads them (make fineweb-cache; the token goes only to huggingface.co,
-  never into a docker build), and only a good download of both is saved, so a failed one is retried on the next run.
+  The FineWeb-Edu samples (20 documents, 8 long ones, and 6 of 449 to 641 KB) in .cache/fineweb, kept in the Actions cache under
+  a fixed key. Every job that builds a suite or the site, or runs the quality gate, restores them and passes them to its docker
+  build as the Dockerfile's fineweb stage, so nothing downloads them again. Only a cache miss downloads them (make
+  fineweb-cache; the token goes only to huggingface.co, never into a docker build), and only a good download of all three is
+  saved, so a failed one is retried on the next run.
 inputs:
   hf-token:
     description: An optional Hugging Face token for the download.
@@ -17,7 +18,7 @@ runs:
       uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25  # v5.1.0
       with:
         path: .cache/fineweb
-        key: fineweb-edu-10BT-rows-offset0-length20-large-8000tok-offset0-length8-v2  # change with FINEWEB_URL or FINEWEB_LARGE_URL in the Makefile
+        key: fineweb-edu-10BT-rows20-large-8000tok-8-larger-100000tok-6-v3  # change with the FINEWEB URLs in the Makefile
     - name: Download the FineWeb-Edu samples (cache miss only)
       if: steps.fineweb.outputs.cache-hit != 'true'
       shell: bash
@@ -25,8 +26,8 @@ runs:
         HF_TOKEN: ${{ inputs.hf-token }}
       run: make fineweb-cache
     - name: Keep the FineWeb-Edu samples in the cache
-      if: steps.fineweb.outputs.cache-hit != 'true' && hashFiles('.cache/fineweb/rows.json') != '' && hashFiles('.cache/fineweb/large.json') != ''
+      if: steps.fineweb.outputs.cache-hit != 'true' && hashFiles('.cache/fineweb/rows.json') != '' && hashFiles('.cache/fineweb/large.json') != '' && hashFiles('.cache/fineweb/larger.json') != ''
       uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25  # v5.1.0
       with:
         path: .cache/fineweb
-        key: fineweb-edu-10BT-rows-offset0-length20-large-8000tok-offset0-length8-v2
+        key: fineweb-edu-10BT-rows20-large-8000tok-8-larger-100000tok-6-v3
