@@ -98,11 +98,11 @@ footer{color:var(--soft);font-size:14px;background:var(--deep)}
 <div class="time"><h3>Reading 400 KB of web text, one thread</h3>
 <div class="bar" role="img" aria-label="Conforma links the words 90.5 percent, Meaning takes the facts 9.4 percent, Meaning makes the text ready 0.1 percent"><span class="bc" style="flex:90.5">90.5%</span><span class="bm" style="flex:9.5;padding-left:3px;font-size:13px">9.5%</span></div>
 <dl><dt>9.5 s</dt><dd><b class="c">Conforma</b> links the words of 4,143 sentences</dd><dt>1.0 s</dt><dd><b class="m">Meaning</b> takes 10,273 facts from the links</dd><dt>0.01 s</dt><dd><b class="m">Meaning</b> makes the text ready</dd></dl></div>
-<div class="time"><h3>The first question to 275,456 facts</h3>
-<div class="bar" role="img" aria-label="Loading the file 0.3 seconds by both, compiling 0.2 seconds by Meaning, putting everything in the space 4.6 seconds by Conforma"><span class="bb thin" style="flex:0.33"></span><span class="bm thin" style="flex:0.25"></span><span class="bc" style="flex:4.6">4.6 s</span></div>
-<dl><dt>0.3 s</dt><dd>loading the file: <b class="m">Meaning's</b> records, <b class="c">Conforma's</b> unpacking</dd><dt>0.2 s</dt><dd><b class="m">Meaning</b> compiles what lies in what and what each wording says</dd><dt>4.6 s</dt><dd><b class="c">Conforma</b> places and links the 211,270 entries and 292,517 edges <b class="m">Meaning</b> gives it</dd><dt>21 ms</dt><dd>the answer to “find ? is toxic”, by both</dd></dl></div>
+<div class="time"><h3>The first question to 294,573 facts</h3>
+<div class="bar" role="img" aria-label="Loading the file 0.4 seconds by both, compiling 0.3 seconds by Meaning, putting everything in the space 5.0 seconds by Conforma"><span class="bb thin" style="flex:0.36"></span><span class="bm thin" style="flex:0.34"></span><span class="bc" style="flex:5.0">5.0 s</span></div>
+<dl><dt>0.4 s</dt><dd>loading the file: <b class="m">Meaning's</b> records, <b class="c">Conforma's</b> unpacking</dd><dt>0.3 s</dt><dd><b class="m">Meaning</b> compiles what lies in what and what each wording says</dd><dt>5.0 s</dt><dd><b class="c">Conforma</b> places and links the 222,745 entries and 329,970 edges <b class="m">Meaning</b> gives it</dd><dt>22 ms</dt><dd>the answer to “find ? is toxic”, by both</dd></dl></div>
 </div>
-<p class="sub" style="margin-top:10px">All but the answer happens once while the file stays the same, and takes up to 377 MiB; asked again, the question takes 0.4 ms. In this page's engine, on one thread, the first takes 9 s. Medians of 3 runs on 4 processors. Meaning's part of the 4.6 s was not measured apart.</p>
+<p class="sub" style="margin-top:10px">All but the answer happens once while the file stays the same, and takes up to 404 MiB; asked again, the question takes 0.4 ms. In this page's engine, on one thread, the first takes 9 s. Medians of 3 runs on 4 processors. Meaning's part of the 5.0 s was not measured apart.</p>
 </div></section>
 
 <section><div class="in">
@@ -122,7 +122,7 @@ footer{color:var(--soft);font-size:14px;background:var(--deep)}
 </div>
 </div></section>
 
-<footer><div class="in">Recorded on 26 December 2026 from Meaning 8.0.0 on Conforma 3.7.0. Each build of the site puts the same sentences and questions to the engine and compares the facts, the answers and the file's size with what is shown; the times and the drawings are not compared. The engine itself runs on <a href="index.html#try">the Meaning page</a>.</div></footer>
+<footer><div class="in">Recorded on 27 December 2026 from Meaning 8.1.0 on Conforma 3.9.0. Each build of the site puts the same sentences and questions to the engine and compares the facts, the answers and the file's size with what is shown; the times and the drawings are not compared. The engine itself runs on <a href="index.html#try">the Meaning page</a>.</div></footer>
 
 <script>{
 const $=i=>document.getElementById(i);
@@ -153,10 +153,10 @@ const Q=[
  d:draw(ball(150,145,138,'kinds of thing')+ball(150,160,100,'mammal',1)+ball(150,175,62,'dog')+ball(440,145,105,'kinds of link')+ball(440,160,62,'be')+tie(178,175,434,170)+edge(150,205,205,147)+dot(150,205,'poodle',19)+dot(440,170,'be',24),'Poodle lies in dog, dog in mammal, mammal in kinds of thing; the edge from poodle to dog is labelled be'),
  n:'“Dog” lies in “mammal”, so what a poodle is follows without being stored.',
  o:'poodle (kind)\n  stated\n    poodle be dog\n  follows\n    poodle be mammal, by way of dog\n  is         dog'},
-{t:'path poodle mammal',p:'Walks from both ends until they meet, each time from the end with fewer names to go on from. Here “poodle” gets there alone.',
- u:'the names reached last',a:'edges_of',h:'Gives the edges of each name reached',g:'2 edges, in two steps',
+{t:'path poodle mammal',p:'Asks for the whole way in one piece, a pattern: any number of edges, either way, that each say a fact.',
+ u:'the two names and what may lie between',a:'match',h:'Looks from both ends at once for the shortest way',g:'2 edges, in one answer',
  d:draw(ball(150,145,138,'kinds of thing')+ball(150,160,100,'mammal',1)+ball(150,175,62,'dog',1)+ball(440,145,105,'kinds of link')+ball(440,160,62,'be')+tie(180,198,434,173)+tie(203,106,434,167)+edge(150,205,210,190)+edge(190,128,216,85)+dot(150,205,'poodle',19)+dot(440,170,'be',24),'Edges from poodle to the sphere dog and from dog to the sphere mammal, both labelled be'),
- n:'The walk goes along the edges, the facts, and not from sphere to sphere.',
+ n:'The way goes along the edges, the facts, and not from sphere to sphere.',
  o:'poodle be dog\ndog be mammal'}];
 const own=[
 ['Text','Streams the source in bounded memory; short forms and brackets.','Splits sentences into words and links them with the Link Grammar project\'s English dictionary, compiled ahead of time.'],

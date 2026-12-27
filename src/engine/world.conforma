@@ -16,14 +16,17 @@
 //   the facts        edges, from who does it, or is so, to whom it is done to, or to a figure or date, labelled with its
 //                    wording's entry: one each, between the names as the text that says it uses them, and one more for each text
 //                    that uses them otherwise; the noun stands for the end it leaves out: "production of oil" goes from the production to the
-//                    oil, "production by farmers" from the farmers to the production, "toxicity of mercury" from the mercury
+//                    oil, "production by farmers" from the farmers to the production, "toxicity of mercury" from the mercury.
+//                    A fact of names told apart has one more, between the names themselves, whose label says so (JOINS): how two
+//                    names are joined is asked of the names, whichever text says each step
 //   the nouns made   edges, each from the noun to what it is made of, labelled with the suffix's entry: "production" to the
 //   of other words   sphere of "produce" by "-ion", "leadership" to the name "leader". They say how a word is made and nothing of
 //                    the world: nothing follows from them
 //
 // A fact is so found from who does it, from what is done, at the level of the wording, the doing or the stem, and from whom it is
 // done to, or from what any of these lies in (`edges_within`), whether a verb, an adjective or a noun made of one says it; a wording by
-// a link type or a suffix, by its tag; a date or a figure by a sphere about a stretch of its arc.
+// a link type or a suffix, by its tag; a date or a figure by a sphere about a stretch of its arc. And how two names are joined is
+// one question of the edges, a pattern (`match`, Run.path).
 //
 // Where a kind of link lies comes from its words alone, and where a figure or a date lies from its size, so each has the same
 // place in every program.
@@ -52,6 +55,7 @@ const ARC: Float = 0.3;                 // how far from its world's centre a fig
 // million would by a chance of about 1 in 10^7, two doings of one stem by less), and each lies in the one it belongs to.
 const STEM_BALL: Float = 0.03;          // a stem's radius, 0.84 from the centre of its world
 const DOING_BALL: Float = 0.0006;       // a doing's, 0.021 from the centre of its stem's
+const JOINS = "=";                      // before the label of an edge between two names of which a text's use is told apart
 const EDGE_BATCH = 65536;               // edges put in the space in one message
 
 // What a run holds: the trees it placed, and what each entry of the space stands for.
@@ -627,8 +631,13 @@ def Run.as_used(r: Run, p: Program, g: Gate) -> List<Gate> {
 // The edges that say a fact put in, so worded: each the entry it comes from, its wording's, and the entry it goes to.
 def Run.edges(r: Run, p: Program, g: Gate, w: Wording) -> List<List<String>> {
   var out: List<List<String>> = [];
-  for used in r.as_used(p, g) {
+  let all = r.as_used(p, g);
+  for used in all {
     out.append(r.edge(used, w));
+  }
+  if (!contains(all, g)) {
+    let e = r.edge(g, w);
+    out.append([e[0], JOINS + e[1], e[2]]);
   }
   return out;
 }

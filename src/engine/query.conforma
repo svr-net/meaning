@@ -1090,46 +1090,15 @@ def other_end(g: Gate, n: Int) -> Int {
   return match (g.o) { Ent(o) => match (o == n) { true => g.s, false => o, }, _ => -1, };
 }
 
-// One end of a path being looked for: how each name reached from it was reached, and the names reached last.
-struct Side {
-  came: Map<Int, Gate>,
-  seen: Map<Int, Bool>,
-  front: List<Int>,
+// An edge a way goes along (`match`), as the space keeps it, with the label of its wording.
+def along(e: List<String>) -> List<String> {
+  let label = match (starts_with(e[1], JOINS)) { true => slice(e[1], len(JOINS), len(e[1])), false => e[1], };
+  return match (e[3] == "->") { true => [e[0], label, e[2]], false => [e[2], label, e[0]], };
 }
 
-def Side.of(ids: List<Int>) -> Side {
-  var s = Side(map(), map(), ids);
-  for i in ids {
-    s.seen[i] = true;
-  }
-  return s;
-}
-
-// The facts on the way from a name back to the end `s` it was reached from, the nearest first.
-def Side.back(s: Side, from: Int) -> List<Gate> {
-  var out: List<Gate> = [];
-  var n = from;
-  while (has(s.came, n)) {
-    out.append(s.came[n]);
-    n = other_end(s.came[n], n);
-  }
-  return out;
-}
-
-// Of the facts of the names reached last, by their numbers, those between two names; once some join the two sides, those alone.
-def joining(c: Compiled, facts: List<Int>, front: List<Int>, seen: Map<Int, Bool>) -> List<Int> {
-  var last: Map<Int, Bool> = map();
-  for n in front {
-    last[n] = true;
-  }
-  let ends = fn(i: Int) -> List<Int> => match (c.facts[i].o) { Ent(o) => [c.facts[i].s, o], _ => [], };
-  let touching = keep(facts, fn(i: Int) => len(ends(i)) == 2 && ends(i)[0] != ends(i)[1]);
-  let both = keep(touching, fn(i: Int) => (has(last, ends(i)[0]) && has(seen, ends(i)[1])) || (has(last, ends(i)[1]) && has(seen, ends(i)[0])));
-  return match (len(both) > 0) { true => both, false => touching, };
-}
-
-// The fewest stated facts between two names, read either way: a walk along the edges of the space from both names at once, each
-// time from the side that has reached fewer.
+// The fewest stated facts between two names, read either way: the edges of the space on the shortest way from the one to the other,
+// but none that says how a word is made, and by way of no figure or date, as those join no two names. Of ways as short, the first by
+// the order of the names and of their facts.
 def Run.path(inout run: Run, p: Program, c: Compiled, a: String, b: String) -> Result<String, String> with actor_io {
   let from = c.asked(p, a);
   let to = c.asked(p, b);
@@ -1144,52 +1113,19 @@ def Run.path(inout run: Run, p: Program, c: Compiled, a: String, b: String) -> R
       return Ok(p.names[n].name + "\n");
     }
   }
-  var sides = [Side.of(from), Side.of(to)];
-  var met = -1;
-  var by: Gate = Gate(-1, 0, Ent(-1), false, false);   // the fact that joins the two sides, at `met` of the side it was found from
-  var from_side = 0;
-  while (met < 0 && len(sides[0].front) > 0 && len(sides[1].front) > 0) {
-    let k = match (len(sides[0].front) <= len(sides[1].front)) { true => 0, false => 1, };
-    run.need_facts(p, c, fn(its: Picks) => joining(c, its.naming(sides[k].front), sides[k].front, sides[1 - k].seen));
-    var next: List<Int> = [];
-    for n in sides[k].front {
-      for e in run.facts_of(n) {
-        let g = run.fact(e);
-        let other = other_end(g, n);
-        if (other < 0) {
-          continue;   // a figure or a date joins no two names
-        }
-        if (met < 0 && has(sides[1 - k].seen, other)) {
-          met = n;
-          by = g;
-          from_side = k;
-        }
-        if (!has(sides[k].seen, other)) {
-          sides[k].seen[other] = true;
-          sides[k].came[other] = g;
-          next.append(other);
-        }
-      }
-      if (met >= 0) {
-        break;
-      }
-    }
-    sides[k].front = next;
+  run.need_facts(p, c, fn(its: Picks) => its.between(c, from, to));
+  let ends = fn(ids: List<Int>) => keep(collect(ids, fn(n: Int) => run.entry(n)), fn(e: String) => e != "");
+  let values = keep([FIGURES, DATES], fn(world: String) => grade(Meaning, world) != 0);
+  var ways: List<List<List<String>>> = [];
+  if (len(ends(from)) > 0 && len(ends(to)) > 0) {
+    ways = match (ends(from)) (-[!in MADE_BY]- (!in values)){1,} (ends(to)) in Meaning limit 1;
   }
-  if (met < 0) {
+  if (len(ways) == 0) {
     return Err("no path between " + a + " and " + b);
   }
-  var near = sides[from_side].back(met);        // back to the end the join was found from
-  let far = sides[1 - from_side].back(other_end(by, met));
-  var chain: List<Gate> = [];
-  for i in 0 .. len(near) {
-    chain.append(near[len(near) - 1 - i]);
-  }
-  chain.append(by);
-  chain = concat(chain, far);
   var out = "";
-  for i in 0 .. len(chain) {
-    let g = chain[match (from_side == 0) { true => i, false => len(chain) - 1 - i, }];
+  for e in ways[0] {
+    let g = run.fact(along(e));
     out += p.gate_str(g) + "\t" + p.where_str(p.facts[g]) + "\n";
   }
   return Ok(out);

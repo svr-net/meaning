@@ -12,7 +12,7 @@ the page. It reads text by a link grammar: the Link Grammar project's English di
 `std:links`; nothing is learned and nothing is counted. The only C++ of its own splits a datasets-server answer into its
 texts (`src/bridge.cpp`, through Conforma's `extern`).
 
-Release 8.0.0, program format 6, built with Conforma 3.7.0. Every release passes the quality gate of `tests/quality` (below),
+Release 8.1.0, program format 6, built with Conforma 3.9.0. Every release passes the quality gate of `tests/quality` (below),
 and carries its report.
 
 ## How it works
@@ -108,7 +108,9 @@ and carries its report.
    end it leaves out: "production of oil" goes from the production to the oil, "production by farmers" from the farmers to the
    production, "toxicity of mercury" from the mercury. So the index
    routes a question from any side: by who, by the wording, the doing or the stem, by a link type or a suffix, by to whom, by all that lies
-   in any of these, or by a stretch of figures or years (`edges_within`, `edges_of`, `under`).
+   in any of these, or by a stretch of figures or years (`edges_within`, `edges_of`, `under`). `path A B` is one question of the
+   edges, a pattern (`match`): any number of them, either way, but none that says how a word is made, and by way of no figure or
+   date. A fact of names that are told apart by text (below) has one edge more, between the names themselves, for that question.
 7. **Hold it all in the space, or expand what is asked.** The space is not stored in the file. The page and `meaning serve`, which
    answer many questions, hold the program in it whole for as long as its file stays as it is (a pinned Conforma actor, `Held`,
    `src/engine/held.conforma`): the first question reads the file and puts every name, wording, figure, date and fact in, and
@@ -262,53 +264,56 @@ puts the same sentences and questions to the site's engine and fails when a fact
 
 ## Measured
 
-Release 8.0.0, the native executable, 4 processors, `ingest --rows`, with nothing else running:
+Release 8.1.0, the native executable, 4 processors, `ingest --rows`, with nothing else running:
 
 | Text | Read and written | Peak memory | Program bytes | Of the text | Facts kept | Names | Let go |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| 2,021,245 bytes of FineWeb-Edu | 16.4 to 18.7 s (3 runs) | 597 MiB | 622,252 | 1/3.2 | 55,360 | 29,418 | 0 |
-| 10,700,241 bytes of FineWeb-Edu | 91.4 and 101.2 s (2 runs) | 767 and 903 MiB | 3,115,046 | 1/3.4 | 294,573 | 125,173 | 0 |
+| 2,021,245 bytes of FineWeb-Edu | 16.0 and 16.4 s (2 runs) | 597 MiB | 622,252 | 1/3.2 | 55,360 | 29,418 | 0 |
+| 10,700,241 bytes of FineWeb-Edu | 89.6 s (1 run) | 761 MiB | 3,115,046 | 1/3.4 | 294,573 | 125,173 | 0 |
 
-It reads as 7.6.0 does, and the file holds 3,247 more places, where other texts say a fact, and where the texts start: 0.6% more. In turn
-on the same machine 7.6.0 read the 2 MB in 17.6 and 18.5 s and the 10.7 MB in 99.4 and 99.7 s, at 758 and 762 MiB.
+Both files are 8.0.0's, byte for byte. In turn on the same machine 8.0.0 read the 2 MB in 15.5 and 16.0 s and the 10.7 MB in 92.4 s, at 786 MiB.
 
-| | 8.0.0 | 7.6.0 |
+| | 8.1.0 | 8.0.0 |
 |---|---:|---:|
-| The executable, without the grammar | 4,431,888 bytes | 4,309,008 bytes |
-| Its start (`meaning version`, the median of 20, three times) | 3.4 to 3.5 ms | 3.5 to 3.7 ms |
-| The page's engine (WebAssembly), compressed | 1,314,118 bytes | 1,272,615 bytes |
+| The executable, without the grammar | 4,452,368 bytes | 4,431,888 bytes |
+| Its start (`meaning version`, the median of 20, three times) | 3.8 to 3.9 ms | 3.8 to 4.0 ms |
+| The page's engine (WebAssembly), compressed | 1,317,381 bytes | 1,314,118 bytes |
 | The grammar | 3,192,533 bytes | 3,192,533 bytes |
 
-`meaning serve` holds the whole program in the space. On the 10.7 MB, each question 6 times, in 3 processes, each release on the
-program it wrote:
+`meaning serve` holds the whole program in the space. On the 10.7 MB, each question 6 times, in 3 processes, both releases on the
+same program:
 
-| Question to `serve` | 8.0.0 | 7.6.0 |
+| Question to `serve` | 8.1.0 | 8.0.0 |
 |---|---:|---:|
-| the program read and put in the space, before the first answer | 5.5 to 5.6 s | 5.3 s |
-| `ask dog`, `ask bacteria`, `ask city`, `ask leadership` | 2 to 22 ms | 2 to 30 ms |
-| `path dog animal`, `path cat animal` | 1 to 3 ms | 1 to 2 ms |
-| `impact water`, `impact bacteria`, `impact smoking` | 0.3 to 3 ms | 0.3 to 3 ms |
-| `find ? cause cancer`, `find bacteria cause ?`, `find ? is toxic`, `find ? produces oil` | 0.5 to 9 ms | 0.4 to 4 ms |
-| `findings`, and `findings` again | 781 to 810 ms, then under 1 ms | 532 to 566 ms, then under 1 ms |
-| Peak memory | 392 to 411 MiB | 377 to 382 MiB |
+| the program read and put in the space, before the first answer | 5.4 to 6.0 s | 5.8 to 6.0 s |
+| `ask dog`, `ask bacteria`, `ask city`, `ask leadership` | 2 to 29 ms | 2 to 29 ms |
+| `path dog animal`, `path cat animal` | 0.5 to 0.8 ms | 0.9 to 2.7 ms |
+| `impact water`, `impact bacteria`, `impact smoking` | 0.3 to 3 ms | 0.3 to 4 ms |
+| `find ? cause cancer`, `find bacteria cause ?`, `find ? is toxic`, `find ? produces oil` | 0.3 to 9 ms | 0.5 to 10 ms |
+| `findings`, and `findings` again | 762 to 900 ms, then under 1 ms | 793 to 860 ms, then under 1 ms |
+| Peak memory | 399 to 404 MiB | 392 to 394 MiB |
+
+300 paths between names drawn from that program took 0.5 ms in the median and 2.7 ms at most, with 8.0.0 2.0 and 13.7 ms. Each has as
+many facts as before; 165 go by other facts, as several ways are as short. For them the space holds 17,706 edges more, 329,970 in all.
+1,868 other questions of every kind have the answers they had.
 
 A question in a process of its own (`ask water`, `ask dog`, `ask leadership`, `path dog animal`, `impact water`, `find ? cause cancer`,
-`find ? is toxic`, `findings`) puts in only its part and takes 0.7 to 1.3 s and 134 to 166 MiB on that program (the median of 3 each;
-7.6.0 0.6 to 1.2 s and 132 to 144 MiB): telling the names of each text apart takes a walk over the facts, and a denial is looked up
-in each text that uses its names. `space`, which places all of it, takes 6.3 and 6.6 s and 436 MiB. So holding the program pays from about
-the eighth question on. 201 questions of every kind drawn from that program have the same answer from the whole of it as from the part.
-Merging a branch of the 2 MB into one of the 10.7 MB takes 2.3 s (7.6.0 1.9 s): each place where both say a fact is kept.
+`find ? is toxic`, `findings`) puts in only its part and takes 0.7 to 1.3 s and 129 to 145 MiB on that program (the median of 3 each;
+8.0.0 as long, at 131 to 165 MiB). So holding the program pays from about the eighth question on. 120 of those paths, each asked that
+way, are the ones the whole program gives; of 8.0.0 201 questions of every kind were compared so. `space`, which places all of it, took
+6.3 and 6.6 s and 436 MiB with 8.0.0. Merging a branch of the 2 MB into one of the 10.7 MB took 2.3 s with 8.0.0.
 
-In the page's engine (WebAssembly, one thread, under Node.js, two runs each in turn) the first question to the 2 MB program took 1.8 s
-and to the 10.7 MB one 9.0 and 9.6 s, at 196 to 207 and 419 to 427 MiB (7.6.0: 1.7 s, 8.9 and 9.0 s, 174 to 193 and 397 to 401 MiB),
-and the next ones 0.3 to 36 ms, the first `findings` 0.7 s (7.6.0 0.5 s). A program made up to hold 524,288 facts, the most held whole,
-took 27 s and 728 MiB with 7.3.0; one of 550,832, asked part by part, 2.7 s for the first question and 12 to 77 ms for the next.
+In the page's engine (WebAssembly, one thread, under Node.js, two runs each) the first question to the 2 MB program took 1.6 and 1.7 s
+and to the 10.7 MB one 8.6 s, at 183 to 197 and 432 to 448 MiB (8.0.0, one run on the 10.7 MB: 8.6 s, 436 MiB), and the next ones 0.3 to
+35 ms, the first `findings` 0.6 s. A path (`path dog water`) took 3.6 ms there and 1.1 ms again, with 8.0.0 8.5 and 5.8 ms. A program
+made up to hold 524,288 facts, the most held whole, took 27 s and 728 MiB with 7.3.0; one of 550,832, asked part by part, 2.7 s for the
+first question and 12 to 77 ms for the next.
 
 On a program of 1,800,156 facts 6.0.0 took 3.4 to 4.0 s for `ask` and `path` at 492 to 728 MiB; 7.0.0 and later are not measured there.
 
-- **Speed:** 106 to 123 KB/s on the 4 processors: the machine is shared. At those rates 50 GB would
+- **Speed:** 119 to 126 KB/s on the 4 processors; 8.0.0 measured 106 to 123 before, as the machine is shared. At those rates 50 GB would
   take about five days. Not run beyond 11.8 MB: not verified. The page's engine (WebAssembly, one thread, under
-  Node.js) read 1,000,000 bytes in 31.6 s at 527 MiB, 7.6.0 in 33.6 s (one run each).
+  Node.js) read 1,000,000 bytes in 33.2 s at 531 MiB (one run; 8.0.0 31.6 s at 527 MiB, on another day).
 - **Long headings:** a table of contents of 231 words, nearly all capitalized, is one sentence no linkage links whole:
   reading it alone takes 8 s and 605 MiB (measured with 6.2.0).
 
@@ -321,7 +326,7 @@ the executable reads two gold sets of FineWeb-Edu sentences, each annotated with
 checks of what is read, what follows and what is found. CI deploys and releases only after it passes, and the release
 carries its report (`quality-<version>.md`). It fails when a check fails or a number falls below `tests/quality/baseline.txt`.
 
-Release 8.0.0 on the two sets; it reads as 7.6.0 does, and scores the same:
+Release 8.1.0 on the two sets; it reads as 8.0.0 does, and scores the same:
 
 | Set | Sentences | Precision | Recall |
 |---|---:|---:|---:|

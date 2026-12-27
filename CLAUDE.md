@@ -59,6 +59,10 @@
   text says every step on the way; a fact is kept once for each text that says it, and a name lies in the space once more for each of
   its texts that says what it is; what would follow if a word meant the same in two texts is told apart, with that word in brackets,
   and what takes more such words is only counted)
+- "How Graph-level pattern matching could help here?", then "Go ahead" (settled as: `path` asks the space for the whole way in one
+  pattern of edges; a fact of names told apart by text has one edge more for it, between the names themselves; of ways as short it
+  may give another than before. `impact` stays a walk from name to name: as a pattern it took longer on the usual question and gave
+  the names in another order)
 
 The specification these add up to, as confirmed with the owner:
 

@@ -305,8 +305,11 @@ def check_texts() with io, actor_io, approx_route {
         len(run.loose) == 0, str(called(tree.above(used[0]))) + " " + str(called(tree.above(used[1]))));
   check("uses: what follows is what one text says", called(tree.above(poodle)) == ["dog", "mammal", "pet"] && called(tree.above(neuron)) == ["cell"],
         str(called(tree.above(poodle))) + " " + str(called(tree.above(neuron))));
-  check("uses: a fact is an edge between the names as its text uses them", len(run.edges_naming(dog)) == 4 && len(run.said(p, run.edges_naming(dog))) == 3,
-        str(run.edges_naming(dog)));
+  let joins = keep(run.edges_naming(dog), fn(e: List<String>) => starts_with(e[1], JOINS));
+  check("uses: a fact is an edge between the names as its text uses them", len(run.edges_naming(dog)) - len(joins) == 4 &&
+        len(run.said(p, run.edges_naming(dog))) == 3, str(run.edges_naming(dog)));
+  check("uses: and one between the names themselves", len(joins) == 3 && all(joins, fn(e: List<String>) => run.ends[e[0]] == Ent(run.name_at(e[0])) &&
+        run.ends[e[2]] == Ent(run.name_at(e[2])) && !has(run.wordings, e[1])), str(joins));
   renew(Meaning);
   // words of several texts, asked every way
   let many = program_of_texts([[is_a("neuron", "cell", 0), said("neuron", "S O", "send", "signal", 10), is_a("cell", "part", 20), denied(is_a("cell", "phone", 30))],
@@ -407,6 +410,40 @@ def check_both_ways(what: String, p: Program, names: List<String>, finds: List<L
     }
   }
   check(what + ": " + str(len(answers[0])) + " questions answered the same of the whole as of a part", other == "" && len(answers[0]) == len(answers[1]), other);
+}
+
+// How two names are joined: by the fewest facts, whichever text says each and whichever way it says it, and by facts alone.
+def check_paths() with actor_io, approx_route {
+  // the first text says what a neuron is and the second what a cell is, so each has a use of its own beside the name
+  let p = program_of_texts([[is_a("neuron", "cell", 0), said("neuron", "S O", "send", "signal", 10)],
+                            [is_a("cell", "phone", 0), said("Bell", "S O", "sell", "cell", 10), said("phone", "S P MV J", "be made by", "Acme", 20)],
+                            [said("Acme", "S O", "own", "Bell", 0), figure("signal", "cost", 7.0, 10), figure("Zurich", "cost", 7.0, 20),
+                             dated("Zurich", 1900, 0, 0, 30), dated("Oslo", 1900, 0, 0, 40), said("Oslo", "S O", "need", "production", 50),
+                             said("Rome", "S O", "produce", "wine", 60), said("Rome", "S O", "need", "production", 70)]], "paths");
+  let c = compile_program(p);
+  let told_apart = len(c.nodes.uses_of(p.find("cell")[0]));
+  let asked = [["neuron", "Bell"], ["Bell", "neuron"], ["signal", "Acme"], ["signal", "Zurich"], ["Zurich", "Oslo"], ["Oslo", "wine"], ["cell", "cell"]];
+  var ways: List<List<String>> = [];
+  var counts: List<Int> = [];
+  for whole in [true, false] {
+    var r = run_of(p, c, match (whole) { true => 1 << 20, false => 0, });
+    var its: List<String> = [];
+    for pair in asked {
+      let said = r.path(p, c, pair[0], pair[1]);
+      r.answered();
+      its.append(join(collect(split(match (said) { Ok(t) => t, Err(e) => e, }, "\n"), fn(l: String) => split(l, "\t")[0]), "; "));
+    }
+    ways.append(its);
+    counts.append(edge_count(Meaning));
+    renew(Meaning);
+  }
+  check("path: the fewest facts, across texts that use a name apart", told_apart == 1 && ways[0][0] == "neuron be cell; Bell sell cell; " &&
+        ways[0][1] == "Bell sell cell; neuron be cell; " && len(split(ways[0][2], "; ")) == 5, str(told_apart) + " " + str(ways[0]));
+  check("path: a figure or a date that two names share does not join them", ways[0][3] == "no path between signal and Zurich" &&
+        ways[0][4] == "no path between Zurich and Oslo", str(ways[0]));
+  check("path: nor does the word another is made of", ways[0][5] == "Oslo need production; Rome need production; Rome produce wine; ", ways[0][5]);
+  check("path: a name and itself", ways[0][6] == "cell; ", ways[0][6]);
+  check("path: the same of the whole program as of the part put in for it", ways[0] == ways[1] && counts[1] == 0, str(ways[1]));
 }
 
 // The entries of the space that have a tag.
@@ -1476,6 +1513,7 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
         contains_text(try found_text(made, words_of, "Romulus", "founded", "?", 20), "Romulus found Alba\t"), "");
 
   try check_stems(g);
+  check_paths();
 
   // ---- the whole program expanded: every name, wording, figure and date an entry of the space, every fact an edge of it, and
   // a name that holds nothing a point in the sphere of what holds it
