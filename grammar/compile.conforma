@@ -419,6 +419,10 @@ def amended(dict: String) -> Result<String, String> {
   // "But" joins two phrases before it is one: "points not to articles but to abstracts"
   s = try written(s, "or ((MVp+ or <to-verb>) & <prep-main-a>);", "or [(MVp+ or <to-verb>) & <prep-main-a>]0.7;", 1);
   s = try written_in(s, "\nbut.j-m and.j-m ", ";", "({Xd-} & hMJlp- & {EBb+} & hMJrp+ & <post-nom-p>)", "({Xd-} & hMJlp- & {EBy-} & {EBb+} & hMJrp+ & <post-nom-p>)", 1);
+  // "John Brown, MD, director of the fund": the degree is no part of what comes after it
+  s = try written_in(s, "\nAB.y A.B..y ", "\n\n", "    AN+ or\n", "    [AN+] or\n", 1);
+  // "..., said John Brown": "said" says of no one what they are like
+  s = try written_in(s, "\nsaid.v-d:", ";", "  <verb-adj> or\n", "  [[A+]] or\n", 1);
   // "Regarding" and "concerning" say what something is about: "a dispute regarding the role of trade"
   s = try written(s, " regarding.g viewing.g", " viewing.g", 1);
   s = try written(s, " regarding.v viewing.v", " viewing.v", 1);
@@ -514,6 +518,12 @@ const COUNTED: List<String> = [
 const COUNTED_VOWEL: List<String> = [
   "aliquot", "allograft", "antibacterial", "anticoagulant", "antifungal", "antimicrobial", "antipsychotic", "antiviral", "assist", "audiotape", "autoclave", "e-mail", "endeavor", "immunoassay", "implant", "infarct", "intercept",
   "overload", "override", "uplift", "uplink", "x-ray"];
+const ROLES: List<String> = [
+  "actor", "actress", "artist", "author", "chair", "chairperson", "co-author", "co-chair", "co-founder", "co-owner", "coauthor",
+  "cofounder", "composer", "conductor", "consultant", "creator", "curator", "designer", "developer", "epidemiologist", "expert",
+  "fellow", "historian", "instructor", "inventor", "investigator", "journalist", "lecturer", "member", "nutritionist", "pediatrician",
+  "physician", "poet", "practitioner", "principal", "producer", "psychologist", "psychiatrist", "researcher", "scientist", "specialist",
+  "surgeon", "translator", "winner", "writer"];
 const UNCOUNTED: List<String> = [
   "biotech", "bloat", "carbonate", "caulk", "char", "chromate", "creosote", "disfavor", "dishonor", "distrust", "floss", "gavage",
   "hydrate", "hydration", "hypertrophy", "lactate", "laminate", "lavage", "leaven", "liposuction", "maltose", "multimedia", "mumps",
@@ -719,6 +729,9 @@ def amended_words(name: String, words: String) -> String {
   }
   if (name == "words.n.3-vowel") {
     out.append("acoustics.n-u\n" + join(UNCOUNTED_VOWEL, ".n-u\n") + ".n-u");
+  }
+  if (name == "words.n.t") {
+    out.append(join(ROLES, ".t\n") + ".t");
   }
   if (name == "words.n.1-vowel") {
     out.append("avian.n\nequine.n\n" + join(COUNTED_VOWEL, ".n\n") + ".n");

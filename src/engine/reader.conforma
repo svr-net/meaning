@@ -587,12 +587,12 @@ def Sent.of(told: Phrasing, read: Linkage, means: Map<Int, Who>) -> Sent {
     // -ing forms and participles join by a link of their own (VG) as verbs do by VJ, and a comma of a list of verbs holds what
     // comes after it by another (VL)
     // a colon holds its list by a link of its own (ZL), as "such as" does by J; "than" holds what is compared as a clause cut
-    // short or as a preposition does; a title is an object ("became president")
+    // short or as a preposition does; a title is an object ("became president", "was director of the fund", "served as editor")
     let than = list.contains(["than", "as"], lower(s.words[l.left].form));
     up.append(match (u) {
       "ZL" => "J",
-      "TI" => match (than) { true => "TI", false => "O", },
-      "O" => match (than) { true => "J", false => "O", },
+      "BI" => match (starts_with(l.label, "BIt")) { true => match (than) { true => "J", false => "O", }, false => "BI", },
+      "O" | "TI" => match (than) { true => "J", false => "O", },
       "U" => match (than) { true => "J", false => "U", },
       "VG" | "VL" => "VJ",
       _ => u,
