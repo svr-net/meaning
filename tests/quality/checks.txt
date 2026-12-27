@@ -1045,3 +1045,186 @@ $ ask woman
 - is         farmer
 $ ask dog
 + is         mammal
+
+# ---- ordinary web sentences
+== one-noun-for-two-that-share-it
+Doctors sell cough and cold medicine. The road crosses mountain and forest regions.
+$ facts
++ doctor sell cough medicine
++ doctor sell cold medicine
++ some road cross mountain region
++ some road cross forest region
+
+== regarding-says-what-something-is-about
+The minister published a report regarding schools. The king wrote a law concerning taxes.
+$ facts
++ report regarding school
++ law concerning tax
+
+== joined-verbs-share-an-object
+The tool measures and records the heat. The guard opened and closed the gate.
+$ facts
++ some guard open gate
++ some guard close gate
++ tool measure heat
++ tool record heat
+
+== prepositions-of-several-words
+The king built the bridge in honor of his son. The school acts in accordance with the law. The town stored wheat in the event of a war.
+$ facts
++ king build in honor of son
++ school act in accordance with law
++ town store in the event of war
+- ^honor
+- ^event
+
+== in-order-to-says-what-for
+The farmer dug a well in order to water the field.
+$ facts
++ farmer dig well
+- farmer dig order
+
+== a-direction-is-a-place
+The village lies in the north of Spain.
+$ facts
++ village lie in north
++ north of Spain
+
+== but-not-is-denied
+The machine can be used in a house but not in a garden. The rule applies to farmers but not to bakers. The team eats bread but not meat.
+$ facts
++ machine can be used in house
++ machine not can be used in garden
++ rule apply to farmer
++ rule not apply to baker
++ team not eat meat
+
+== not-to-but-to-is-said-of-the-second
+The links do not point to books but to maps.
+$ facts
++ link not point to book
++ link point to map
+- link not point to map
+
+== a-verb-helps-with-another
+The fund helps build schools. The law helps farmers grow wheat.
+$ facts
++ fund help build school
++ farmer be helped to grow wheat
+
+== a-list-before-what-is-said-of-each
+Farmers sell apples and pears grown in Spain. The museum shows coins and statues that belong to the king.
+$ facts
++ apple be grown in Spain
++ pear be grown in Spain
++ coin belong to king
++ statue belong to king
+
+== what-a-person-is-before-the-name
+The report was written by media representative Gaye Hill.
+$ facts
++ Gaye Hill be media representative
++ report be written by Gaye Hill
+- media representative Gaye
+
+== a-role-without-an-article
+John Webber was director of the fund. Anna Brown served as editor. The film shows Peter Hill, author of the book.
+$ facts
++ John Webber be director
++ director of fund
++ Anna Brown serve as editor
++ Peter Hill be author
++ author of book
+
+== a-title-that-is-part-of-the-name
+The General Assembly met in the President Hotel. The study appears in the Journal of General Physiology.
+$ facts
++ General Assembly
++ Journal of General Physiology
+- be General
+
+== said-is-no-name
+The road is long, said John Brown.
+$ facts
+- said John
+
+== not-allowed-to-is-denied
+Slaves, not allowed to join the army, worked in the fields.
+$ facts
++ slave not be allowed to join some army
++ slave work in field
+
+== shows-no-is-denied-with-its-phrases
+The metal showed no decay over the years.
+$ facts
++ metal not show decay
+- metal show
+
+== according-to-says-who-says-it
+The river is clean, according to the ministry.
+$ facts
+- according
+
+== a-comma-alone-makes-no-list
+The museum stands in Lyon, France.
+$ facts
++ museum stand in Lyon
+- museum stand in France
+
+== between-two-years
+The king ruled between 1802 and 1805.
+$ facts
++ king rule between 1802
++ king rule between 1805
+
+== about-before-a-number
+The village has about 300 houses.
+$ facts
++ village have house
+- about
+
+== a-heading-says-what-of-what
+A look at old gardens
+$ facts
++ look at old garden
+
+== an-ing-word-that-says-what-something-is-like
+The museum gets increasing attention. The doctor treats the underlying cause of the pain.
+$ facts
++ increasing attention
++ doctor treat underlying cause
++ underlying cause of pain
+
+== it-is-the-one-that
+It is the mayor that opens the school. The mayor lives in Rome.
+$ facts
++ mayor open school
+- be mayor
+
+== but-is-no-preposition
+The law brought nothing but trouble to the farmers.
+$ facts
+- but
+
+== a-long-dash-parts-two-words
+The village lies near a lake—within a forest.
+$ facts
+- lake—within
+
+== it-and-a-plural-after-it
+The movement was old, but it had an effect on art, paving the way for later movements.
+$ facts
++ movement have effect
++ movement pave way
+
+== a-noun-the-dictionary-knows-as-a-verb
+Wireless phones pose risks. These oils help plants.
+$ facts
++ wireless phone pose risk
++ oil help plant
+
+== a-subject-of-one-of-two-verbs
+The villagers spent the day selling their goods and offering food.
+$ facts
++ villager spend offer food
++ goods 's villager

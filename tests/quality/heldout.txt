@@ -554,6 +554,7 @@ You will explore an appropriate "focus company" in each chapter, applying accoun
 ~ specific financial information -- 's -- company
 ~ real-world experience -- with -- financial data
 ~ context -- of -- specific financial information
+~ context -- of -- business strategy
 
 == S082 1036577105
 In the shallow scenario, the jets result from thunderstorms and other sun-driven events on the visible surface of the gas giant.

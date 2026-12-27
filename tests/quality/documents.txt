@@ -58,6 +58,8 @@ Then too, in 2000 and 2001, employers have claimed that a shortage exists in wor
 ~ employer -- claim -- shortage
 ~ governmental attention -- to -- oversight
 ~ recent governmental attention -- to -- perceived oversight
+~ employer -- claim in -- 2000
+~ employer -- claim in -- 2001
 
 == D009 e59b31367b86:284050
 |Television Sets per 1,000:||473.9|
