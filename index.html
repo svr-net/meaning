@@ -152,22 +152,22 @@ Norway produces oil. Bolivia is a producer of lithium. The production of wheat b
 <h2>Measured</h2>
 <div class="two">
 <div><h3>Time, memory and size</h3>
-<p>Release 8.2.0, the native build on 4 processors, on FineWeb-Edu (sample-10BT from its first document).</p>
+<p>Release 8.3.0, the native build on 4 processors, on FineWeb-Edu (sample-10BT from its first document).</p>
 <div class="tw"><table><thead><tr><th>Text</th><th class="n">2,021,245 bytes</th><th class="n">10,700,241 bytes</th></tr></thead><tbody>
-<tr><td>Read and written in</td><td class="n">18.1 to 22.8 s</td><td class="n">114.0 s</td></tr>
-<tr><td>Peak memory</td><td class="n">597 MiB</td><td class="n">807 MiB</td></tr>
-<tr><td>Program file</td><td class="n">584,093 bytes</td><td class="n">2,902,917 bytes</td></tr>
+<tr><td>Read and written in</td><td class="n">19.0 to 21.3 s</td><td class="n">93.4 to 106 s</td></tr>
+<tr><td>Peak memory</td><td class="n">613 MiB</td><td class="n">769 MiB</td></tr>
+<tr><td>Program file</td><td class="n">583,212 bytes</td><td class="n">2,910,245 bytes</td></tr>
 <tr><td>Of the text</td><td class="n">1/3.5</td><td class="n">1/3.7</td></tr>
-<tr><td>Facts</td><td class="n">50,731</td><td class="n">269,590</td></tr>
-<tr><td>Names</td><td class="n">29,009</td><td class="n">123,406</td></tr>
+<tr><td>Facts</td><td class="n">50,613</td><td class="n">269,938</td></tr>
+<tr><td>Names</td><td class="n">29,072</td><td class="n">124,127</td></tr>
 </tbody></table></div>
-<p class="sub">At these rates 50 GB would take about six days; it has not been run. <code>meaning serve</code> puts the 10.7 MB program in the space in 5.7 to 6.1 s, holds it in 381 to 387 MiB, and answers in 0.3 to 24 ms, the first <code>findings</code> in 0.8 to 0.9 s; a command that answers one question takes 0.7 to 1.3 s. The executable is 4.5 MB. This page's engine runs on one thread: it read 1,000,000 bytes in 34 s, and holds at most 1,048,576 facts.</p></div>
+<p class="sub">At these rates 50 GB would take five to six days; it has not been run. <code>meaning serve</code> puts the 10.7 MB program in the space in 5.1 to 5.3 s, holds it in 379 to 389 MiB, and answers in 0.3 to 22 ms, the first <code>findings</code> in 0.8 s; a command that answers one question takes 0.6 to 1.1 s. The executable is 4.5 MB. This page's engine runs on one thread: it read 1,000,000 bytes in 30 s, and holds at most 1,048,576 facts.</p></div>
 <div><h3>Quality</h3>
-<p>Every release passes a gate: three sets of FineWeb-Edu sentences annotated with the facts they state, and 140 checks of what must and must not follow.</p>
+<p>Every release passes a gate: three sets of FineWeb-Edu sentences annotated with the facts they state, 149 checks of what must and must not follow, and sentences written from known facts with 10,681 common nouns and verbs, of which 96% are read back.</p>
 <div class="tw"><table><thead><tr><th>Set</th><th class="n">Sentences</th><th class="n">Precision</th><th class="n">Recall</th></tr></thead><tbody>
-<tr><td>Held out: drawn at random, never used to make a fix</td><td class="n">150</td><td class="n">68.2% (331 of 485)</td><td class="n">70.9% (107 of 151)</td></tr>
-<tr><td>In whole documents of 449 to 641 KB, drawn at random</td><td class="n">117</td><td class="n">67.4% (205 of 304)</td><td class="n">62.2% (46 of 74)</td></tr>
-<tr><td>Development: its gold lists only some of the facts</td><td class="n">580</td><td class="n">51.8% (1,158 of 2,234)</td><td class="n">82.3% (455 of 553)</td></tr>
+<tr><td>Held out: drawn at random, never used to make a fix</td><td class="n">150</td><td class="n">69.3% (337 of 486)</td><td class="n">71.5% (108 of 151)</td></tr>
+<tr><td>In whole documents of 449 to 641 KB, drawn at random</td><td class="n">117</td><td class="n">67.5% (204 of 302)</td><td class="n">62.2% (46 of 74)</td></tr>
+<tr><td>Development: its gold lists only some of the facts</td><td class="n">580</td><td class="n">52.8% (1,188 of 2,249)</td><td class="n">83.7% (463 of 553)</td></tr>
 </tbody></table></div>
 <p class="sub">So of ordinary sentences seven in ten facts are found, in long documents six in ten, and nearly one fact read in three is wrong. Of what <b>Ask</b> gives as what a thing is, 40 of 45 answers drawn at random were right (6.9.0). What follows in turn is taken from one text at a time, as a word can mean another thing in the next: of 50 such answers drawn at random 24 were right. Of 50 that hold only if a word means the same in two texts 8 were, so they are told apart, that word in brackets.</p></div>
 </div>
