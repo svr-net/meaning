@@ -179,7 +179,7 @@ try {
   await phone.tap('#space-note button'); await still();
   const now = await phone.textContent('#space-note');
   check('phone: the text there is read and drawn at once', /^Branch main: \d+ spheres/.test(now) && await seen('space-note'), now);
-  const px = await phone.evaluate(() => Math.min(...[...document.querySelectorAll('#nest text, #graph text')].map(t => t.getBoundingClientRect().height)));
+  const px = await phone.evaluate(() => Math.min(...[...document.querySelectorAll('#nest text')].map(t => t.getBoundingClientRect().height)));
   check('phone: names are drawn at a size that can be read', px >= 13, px + ' px high');
   const dog = () => phone.evaluate(() => { const c = [...document.querySelectorAll('#nest circle.sph')].find(e => e.textContent.startsWith('dog (')), r = c.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, w: r.width, named: [...document.querySelectorAll('#nest text')].some(t => t.textContent === 'dog') }; });
   await phone.locator('#nest').scrollIntoViewIfNeeded();

@@ -15,7 +15,7 @@ import "reader.conforma";
 import "english.conforma";
 
 // The engine's release (.github/release.sh reads it here).
-const RELEASE: String = "8.3.0";
+const RELEASE: String = "8.4.0";
 
 // A name of the program: a thing the text names, and whether it names a kind of thing (a dog) or one individual (Rex). Bill
 // the person and a bill are two names.
@@ -79,6 +79,15 @@ struct Program {
   previous: Bytes,   // the digest of the version this one replaced: 32 zero bytes for the first
   grain: Int,        // how precise its offsets are: 0 to the byte; g, the window of 2^g bytes a sentence starts in (a
                      // program read from a file holds that file's offsets: file.conforma)
+}
+
+// A fact by its number in the program's order, and the number of a fact: a fact is spoken of by its number, and kept once.
+def Program.fact(p: Program, i: Int) -> Gate {
+  return key_at(p.facts, i);
+}
+
+def Program.number(p: Program, g: Gate) -> Int {
+  return unwrap(place_of(p.facts, g));
 }
 
 // The grammars a program's sources were read by, each once, in the order of the sources that first name them.

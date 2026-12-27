@@ -16,6 +16,7 @@ import "../../src/engine/ingest.conforma";
 import "../../src/engine/expand.conforma";
 import "../../src/engine/compiled.conforma";
 import "../../src/engine/world.conforma";
+import "../../src/engine/fixed.conforma";
 import "../../src/engine/query.conforma";
 import "../../src/engine/store.conforma";
 import "../../src/engine/held.conforma";
@@ -308,8 +309,8 @@ def check_texts() with io, actor_io, approx_route {
   let joins = keep(run.edges_naming(dog), fn(e: List<String>) => starts_with(e[1], JOINS));
   check("uses: a fact is an edge between the names as its text uses them", len(run.edges_naming(dog)) - len(joins) == 4 &&
         len(run.said(p, run.edges_naming(dog))) == 3, str(run.edges_naming(dog)));
-  check("uses: and one between the names themselves", len(joins) == 3 && all(joins, fn(e: List<String>) => run.ends[e[0]] == Ent(run.name_at(e[0])) &&
-        run.ends[e[2]] == Ent(run.name_at(e[2])) && !has(run.wordings, e[1])), str(joins));
+  check("uses: and one between the names themselves", len(joins) == 3 && all(joins, fn(e: List<String>) => node_at(e[0]) == run.name_at(e[0]) &&
+        node_at(e[2]) == run.name_at(e[2]) && !has(run.wordings, e[1])), str(joins));
   renew(Meaning);
   // words of several texts, asked every way
   let many = program_of_texts([[is_a("neuron", "cell", 0), said("neuron", "S O", "send", "signal", 10), is_a("cell", "part", 20), denied(is_a("cell", "phone", 30))],
@@ -1501,6 +1502,9 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   let impact = try impact_text(p, compile_program(p), "Poland", 2, 50);
   check("impact: what depends on a name", contains_text(impact, "Warsaw") && contains_text(impact, "Marie Curie"), impact);
 
+  // ---- the part of the space that is the same in every program is compiled into the engine
+  check("space: the fixed part is what world.conforma says it is (else run src/engine/fixed_make.conforma)", fixed_part() == FIXED, str(len(fixed_part())) + " bytes");
+
   // ---- the space a question runs in, as Conforma holds it
   let drawn = try space_text(p, compile_program(p), "mammal", 200);
   var sphere_of: Map<String, String> = map();   // a sphere's number, by its label
@@ -1511,14 +1515,14 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
     if (fs[0] == "sphere") {
       spheres += 1;
       sphere_of[fs[3]] = fs[1];
-      inside_of[fs[3]] = fs[7];
+      inside_of[fs[3]] = fs[6];
     }
   }
   check("space: a sphere lies inside what holds it, by the space's links",
         has(sphere_of, "mammal") && has(sphere_of, "animal") && contains(split(inside_of["mammal"], ","), sphere_of["animal"]), drawn);
   check("space: a name that holds nothing lies in the sphere of what holds it",
         has(sphere_of, "dog") && contains_text(drawn, "name\t" + sphere_of["dog"] + "\tpoodle\n"), drawn);
-  check("space: the search graph's layers, and every sphere given", contains_text(drawn, "\nlayers\t") && contains_text(drawn, "\nlinks\t") &&
+  check("space: every sphere given, and how many entries and edges there are", contains_text(drawn, "\nentries\t") &&
         contains_text(drawn, "spheres\t" + str(spheres) + "\t" + str(spheres) + "\n"), drawn);
   let few = try space_text(p, compile_program(p), "", 2);
   check("space: at most as many spheres as asked", len(split(few, "\nsphere\t")) == 2 && starts_with(few, "sphere\t0\t"), few);
@@ -1550,7 +1554,7 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
         pair_of("production") + ", " + pair_of("founder") + ", " + pair_of("letter"));
   let of_words = expand(made, words_of);
   let produce = Kind("S O", "produce").doing().stem;
-  let nouns = collect(edges_within(Meaning, "", MADE_BY, produce), fn(e: List<String>) => made.names[match (of_words.ends[e[0]]) { Ent(n) => n, _ => 0, }].name + e[1]);
+  let nouns = collect(edges_within(Meaning, "", MADE_BY, produce), fn(e: List<String>) => made.names[node_at(e[0])].name + e[1]);
   check("made of a verb: an edge to its verb's sphere, by the suffix's entry", contains(nouns, "production-ion") && contains(nouns, "producer-er") &&
         contains(nouns, "crop production-ion") && len(nouns) == 3 && meets(Meaning, "-ion", "inside") == [MADE_BY] &&
         meets(Meaning, MADE_BY, "inside") == [LINKS], str(nouns));

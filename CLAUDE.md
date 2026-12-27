@@ -72,6 +72,17 @@
   which types of things go together; the types are WordNet's, put in a space when the grammar is built, and the nearest type a word lies
   in is read off it by what lies in what; the grammar file keeps what each word says by them, so reading asks no space; where nothing
   tells, both facts stay. How near two entries lie told nothing more than that, so no question searches by it)
+- "Make sure there is no redundancy in the EC-HNSW and if need to consolidate in order to avoid it" (settled as: the space keeps no
+  graph of neighbours, as no question searches by nearness; a fact and a name are held once, in the program, and the lists that said
+  again beside the space what it holds are gone. One thing is said twice still: a fact of names told apart by text has an edge between
+  the names themselves too, as `path` asks for a whole way in one pattern)
+- "We need to make static parts of the EC-HNSW precompiled while the rest should be dynamically available from the knowledge storage"
+  (settled as: what is the same in every program, the worlds of the kinds of link, of the figures and of the dates, and the suffixes, is
+  compiled into the engine as the bytes the space keeps and loaded first; what words say by their types is worked out when the grammar is
+  built; the rest comes from the program's facts when they are asked)
+- "So meaning should pass knowledge storage references required by conforma to provide effective focused EC-HNSW walks" (settled as: an
+  entry of a name is called by the name's number in the program, so a question that knows the record knows where a walk starts, and what
+  the walk comes to is the record; a fact is its number, found by its two ends and its wording)
 - "include in testing larger fineweb documents" (settled as: the first six documents of sample-10BT of 100,000 tokens or more, 449 to
   641 KB each, are downloaded once and cached, never committed; the command's tests read them whole, and the quality gate measures 117
   random sentences where they stand in them, annotated before any reader was run on them; a release needs them)

@@ -35,7 +35,7 @@ import "program.conforma";
 import "english.conforma";
 import "spheres.conforma";
 
-space Meaning { dim: 16, model: spherical, seed: 1, channels: grade, M: 2, M_max: 2, ef_construction: 2 }
+space Meaning { dim: 16, model: spherical, seed: 1, channels: grade, M: 0 }
 
 const MAX_DEPTH = 20;
 const WORLD_RADIUS = 1.2;        // two trees: their worlds, on the two ends of one axis, lie apart
@@ -681,8 +681,10 @@ struct Geometry {
   unplaced: Int,                 // names that hold something and are no sphere: too deep, or no place found
 }
 
-def Geometry.slot_name(g: Geometry, node: Int) -> String {
-  return g.tree.name + str(node);
+// The entry of a name, or of a use of one (Nodes), in the space: its number, so that an entry says which record of the program it
+// stands for, and a question that knows the record knows its entry. A name that holds others is a sphere so called, any other a point.
+def entry_of(node: Int) -> String {
+  return "n" + str(node);
 }
 
 def Geometry.links_of(g: Geometry, n: Int) -> List<Int> {
@@ -1022,7 +1024,7 @@ def place(t: Tree, p: Program, x: Nodes, count: Int) -> Geometry with actor_io {
       }
       proposed[n] = c;
       proposed_r[n] = r;
-      asks.append(Ask(n, g.slot_name(n), c, r, fs.depth + 1, f, within));
+      asks.append(Ask(n, entry_of(n), c, r, fs.depth + 1, f, within));
     }
     let start = len(g.slots);
     g.fit(asks);
