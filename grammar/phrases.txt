@@ -222,10 +222,11 @@ verb with: juxtapose label lace line link litter load lubricate meet merge mix p
 verb with: present provide punctuate reconcile regale replace replenish reward saddle saturate season share shower smear
 verb with: smooth soak spike spray sprinkle stock stuff suffuse supplement supply surround swap swathe tag taunt tease
 verb with: tempt top treat trust unite upholster vaccinate wash wipe wrap
-verb for: arrest ask bill blame buy charge check chide commend compensate condemn criticise criticize earmark exchange
+verb for: arrest ask bill blame buy charge check chide commend compensate condemn consult contact criticise criticize earmark
+verb for: exchange
 verb for: excuse execute fault fine forgive hire honor indict jail mistake name nominate order pardon patent pay praise
 verb for: prosecute punish ransack rebuke remember reprimand reward scan scold scour screen search select send substitute
-verb for: sue swap switch test thank trade try use
+verb for: see sue swap switch test thank trade try use visit
 verb on: base bestow blame center centre compliment confer congratulate drape dump exert expend focus foist hang heap
 verb on: impose inflict lavish lay lecture levy load modulate mount perform pin place press print project put quiz record
 verb on: rest set spend squander stake stick superimpose thrust waste wreak
@@ -261,7 +262,7 @@ how to: degree extent
 how for: example instance
 
 # the prepositions a time follows
-when: after at before by during for from in on over since throughout until within
+when: after at before between by during for from in on over since throughout until within
 
 # the prepositions a noun takes when it lies in a type that does
 near: against at by from in on over
@@ -286,3 +287,58 @@ pair noun with: food food
 pair noun with: holder part
 pair noun with: building building
 pair verb with: doing tool
+
+# "Plastic or metal container" is two containers, "durability and water resistance" a durability and a resistance to water: the dictionary
+# links both alike, so these definitions tell which (Phrasing.shares). The first word says of what kind the last is, as the second does,
+# where the last is a general one, which names little by itself ("skills", "system"), or where the first is of more kinds with the second
+# ("cough", "cold") than with the last ("medicine").
+
+type kind-person: person.1
+type kind-animal: animal.1
+type kind-plant: plant.2
+type kind-body: body_part.1
+type kind-illness: ill_health.1 symptom.1
+type kind-matter: matter.3
+type kind-food: food.1 food.2
+type kind-instrument: instrumentality.3
+type kind-building: structure.1
+type kind-region: region.3
+type kind-place: location.1 land.2 body_of_water.1
+type kind-quality: quality.1
+type kind-property: property.2 trait.1
+type kind-ability: ability.2
+type kind-activity: activity.1
+type kind-act: act.2
+type kind-event: event.1
+type kind-process: process.6
+type kind-message: communication.2
+type kind-field: discipline.1
+type kind-possession: possession.2
+type kind-state: state.2
+type kind-group: social_group.1
+type kind-force: phenomenon.1
+
+word general: ability access activity affair agency analysis application approach area aspect association base benefit
+word general: bill board budget business capability capacity care category center centre challenge change
+word general: characteristic claim class classroom club committee community company component concentration concept
+word general: concern condition construction consumption content context control cost council count course coverage
+word general: curriculum cycle damage data deficit delivery department design development difference dimension disease
+word general: disorder distribution district division drug effect effort element employee employer engineering
+word general: environment equipment establishment event exam expense expert exposure facility factor failure fair
+word general: family farmer farming feature festival field firm function fund funding gallery goal grade group growth
+word general: guideline habitat home hour illness impact industry infection information infrastructure injury institute
+word general: institution instruction instructor insurance intake interaction investment issue job knowledge lab
+word general: laboratory law leader lesson level limitation line list loss maintenance management manager manufacturer
+word general: manufacturing market material measure measurement mechanism medication medicine meeting member method
+word general: mission model movement museum need network office officer official operation option organisation
+word general: organization owner parameter particle partner party pattern performance period permit personnel
+word general: phase place plan plant player policy pollution population position practice pressure price problem
+word general: procedure process processing producer production professional program programme project property
+word general: protection provider provision purpose quality question range rate ratio reaction reason record reduction
+word general: region regulation relation relationship report requirement research researcher resource result right risk
+word general: role rule sale sample sampling sector security segment sequence series service session set setting shop
+word general: shopping shortage side site situation size skill solution source space specialist species stability staff
+word general: stage standard statistic status step store strategy structure student study subject supplier supply
+word general: support surface survey symptom system task tax teacher team technique technology temperature term test
+word general: testing therapy time tool training transport treatment trend type unit usage use user vaccine value
+word general: variation variety version view visit volume worker workshop zone

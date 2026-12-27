@@ -24,7 +24,7 @@ package as the grammar does.
     over facts read.
   - A required fact is found when a fact read joins the names of one of its forms. Recall is required facts found over
     required facts.
-- **`fineweb.txt`, the development set:** 580 sentences of FineWeb-Edu.
+- **`fineweb.txt`, the development set:** 740 sentences of FineWeb-Edu.
   - P blocks: a random sample of the facts release 4.6.0 read from the first 10 GiB, one sentence each.
   - R blocks: random sentences of random documents.
   - H blocks: the held-out set of releases 4.7.0 to 5.3.0, moved here when release 6.0.0's reader was written with it.
@@ -32,6 +32,10 @@ package as the grammar does.
     was measured.
   - T blocks: 100 random sentences of random documents, drawn and annotated before any reader was run on them, and then
     used to write release 6.5.0's. Release 6.4.0, which had not seen them, found 44 of their 85 required facts (51.8%).
+  - W blocks: 160 random sentences of random documents, one a document, drawn for release 8.5.0. Their required facts were annotated before
+    any reader was run on them, and the facts 8.4.0's reader gave were judged, before anything was changed. Release 8.4.0, which had
+    not seen them, found 117 of their 175 required facts (66.9%), and 351 of the 481 facts it read were right (73.0%). They were then used to
+    write release 8.5.0's reader.
   - S071, a sentence of the held-out set until release 6.8.0, which showed that "no longer" was not read as a denial.
   - The readers were changed while looking at this set. The gold of its P and R blocks lists only facts of the relations of
     the reader before 5.0, so the precision measured on it counts every other fact read as wrong, right or not: it
@@ -45,6 +49,11 @@ package as the grammar does.
     the 108 facts that only it gave and 5 of the 28 that only 7.5.0's gave, and all 71 are listed.
     Release 8.3.0's reader, which reads lists of examples and of things with something of their own, was judged the same way against
     8.2.0's: the sentences state 29 of the 77 facts that only it gave and 6 of the 64 that only 8.2.0's gave, and all 35 are listed.
+    Release 8.5.0's reader, written on this set and on other web sentences, was judged the same way against 8.4.0's: the sentences state 53
+    of the 101 facts that only it gave and 19 of the 154 that only 8.4.0's gave, and all 72 are listed. Three required facts got one more form
+    of a name: "highly specialized dental treatment" beside "dental treatment" (P040, two facts) and "John Jernigan MD" (W158).
+    Its last two rules, on a participle with an adverb and on who said what, were written after that, as P040 had lost its facts; what they
+    added was not judged and counts as wrong where no line lists it.
 - **`heldout.txt`, the held-out set:** 150 sentences of FineWeb-Edu, 149 drawn for release 6.2.0 and S150 for release 6.8.0,
   in place of S071.
   - Random sentences of random documents of the first 10 GiB; none was left out for what it says. 84 of them state a fact
@@ -69,6 +78,8 @@ package as the grammar does.
     sin" too. That was seen after the reader was finished, and nothing was changed for it.
   - When release 8.3.0's reader was finished, the 11 facts that only it gave and the 14 that only 8.2.0's gave were judged, without the
     reader's name: the sentences state 2 of the 11 and none of the 14, and the 2 are listed.
+  - When release 8.5.0's reader was finished, the 4 facts that only it gave and the 13 that only 8.4.0's gave were judged the same way:
+    the sentences state 1 of the 13 and none of the 4, and the 1 is listed.
   - It is never used to change the reader. When it is, its sentences are moved to the development set and new held-out
     sentences are drawn and annotated first.
 - **`documents.txt`, sentences in whole documents:** 117 random sentences of the first six documents of sample-10BT of 100,000
@@ -87,7 +98,8 @@ package as the grammar does.
   - No reader was changed by its sentences. One of its documents showed, by being read alone and in one file, that a long line
     could be cut after "Ms."; that is mended in 8.2.0 and changed no fact of the 117 sentences.
   - Of the 5 facts that only 8.3.0's reader gave and the 4 that only 8.2.0's gave the sentences state 2 of the 5, which are listed: D112
-    offers what ranges "from trellis rings" as it does "from jewelry engraving", which was listed before.
+    offers what ranges "from trellis rings" as it does "from jewelry engraving", which was listed before. Of the 6 that only 8.5.0's
+    gave and the 9 that only 8.4.0's gave they state 2 of the 6, which are listed.
   - The documents are not in the repository: `make fineweb-cache` downloads them (3 MB, `.cache/fineweb/larger.json`), and the
     set names each by its text's SHA-1. Without them the report says that this set was not measured; the CI job fails.
 - **`checks.txt`, constructed checks:** short texts, or several texts each a row of one file, and the commands run on them (`facts`,
@@ -132,6 +144,7 @@ The sentences are quoted from FineWeb-Edu (HuggingFaceFW/fineweb-edu, sample-10B
 Attribution License (ODC-By) 1.0 and subject to Common Crawl's terms of use. The number after each id locates the sentence:
 - in `fineweb.txt`, its byte offset in the text of the first 10 GiB of sample-10BT (its rows' texts, each after a blank line);
   an H block's is the byte offset of its document's line in the JSON lines of the first 225,303 documents, an N block's
-  the byte offset of its document's line in the JSON lines of the first 10 GiB;
+  the byte offset of its document's line in the JSON lines of the first 10 GiB, and a W block's, its document, by the first 12
+  digits of its text's SHA-1, and its byte offset in that text;
 - in `heldout.txt`, the byte offset of its document's line in the JSON lines of the first 10 GiB;
 - in `documents.txt`, its document, by the first 12 digits of its text's SHA-1, and its byte offset in that text.

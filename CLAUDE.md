@@ -93,6 +93,10 @@
   rule; and the backtest goes from facts to sentences and back: sentence patterns written by hand, whose facts are known by how they
   are made, are filled with every common noun and verb of WordNet, read, and compared, in the quality gate of every release; lists of
   things and lists of examples were done first)
+- "work on it The weakest point is still reading quality: nearly one fact in three read from ordinary web sentences is wrong, and about
+  three in ten required facts are missed. That's where I'd work next." (settled as: the reader was changed by what 160 fresh web sentences and
+  some 12,500 more showed it reads wrongly, each change a general rule of English written by hand and none for one sentence; the held-out
+  sentences were looked at only when it was finished, and are the number to trust)
 
 The specification these add up to, as confirmed with the owner:
 

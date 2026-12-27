@@ -38,10 +38,22 @@ export const PATTERNS = [
   ['an item with a participle', 'Farmers need {as}, {bs} made in Rome, and {cs}.', '+farmer/{a} +farmer/{b} +farmer/{c} +{b}/Rome'],
   ['of', 'The {a} of the {b} is in Rome.', '+{a}/{b} +{a}/Rome'],
   ['a noun before a noun', 'Farmers make glass {as}.', '+farmer/glass {a}'],
+  ['an adverb and a participle', 'Farmers need newly made {as}.', '+farmer/newly made {a}'],
   ['a verb', 'Farmers {v} the {a}.', '+farmer/{a}'],
   ['a verb and a list', 'Farmers {v} {as}, {bs}, and {cs}.', '+farmer/{a} +farmer/{b} +farmer/{c}'],
   ['a list of verbs', 'Farmers buy {as}, {v} {bs}, and sell {cs}.', '+farmer/{a} +farmer/{b} +farmer/{c}'],
   ['two verbs', 'Farmers {v} {as} and sell {bs}.', '+farmer/{a} +farmer/{b}'],
+  ['two verbs of one object', 'Farmers buy and {v} {as}.', '+farmer/{a}'],
+  ['but not', 'The rule applies to {as} but not to {bs}.', '+rule/{a} +!rule/{b}'],
+  ['not but', 'The rule does not apply to {as} but to {bs}.', '+!rule/{a} +rule/{b}'],
+  ['a list and a relative clause', 'Farmers need {as} and {bs} that come from Rome.', '+farmer/{a} +farmer/{b} +{a}/Rome +{b}/Rome'],
+  ['a list and a participle', 'Farmers need {as} and {bs} made in Rome.', '+farmer/{a} +farmer/{b} +{a}/Rome +{b}/Rome'],
+  ['a role without an article', 'John Brown was director of the {a}.', '+director/{a} +John Brown/{a} ~John Brown/director'],
+  ['a role after a name', 'Farmers met John Brown, director of the {a}.', '+director/{a} ~farmer/John Brown ~John Brown/director'],
+  ['they', 'The {as} were old, but they had {bs}.', '+{a}/{b}'],
+  ['in honor of', 'The king built the {a} in honor of the {b}.', '+king/{a} +king/{b}'],
+  ['regarding', 'The king read a report regarding the {a}.', '+report/{a} ~king/report'],
+  ['according to', 'The {a} is in Rome, according to the king.', '+{a}/Rome'],
 ];
 
 const lines = (f) => readFileSync(f, 'utf8').split('\n').filter((l) => l && l[0] !== ' ');

@@ -5,6 +5,57 @@ report. These are kept as they were written with each release: the texts, sizes 
 
 ## Time, memory and size
 
+Release 8.4.0, the native executable, 4 processors, `ingest --rows`, with nothing else running, and 8.3.0 in turn with it (two runs each of the
+first text, one of the others):
+
+| Text | Read and written | 8.3.0 | Peak memory | 8.3.0 | Program bytes | Of the text | Facts kept | Names | Let go |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 2,021,245 bytes of FineWeb-Edu | 21.7 and 22.3 s | 21.5 and 23.1 s | 613 MiB | 613 MiB | 583,212 | 1/3.5 | 50,613 | 29,072 | 0 |
+| 3,068,561 bytes: 6 documents of 449 to 641 KB | 54.7 s | 60.0 s | 791 MiB | 751 MiB | 802,646 | 1/3.8 | 73,100 | 37,971 | 0 |
+| 10,700,241 bytes of FineWeb-Edu | 122.0 s | 124.0 s | 803 MiB | 774 MiB | 2,910,245 | 1/3.7 | 269,938 | 124,127 | 0 |
+
+8.4.0 reads as 8.3.0 does: the three files are the same byte for byte. The machine is shared and was slower than earlier that day, when
+8.3.0 read the 10.7 MB in 93.4 and 106.0 s.
+
+| | 8.4.0 | 8.3.0 |
+|---|---:|---:|
+| The executable, without the grammar | 4,513,808 bytes | 4,509,712 bytes |
+| Its start (`meaning version`, the median of 20, three times) | 4.1 to 4.4 ms | 4.2 to 4.3 ms |
+| The page's engine (WebAssembly), compressed | 1,340,131 bytes | 1,337,029 bytes |
+| The grammar | 3,325,685 bytes | 3,325,685 bytes |
+
+`meaning serve` holds the whole program in the space. On the 10.7 MB, each question 6 times, in 3 processes, both releases on the same
+program:
+
+| Question to `serve` | 8.4.0 | 8.3.0 |
+|---|---:|---:|
+| the program read and put in the space, before the first answer | 4.1 to 4.8 s | 6.2 to 6.3 s |
+| `ask dog`, `ask bacteria`, `ask city`, `ask leadership` | 2 to 28 ms | 2 to 24 ms |
+| `path dog animal`, `path cat animal` | 0.5 to 0.8 ms | 0.5 to 0.9 ms |
+| `impact water`, `impact bacteria`, `impact smoking` | 0.4 to 3 ms | 0.4 to 5 ms |
+| `find ? cause cancer`, `find bacteria cause ?`, `find ? is toxic`, `find ? produces oil` | 0.3 to 10 ms | 0.3 to 10 ms |
+| `findings`, and `findings` again | 797 to 829 ms, then under 1 ms | 765 to 923 ms, then under 1 ms |
+| Peak memory | 280 to 299 MiB | 383 to 389 MiB |
+
+1,389 questions of every kind (852 to the 2 MB program, 537 to the 10.7 MB one) are answered the same by both, letter for letter.
+
+A question in a process of its own (`ask water`, `ask dog`, `ask leadership`, `path dog animal`, `impact water`, `find ? cause cancer`,
+`find ? is toxic`, `findings`) puts in only its part and takes 0.8 to 1.5 s and 120 to 130 MiB on that program (the median of 3 each;
+8.3.0 0.8 to 1.4 s and 120 to 135 MiB). So holding the program pays from about the fifth question on.
+
+In the page's engine (WebAssembly, one thread, under Node.js, one run) the first question to the 10.7 MB program took 5.2 s, at 326 MiB, and
+the next ones 0.7 to 30 ms, the first `findings` 0.6 s; with 8.3.0 the first took 8.4 s, at 424 MiB. A program made up to hold
+524,288 facts, the most held whole, took 27 s and 728 MiB with 7.3.0; one of 550,832, asked part by part, 2.7 s for the first question and 12
+to 77 ms for the next.
+
+On a program of 1,800,156 facts 6.0.0 took 3.4 to 4.0 s for `ask` and `path` at 492 to 728 MiB; 7.0.0 and later are not measured there.
+
+- **Speed:** 56 to 93 KB/s on the 4 processors, the long documents the slowest, and 51 to 94 for 8.3.0 in turn with it. At those of web text
+  50 GB would take six to seven days. Not run beyond 11.8 MB: not verified. The page's engine
+  (WebAssembly, one thread, under Node.js) read 1,000,000 bytes in 35.4 s at 563 MiB, 8.3.0's in 34.9 s at 553 MiB (one run each).
+- **Long headings:** a table of contents of 231 words, nearly all capitalized, is one sentence no linkage links whole:
+  reading it alone takes 8 s and 605 MiB (measured with 6.2.0).
+
 Release 8.3.0, the native executable, 4 processors, `ingest --rows`, with nothing else running:
 
 | Text | Read and written | Peak memory | Program bytes | Of the text | Facts kept | Names | Let go |
@@ -793,6 +844,8 @@ gave the CPU's answer character for character. Not verified: a hardware GPU, and
 
 ## Quality
 
+Release 8.4.0 on the three sets; it reads as 8.3.0 does, and scores the same.
+
 Release 8.3.0 on the three sets. 8.2.0's precision is counted with the facts judged for 8.3.0 listed, so that both are scored the same
 way:
 
@@ -801,6 +854,24 @@ way:
 | Held out | 150 | 69.3% (337 of 486) | 68.2% (331 of 485) | 71.5% (108 of 151) | 70.9% (107 of 151) |
 | In whole documents of 449 to 641 KB | 117 | 67.5% (204 of 302) | 67.4% (205 of 304) | 62.2% (46 of 74) | 62.2% (46 of 74) |
 | Development | 580 | 52.8% (1,188 of 2,249) | 52.1% (1,164 of 2,234) | 83.7% (463 of 553) | 82.3% (455 of 553) |
+
+- **From facts to sentences and back:** 23 sentence patterns state known facts by how they are made ("Farmers need foods such as {as}, {bs},
+  and {cs}."). Filled with the 8,180 common nouns and 2,501 verbs of WordNet, 8.3.0 finds 96.1% of the 183,363 facts they state and 8.2.0 61.9%;
+  99.4% and 81.5% of the facts read are stated. The table is in every release's report. The patterns are the kinds of sentence 8.3.0's rules
+  were written for, so this says that those kinds are read whatever the word, not how good the reader is on real text.
+
+  | Pattern | 8.3.0 | 8.2.0 |
+  |---|---:|---:|
+  | "for example", "e.g." and "especially" | 96.5 to 98.3% | 0% |
+  | a noun before a noun ("make glass bottles") | 98.4% | 0% |
+  | an item with a phrase or a participle ("bread, tiles made in Rome, and milk") | 95.4 and 94.7% | 46.7 and 47.7% |
+  | "not" before an item ("bread, not cheese") | 97.7% | 47.6% |
+  | "like" before a list, of a subject | 96.9% | 32.0% |
+  | a verb and a list of three | 90.6% | 85.7% |
+  | the other 13 | 93.6 to 97.7% | 90.6 to 95.8% |
+
+- **On web text:** of the 2 MB, 1,662 facts are 8.3.0's alone and 1,747 8.2.0's alone, by the names they join. Of 40 drawn at random from each,
+  mixed and judged beside their sentences without knowing whose they were, the sentence states 21 of 8.3.0's and 12 of 8.2.0's.
 
 Release 8.2.0 on the three sets:
 

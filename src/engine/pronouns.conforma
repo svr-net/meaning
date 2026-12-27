@@ -158,9 +158,9 @@ def by_subject(subjects: List<Mention>, others: List<Mention>, by: Int) -> List<
   return only(subjects, by);
 }
 
-// Whether some of `told` name the same: the same thing, or another of its kind.
-def Who.is_named_in(w: Who, told: List<Mention>) -> Bool {
-  return list.any(told, fn(m: Mention) => len(m.who) == 1 && m.who[0].kind == w.kind &&
+// Whether some of `told` that pronoun `by` may stand for name the same: the same thing, or another of its kind.
+def Who.is_named_in(w: Who, told: List<Mention>, by: Int) -> Bool {
+  return list.any(told, fn(m: Mention) => m.by & by != 0 && len(m.who) == 1 && m.who[0].kind == w.kind &&
                   match (w.kind) { true => head_word(m.who[0].name) == head_word(w.name), false => m.who[0].name == w.name, });
 }
 
@@ -183,7 +183,7 @@ def Pronoun.stands_for(p: Pronoun, here: List<Mention>, before: List<Mention>) -
   let told = list.keep(here, fn(n: Mention) => n.at > p.at);
   // nor does an object stand for the subject of its clause, whatever that is called: "They threatened them"
   let same = p.rank <= OBJECT && list.any(here, fn(n: Mention) => n.who == who && list.contains(p.doers, n.at));
-  return match (!p.own && (same || (len(who) == 1 && who[0].is_named_in(told)))) { true => [], false => who, };
+  return match (!p.own && (same || (len(who) == 1 && who[0].is_named_in(told, p.by)))) { true => [], false => who, };
 }
 
 def Pronoun.fitting(p: Pronoun, here: List<Mention>, before: List<Mention>) -> List<Who> {

@@ -107,10 +107,28 @@ definition it changes stands in the dictionary: the build stops when a dictionar
 | Verbs of its lists that always have an object have none before the preposition `phrases.txt` gives them | "they guard against attacks", "the oil morphs into gas", "they begged for bread" |
 | What measures or gathers is a noun by itself; "are" may follow what gathers many; tens and thousands are things too | "one breed", "the team are ready", "units, tens, hundreds and thousands" |
 | A name or an abbreviation stands before a noun nearly as easily as a noun does | "MRI and CAT scans" |
-| "down", "even", "home", "near" and "still" are seldom verbs | "problems, and even many cases" |
+| "down", "even", "home", "near" and "still" are seldom verbs, nor are some 200 nouns the dictionary lists as verbs too ("phone", "finger", "disorder"), said of one or of many | "problems, and even many cases", "wireless phones pose risks" |
 | The nouns of its lists of persons are marked: a person (`.n-h`), a man (`.n-m`), a woman (`.n-f`), or a person or a thing (`.n-e`); the words among them that name no person ("computer", "carrier") are not, and persons it lists elsewhere are | "he" may be a guard, "it" no physicist |
 | A given name it says may be either's is a man's or a woman's where it is clearly one, and a place where it is that first | "Peter", "Anna", "in Paris" |
 | A year after the comma of a date; "hopeful" as "happy"; the adjectives of animals are nouns too | "April 23, 1813", "a cat is a feline" |
+
+| "in terms of", "in honor of", "on behalf of", "in addition to" and some 50 more are one preposition each, and "in order to" is a "to" that says what for | "consider the family in terms of its use" |
+| "regarding" and "concerning" say what something is about | "a dispute regarding the role of trade" |
+| "but" joins two phrases before it is a preposition or opens a clause, and may have "not" before the first or after itself | "not to books but to maps", "in a house but not in a garden", "But not every metal is a magnet" |
+| "help" has what it helps do after it before it has a thing | "helps fund transplants" |
+| Two verbs that share an object have none of their own | "to detect and monitor resistance" |
+| A participle of these verbs says what a thing is like too, and so do "increasing", "underlying" and others that say how a thing is changing or lies | "specialized tools", "increasing attention" |
+| A participle with an adverb, before a noun, says what the thing is like before it is a verb | "Farmers need highly trained workers", "newly made houses" |
+| Who said it comes after a comma, a full stop or a quotation | "They need newly discovered drugs": the drugs discovered nothing |
+| An activity with nothing after it has the kind of it before it | "flash flooding", but "athletes training for a race" |
+| "will" and "can" before a verb are its verb's | "the veterinarian will use a wash" names no "will use" |
+| Few nouns of what is not counted say what there is to be done; those that do are listed | "the ability to read", but "uses data to make predictions" |
+| What someone is ("director", "author", "co-founder") stands after the name without a determiner, also at the end of a sentence; a degree between belongs to neither | "John Brown, MD, director of the fund" |
+| "said" says of no one what they are like | "..., said John Brown" |
+| Where a thing lies has "the" before it | "in the north of Spain", but "west of the river" |
+| A heading may be a noun and what hangs from it | "A look at old gardens", "Fossils from Kenya" |
+| "A" at the start is seldom a letter's name; "about" before a number says how near it is; a noun before "'s" may do without a determiner; "cause" is no misspelt "because" | "A circumscribed melanosis", "about 300 hits", "at arm's length", "the cause of the fire" |
+| Two words with a long dash between them are two | "a group—within a multitude" |
 
 The kinds of relation the reader stores are paths of the dictionary's link types (`S O`, `S P MV J`, `M J`, `MX`, …) and the
 base forms of the words on those paths. What each link type says is described at

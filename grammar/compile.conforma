@@ -339,7 +339,7 @@ def amended(dict: String) -> Result<String, String> {
   s = try written(s, "<verb-pv-b>: {@E-} & (", "<verb-pv-b>: {@E-} & (dVGrvi- or ", 1);
   s = try written(s, "and.v-fill:\n  ((hVJlg- & hVJrg+) & (Pg- or Mg- or ({Xd-} & VJrg-))) & <vc-fill>;\n", "", 1);
   s = try written_in(s, "\n<verb-conjunction>:\n", ";", "  ((hVJlg- & hVJrg+) & (J-)) or\n",
-                     "  ({Xd-} & hVGlgi- & hVGrgi+ & (<verb-g-head> or dVGrgi-)) or\n  ({Xd-} & hVGlgt- & hVGrgt+ & ((<verb-g-head> & (O+ or B-)) or dVGrgt-)) or\n" +
+                     "  ([{Xd-} & hVGlgi- & hVGrgi+]-0.7 & (<verb-g-head> or dVGrgi-)) or\n  ({Xd-} & hVGlgt- & hVGrgt+ & ((<verb-g-head> & (O+ or B-)) or dVGrgt-)) or\n" +
                      "  ({Xd-} & hVGlvi- & hVGrvi+ & (<verb-v-head> or dVGrvi-)) or\n", 1);
   // A list of verbs ends in "and" or "or", as a list of nouns does, and then costs as little: "The oceans absorb heat, store carbon
   // and drive the weather". Each comma holds the verb before it and, by a link of its own (VL), the comma or the "and" after
@@ -373,13 +373,90 @@ def amended(dict: String) -> Result<String, String> {
   s = try written_in(s, "\n<vc-opt-ditrans-costly>:\n", ";", "[O*n+]} & {VJd+}", "[O*n+]0.15} & {VJd+}", 1);
   s = try written_in(s, "\n<vc-think>:\n", ";", "{O*n+ or Pa**j+}", "{[O*n+]0.15 or Pa**j+}", 1);
   s = try written_in(s, "\n<given-names>:\n", ";", "    or AN+\n", "    or [AN+]0.3\n", 1);
+  // Who said it comes after a comma, a full stop or a quotation: "They need newly discovered drugs" is nothing drugs discovered
+  s = try written_in(s, "\n<vc-paraph-inv>:\n", ";", "    ((Xc+ or Xp+ or <paraph-null>) & CP-)\n", "    ((Xc+ or Xp+ or <paraph-null>) & [CP-]0.5)\n", 1);
+  // What a participle with an adverb before a noun says is what the thing is like: "Farmers need highly trained workers" is no farmers'
+  // need that trained workers
+  s = try written(s, "  (({@E-} or {@EA-} or {@AN-}) & ([A+]0.5 or Pa-))\n", "  (({@E-} or {@EA-} or {@AN-}) & ([A+]0.5 or Pa-))\n  or ((@E- or @EA-) & [A+]0.09)\n", 1);
+  // A participle says what a thing is like, of these verbs too: "specialized tools", "charged particles"
+  s = s + "\n" + join(LIKE_THINGS, ".a ") + ".a: <verb-adj>;\n";
+  // and with an adverb these: "a widely read book", "newly found methods"
+  s = s + "\n" + join(LIKE_WITH_ADVERB, ".a ") + ".a: (@E- or @EA-) & [A+]0.09;\n";
+  // So are some that say how a thing is changing: "paid increasing attention to it", "the underlying cause"
+  s = s + "\n" + join(CHANGING, ".a ") + ".a: {@E- or @EA-} & [A+]0.1;\n";
+  // "The cause of the fire" is no misspelt "because of the fire"
+  s = try written(s, "’cause.#because cause.#because: ", "’cause.#because: ", 1);
+  // "Help" has what it helps do after it before it has a thing of two nouns: "helps fund transplants", "helps build bridges"
+  s = try written_in(s, "\n<vc-help>:\n", ";", "or [[@MV+ & O*n+ & <mv-coord>]]", "or [{@MV+} & I+]-0.45 or [[@MV+ & O*n+ & <mv-coord>]]", 1);
+  // What a list has beside its nouns is another verb before it is an activity: "impacting growth and contributing to asthma"
+  s = try written_in(s, "<verb-ge-d>:", "<verb-pg,ge>:", "      <noun-and-u>)) or", "      [<noun-and-u>]0.04)) or", 1);
+  // The noun before an activity with nothing after it says of what kind it is, before it is who does it: "flash flooding", "blood
+  // typing", but "athletes training for a race"
+  s = try written(s, "\n<verb-ge-d>:\n", "\n<verb-ge-d>:\n  ([@AN-]-0.05 & {Dmu-} & {Mf+} & {@MXs+} & ((Ss+ & <CLAUSE>) or SIs- or Os- or J- or [<noun-and-u>]0.04)) or\n", 1);
+  // A noun before "'s" may do without a determiner: "at arm's length", "roller coaster's first innovation"
+  for x in ["", "**x", "**v", "**c"] {
+    s = replace(s, "or (YS+ & Ds" + x + "-)", "or (YS+ & (Ds" + x + "- or [()]1.3))");
+  }
+  // "But not every metal is a magnet" denies it of every metal: "but not" is no word that starts a sentence
+  s = try written(s, "then.ij but_not and_not and_yet:", "then.ij and_yet:", 1);
   // Two things for each of two ("Bob a doll and Mary a gun") are rarer than two verbs: "teaching music and writing songs"
   s = try written(s, "\nand.j-o or.j-o: <ditransitive-conjunction>;", "\nand.j-o or.j-o: [<ditransitive-conjunction>]0.2;", 1);
   // A noun right after a verb is its object before it is a quality: "blocks light"
   s = replace(s, "or ({Xc+} & Pa+)", "or [{Xc+} & Pa+]0.1");
-  s = try written(s, "\nfrank.v : \n", "\nfrank.v " + join(SELDOM_VERBS, " ") + ":\n", 1);
+  s = try written(s, "\nfrank.v : \n", "\nfrank.v " + join(SELDOM_VERBS, ".v ") + ".v:\n", 1);
+  // and so said of one: "wireless home phones pose risks"
+  var of_one: List<String> = [];
+  for v in SELDOM_VERBS {
+    if (v != "word") {
+      of_one.append(plural_of(v));
+    }
+  }
+  s = s + "\n" + join(of_one, ".v ") + ".v:\n  (<verb-s> & <vc-trans-unlikely>) or (<verb-and-sp-i-> & ([<vc-trans-unlikely>]0.2 or ())) or (<vc-trans-unlikely> & <verb-and-sp-i+>);\n";
   s = try written_in(s, "\n<vc-run>:\n", ";", "    or Pa+\n", "    or [Pa+]0.1\n", 1);
   s = try written_in(s, "\n<vc-kick>:\n", ";", "or ({K+} & {Xc+} & Pa+)", "or [{K+} & {Xc+} & Pa+]0.1", 1);
+  // "A" that starts a sentence is seldom a letter's name: "A circumscribed melanosis appearing in body folds"
+  s = try written(s, "\nA.n B.n C.n ", "\nA.n: [[<noun-main-s> or <noun-and-s>]];\nB.n C.n ", 1);
+  // A heading may be a noun and what hangs from it: "A look at old gardens", "Fossils from Kenya"
+  s = replace(s, "or ({Dmc-} & Wa-)", "or ({Dmc-} & Wa-) or ({Dmc-} & [Wa-]0.8 & @M+ & {@MXp+})");
+  s = replace(s, "or ({Dmu-} & Wa-)", "or ({Dmu-} & Wa-) or ({Dmu-} & [Wa-]0.8 & @M+ & {@MXs+})");
+  s = replace(s, "or ({Ds-} & [Wa-]0.02 & {Mf+})", "or ({Ds-} & [Wa-]0.02 & {Mf+}) or ({Ds-} & [Wa-]0.8 & @M+ & {@MXs+})");
+  s = try written(s, "or ({Ds-} & [Wa-]0.05 & ({Mf+} or {NM+}))", "or ({Ds-} & [Wa-]0.05 & ({Mf+} or {NM+})) or ({Ds-} & [Wa-]0.8 & @M+ & {@MXs+})", 1);
+  // "About" before a number says how near it is: "brought up about 300 hits"
+  s = try written(s, "<prep-main-a>)\n  or EN+\n  or EW+\n  or EZ+\n  or [MVp- & B-]", "<prep-main-a>)\n  or [EN+]-0.05\n  or EW+\n  or EZ+\n  or [MVp- & B-]", 1);
+  // "But" joins two phrases before it is one: "points not to articles but to abstracts"
+  s = try written(s, "or ((MVp+ or <to-verb>) & <prep-main-a>);", "or [(MVp+ or <to-verb>) & <prep-main-a>]0.7;", 1);
+  s = try written_in(s, "\nbut.j-m and.j-m ", ";", "({Xd-} & hMJlp- & {EBb+} & hMJrp+ & <post-nom-p>)", "({Xd-} & hMJlp- & {EBy-} & {EBb+} & hMJrp+ & <post-nom-p>)", 1);
+  // "John Brown, MD, director of the fund": the degree is no part of what comes after it
+  s = try written_in(s, "\nAB.y A.B..y ", "\n\n", "    AN+ or\n", "    [AN+] or\n", 1);
+  // "..., said John Brown": "said" says of no one what they are like
+  s = try written_in(s, "\nsaid.v-d:", ";", "  <verb-adj> or\n", "  [[A+]] or\n", 1);
+  // "The film shows John Brown, author of the book." has no comma after the role, which has a phrase then
+  s = try written(s, "\n/en/words/words.n.t:\n  <noun-modifiers> & {@M+}\n    & (BIt- or (Xd- & Xc+  & MX-) or Ou- or TI-);",
+                  "\n/en/words/words.n.t:\n  (<noun-modifiers> & {@M+} & (BIt- or (Xd- & Xc+ & MX-) or Ou- or TI-)) or [<noun-modifiers> & @M+ & Xd- & MX-]0.2;", 1);
+  // "Regarding" and "concerning" say what something is about: "a dispute regarding the role of trade"
+  s = try written(s, " regarding.g viewing.g", " viewing.g", 1);
+  s = try written(s, " regarding.v viewing.v", " viewing.v", 1);
+  s = s + "\nregarding.r concerning.r:\n  (J+ or Mgp+) & ([Mp-]-0.05 or MVp- or Pp- or (Xd- & Xc+ & ([MX*x-]0.1 or MVx-)) or [({Xc+ & {Xd-}} & dCO+)]);\n";
+  // Words that say together how things stand to each other are one preposition: "consider the family in terms of its use"; and "in order
+  // to" is a "to" that says what for
+  s = s + "\n" + join(TOGETHER, " ") +
+      ":\n  [(J+ or Mgp+) & (<conjoin-preps> or MVp- or [Mp-]0.6 or Pp- or (Xc+ & {Xd-} & dCOw+) or (Xd- & {Xc+} & MVx-) or [Xd- & Xc+ & MX*x-]0.6)]-1.3;\n";
+  // Where a thing lies has "the" before it: "in the southeast of Spain", but "west of the river"
+  s = s + "\nnorth.n south.n east.n west.n northeast.n northwest.n southeast.n southwest.n:\n  {@A-} & Ds- & <noun-rel-s> & (<noun-main-s> or <rel-clause-s> or <noun-and-s>);\n";
+  s = try written(s, "\nso_as_to: I+ & {Xd- & Xc+} & MVi-;", "\nso_as_to in_order_to: [{@E-} & {N-} & I+ & (({Xd- & Xc+} & MVi-) or <OPENER>)]-1.3 or [[I+ & R-]];", 1);
+  // "Will" and "can" before a noun are its verb's: "your veterinarian will use a wash" names no "will use"
+  s = try written(s, " need.n will.n eagerness.n", " need.n eagerness.n", 1);
+  let to_do = try part(s, "\n<noun-to>:\n", ";");
+  s = s + replace(replace(to_do, "<noun-to>:", "will.n:"), "(AN+\n", "([[AN+]]\n") + "\ncan.n: [<common-const-noun>];\n";
+  // Of the nouns of what is not counted, and of those in -ty, -cy and -nce, few say what there is to be done: "the ability to read", but
+  // "uses data on obesity to make predictions"
+  s = s + replace(replace(to_do, "<noun-to>:", "<noun-seldom-to>:"), "<noun-rel-uto>", "{{Jd-} & D*u-} & {@M+} & {([<ton-verb>] or (R+ & Bs+)) & {[[@M+]]}} & {@MXs+}") + "\n";
+  s = try written(s, "<NOUN-TO-WORDS>.n:\n  <noun-to>;", "<NOUN-TO-WORDS>.n:\n  <noun-seldom-to>;", 1);
+  s = try written(s, "/en/words/words.n.3.y: <noun-to>;", "/en/words/words.n.3.y: <noun-seldom-to>;\n" + join(TAKE_TO, ".n-u ") + ".n-u: <noun-to>;", 1);
+  // Two verbs that share an object have none of their own: "to detect and monitor insecticide resistance"
+  s = try written(s, "<verb-and-pl->: {@E-} & dVJrp-;\n<verb-and-pl+>: {@E-} & dVJlp+;",
+                  "<verb-and-pl->: {@E-} & dVJrpi-;\n<verb-and-pl+>: {@E-} & dVJlpi+;\n<verb-and-pl-t>: ({@E-} & dVJrpt-) or [{@E-} & {@MV+} & dVJlpt+];", 1);
+  s = replace(s, " & <verb-and-pl+>)", " & <verb-and-pl+>) or <verb-and-pl-t>");
   // Whom a sentence calls on is the last way to read a noun before a verb: "Enzymes digest food, copy DNA" tells no one to copy
   s = try written(s, "{Xd- & (EI- or S**i-)} & Wi-;", "{Xd- & (EI- or [S**i-])} & Wi-;", 1);
   s = try written(s, "({(Xd- & (EI- or S**i-)) or", "({(Xd- & (EI- or [S**i-])) or", 1);
@@ -390,25 +467,81 @@ def amended(dict: String) -> Result<String, String> {
 
 // A list of words without "including" as a verb: it says what sorts a noun has (`amended`). The adjectives of animals are
 // nouns too: "a cat is a feline".
-// The words that are something else before they are a verb: "problems, and even many cases" does not even them.
-const SELDOM_VERBS: List<String> = ["down.v", "even.v", "home.v", "near.v", "still.v"];
+// The words that are something else before they are a verb: "problems, and even many cases" does not even them, and "children with
+// attention disorder" does not disorder anyone.
+const SELDOM_VERBS: List<String> = [
+  "ally", "architect", "arm", "article", "author", "baby", "band", "barrel", "bed", "blanket", "blood", "blue", "bone", "boss",
+  "bottle", "bottom", "bowl", "brain", "bread", "breast", "brick", "bronze", "bull", "cage", "captain", "carpet", "castle",
+  "cave", "chair", "chicken", "class", "clerk", "cloud", "club", "coast", "concrete", "cop", "copper", "cord", "corn", "corner",
+  "cow", "crew", "cube", "culture", "curtain", "deck", "devil", "diet", "dish", "disorder", "distance", "doctor", "dog", "dot",
+  "down", "drug", "dwarf", "ear", "earth", "egg", "even", "eye", "father", "finger", "firm", "fist", "flesh", "flight", "flour",
+  "foam", "fog", "foot", "forest", "fork", "fragment", "friend", "fruit", "fur", "gang", "garment", "gas", "gate", "girdle",
+  "goose", "grain", "grass", "gravel", "guest", "gun", "guy", "heart", "home", "hood", "horn", "horse", "husband", "hymn", "ice",
+  "image", "inch", "instrument", "jacket", "jail", "key", "knee", "knife", "knight", "ladder", "lamb", "landscape", "leaf",
+  "letter", "lip", "lord", "lunch", "man", "marble", "martyr", "mesh", "metal", "meter", "minute", "monkey", "moon", "mother",
+  "mouth", "mushroom", "near", "neck", "neighbor", "nerve", "nickel", "nose", "oil", "orphan", "page", "paper", "party",
+  "pattern", "pencil", "pension", "pepper", "phone", "piece", "pig", "pine", "plank", "pocket", "pod", "port", "powder", "purpose",
+  "queen", "rail", "railroad", "ranch", "rat", "recess", "regiment", "rib", "ridge", "rifle", "rocket", "roof", "room", "rubber",
+  "sack", "salt", "sandwich", "scar", "school", "season", "section", "sector", "sediment", "segment", "sex", "sheet", "shell",
+  "shoe", "shore", "shrimp", "sieve", "silver", "site", "skin", "slave", "slope", "sludge", "snake", "soap", "soil", "soldier",
+  "source", "spirit", "spoon", "sport", "steel", "still", "stomach", "stone", "sugar", "summer", "sun", "table", "tail", "task",
+  "tent", "thumb", "tile", "tin", "toe", "tree", "truck", "tunnel", "uniform", "vision", "wall", "war", "wheel", "white", "widow",
+  "wing", "winter", "witch", "wolf", "word", "worm", "zone"];
 
-// The nouns the dictionary knows as verbs alone: those that are counted, after a consonant and after a vowel, and those of what is
-// not: "salts such as carbonate and sulfate", "blood tests and brain scans".
+// Words that say together how two things stand to each other, as one preposition does.
+const TOGETHER: List<String> = [
+  "as_a_consequence_of", "as_a_result_of", "at_the_expense_of", "at_the_hands_of", "by_means_of", "by_reason_of", "by_virtue_of",
+  "for_the_benefit_of", "for_the_purpose_of", "for_the_purposes_of", "for_the_sake_of", "in_accordance_with", "in_addition_to",
+  "in_celebration_of", "in_charge_of", "in_common_with", "in_comparison_to", "in_comparison_with", "in_consequence_of",
+  "in_contrast_to", "in_contrast_with", "in_excess_of", "in_exchange_for", "in_favor_of", "in_favour_of", "in_honor_of",
+  "in_honour_of", "in_keeping_with", "in_light_of", "in_line_with", "in_need_of", "in_proportion_to", "in_recognition_of",
+  "in_regard_to", "in_return_for", "in_spite_of", "in_support_of", "in_terms_of", "in_the_absence_of", "in_the_case_of",
+  "in_the_context_of", "in_the_course_of", "in_the_event_of", "in_the_face_of", "in_the_form_of", "in_the_light_of",
+  "in_the_midst_of", "in_the_presence_of", "in_the_wake_of", "in_view_of", "on_behalf_of", "on_the_basis_of",
+  "on_the_part_of", "with_regard_to", "with_respect_to", "with_the_exception_of", "with_the_help_of"];
+// Of the nouns of what is not counted in -ty, -cy and -nce, those that say what there is to be done: "the inability to read".
+const TAKE_TO: List<String> = [
+  "alliance", "audacity", "authority", "capability", "confidence", "curiosity", "decency", "duty", "eligibility", "facility",
+  "flexibility", "generosity", "honesty", "impatience", "impertinence", "impudence", "inability", "incapability", "incapacity",
+  "ingenuity", "insolence", "liberty", "necessity", "patience", "policy", "temerity", "tenacity", "treaty", "urgency", "vigilance"];
+
+// The participles the dictionary has as verbs alone that say what a thing is like.
+const LIKE_THINGS: List<String> = [
+  "advised", "appreciated", "assured", "atrophied", "attested", "bristled", "charged", "cleared", "clustered", "coalesced", "congealed",
+  "crested", "decayed", "deceased", "departed", "discontented", "disliked", "evaporated", "expired", "flowered", "fossilized",
+  "fragmented", "graduated", "granted", "grooved", "hated", "lapsed", "loved", "matured", "peaked", "risen", "rusted", "shouted", "soured",
+  "specialised", "specialized", "spent", "sought", "vanished", "vaulted", "whispered", "withered"];
+
+// Those that say it with an adverb.
+const LIKE_WITH_ADVERB: List<String> = ["found", "heard", "made", "read", "seen", "told"];
+
+const CHANGING: List<String> = [
+  "changing", "declining", "decreasing", "emerging", "existing", "growing", "increasing", "prevailing", "recurring", "remaining",
+  "rising", "underlying"];
+
+// The nouns the dictionary knows as verbs or adjectives alone: those that are counted, after a consonant and after a vowel, and those of
+// what is not: "salts such as carbonate and sulfate", "blood tests and brain scans".
 const COUNTED: List<String> = [
-  "bellow", "bioassay", "biopsy", "biotype", "bunt", "clamor", "clatter", "colonoscope", "compress", "countersink", "cross-link",
-  "curette", "decrement", "disconnect", "dredge", "flail", "floc", "floodlight", "fluoroscope", "genotype", "goad", "grommet", "gusset",
+  "bellow", "bioassay", "biopsy", "biotype", "brevet", "bunt", "chaperone", "clamor", "clatter", "colonoscope", "compress", "corbel", "countersink", "cross-link",
+  "curette", "decrement", "dialog", "disconnect", "dredge", "flail", "floc", "floodlight", "fluoroscope", "genotype", "goad", "grommet", "gusset",
   "harangue", "homograft", "joust", "karyotype", "lariat", "ligand", "loop", "loupe", "mire", "mismatch", "mortise", "necropsy",
-  "palisade", "paraphrase", "peal", "planimeter", "pommel", "prolapse", "radiograph", "rebroadcast", "rematch", "retrofit", "ruck",
+  "palisade", "paraphrase", "peal", "pinion", "plait", "planimeter", "pommel", "prolapse", "radiograph", "rebroadcast", "rematch", "retrofit", "ruck", "saber",
   "scan", "scuffle", "sham", "shunt", "sideswipe", "slalom", "snowshoe", "spatter", "splatter", "splutter", "squat", "strobe",
-  "subculture", "surmise", "synapse", "taint", "tine", "tinkle", "wheeze", "whir", "whirl", "whorl", "wiretap", "xenograft"];
+  "subculture", "surmise", "synapse", "taint", "tincture", "tine", "tinkle", "truss", "wheeze", "whir", "whirl", "whorl", "winch", "wiretap", "xenograft"];
 const COUNTED_VOWEL: List<String> = [
-  "aliquot", "allograft", "assist", "audiotape", "autoclave", "e-mail", "endeavor", "immunoassay", "implant", "infarct", "intercept",
+  "aliquot", "allograft", "antibacterial", "anticoagulant", "antifungal", "antimicrobial", "antipsychotic", "antiviral", "assist", "audiotape", "autoclave", "e-mail", "endeavor", "immunoassay", "implant", "infarct", "intercept",
   "overload", "override", "uplift", "uplink", "x-ray"];
+const ROLES: List<String> = [
+  "actor", "actress", "artist", "author", "chair", "chairperson", "co-author", "co-chair", "co-founder", "co-owner", "coauthor",
+  "cofounder", "composer", "conductor", "consultant", "creator", "curator", "designer", "developer", "epidemiologist", "expert",
+  "fellow", "historian", "instructor", "inventor", "investigator", "journalist", "lecturer", "member", "nutritionist", "pediatrician",
+  "physician", "poet", "practitioner", "principal", "producer", "psychologist", "psychiatrist", "researcher", "scientist", "specialist",
+  "surgeon", "translator", "winner", "writer"];
 const UNCOUNTED: List<String> = [
-  "bloat", "carbonate", "caulk", "char", "chromate", "creosote", "distrust", "floss", "gavage", "hydrate", "hypertrophy", "lactate",
-  "laminate", "lavage", "leaven", "liposuction", "precipitate", "prey", "sulfate", "thatch", "xanthate"];
-const UNCOUNTED_VOWEL: List<String> = ["aluminate", "efflux", "ensilage"];
+  "biotech", "bloat", "carbonate", "caulk", "char", "chromate", "creosote", "disfavor", "dishonor", "distrust", "floss", "gavage",
+  "hydrate", "hydration", "hypertrophy", "lactate", "laminate", "lavage", "leaven", "liposuction", "maltose", "multimedia", "mumps",
+  "precipitate", "prey", "reflux", "sulfate", "surf", "thatch", "triage", "xanthate"];
+const UNCOUNTED_VOWEL: List<String> = ["aluminate", "amyloid", "efflux", "ensilage", "infrared", "overuse", "ultraviolet"];
 
 // The verbs the dictionary gives an object always that do without one, as WordNet says ("something dominates") or phrases.txt, by the
 // preposition they take ("itself against: guard"): "Arab culture dominates", "they guard against attacks", "the oil morphs into gas". Of
@@ -416,8 +549,8 @@ const UNCOUNTED_VOWEL: List<String> = ["aluminate", "efflux", "ensilage"];
 // words.v.2, and words.v.8, whose verbs take a particle, to words.v.6.
 const NEED_NO_OBJECT: Map<String, String> = [
   "attack": "4", "balance": "4", "battle": "4", "blast": "4", "coordinate": "4", "defend": "4", "divide": "8", "dominate": "4",
-  "enlarge": "4", "fry": "4", "grill": "4", "guard": "4", "impact": "4", "integrate": "4", "link": "8", "morph": "4", "narrate": "4",
-  "overload": "4", "partner": "4", "pool": "4", "probe": "4", "publish": "4", "recite": "4", "research": "4", "subtract": "4",
+  "enlarge": "4", "equate": "4", "fry": "4", "grill": "4", "guard": "4", "halt": "4", "impact": "4", "integrate": "4", "link": "8", "morph": "4", "narrate": "4",
+  "overload": "4", "partner": "4", "pool": "4", "probe": "4", "protect": "4", "publish": "4", "recite": "4", "research": "4", "subtract": "4",
   "thirst": "4", "tour": "4", "trample": "4", "transform": "4", "transition": "4", "transmute": "4"];
 // Those with a definition of their own, which stays: these take a preposition alone.
 const TAKE_ONE_TOO: List<String> = [
@@ -580,6 +713,11 @@ def moved(lists: Map<String, String>) -> Map<String, String> {
   return out;
 }
 
+// Whether a word of a list has a definition of its own (`amended`).
+def seldom(name: String, w: String) -> Bool {
+  return list.any(SELDOM_VERBS, fn(v: String) => v + ".v" == w) || list.any(SELDOM_VERBS, fn(v: String) => plural_of(v) + ".v" == w) || (name == "words.n.3.y" && list.any(TAKE_TO, fn(n: String) => n + ".n-u" == w));
+}
+
 def amended_words(name: String, words: String) -> String {
   var out: List<String> = [];
   for w in split(words, "\n") {
@@ -587,7 +725,7 @@ def amended_words(name: String, words: String) -> String {
     let named = starts_with(name, "words-medical.v") && len(w) > 0 && slice(w, 0, 1) != lower(slice(w, 0, 1));
     // a word that is a part of the verb before it is no quality of the noun after it: "break down waste", "throw out ash"
     let part = starts_with(name, "words.adj.") && list.contains(["down.a", "in.a", "on.a", "out.a", "up.a"], w);
-    if (!named && !part && !list.contains(SELDOM_VERBS, w) && w != "including.v" && w != "including.g" && w != "include.n" && w != "includes.n") {
+    if (!named && !part && !seldom(name, w) && w != "can.n" && w != "including.v" && w != "including.g" && w != "include.n" && w != "includes.n") {
       out.append(marked(w, starts_with(name, "entities.prof") || starts_with(name, "entities.people")));
     }
   }
@@ -604,6 +742,9 @@ def amended_words(name: String, words: String) -> String {
   }
   if (name == "words.n.3-vowel") {
     out.append("acoustics.n-u\n" + join(UNCOUNTED_VOWEL, ".n-u\n") + ".n-u");
+  }
+  if (name == "words.n.t") {
+    out.append(join(ROLES, ".t\n") + ".t");
   }
   if (name == "words.n.1-vowel") {
     out.append("avian.n\nequine.n\n" + join(COUNTED_VOWEL, ".n\n") + ".n");
@@ -624,6 +765,9 @@ def plural_of(noun: String) -> String {
 def plurals(files: Map<String, String>, language: String) -> String {
   var nouns: List<String> = [];
   var kinds: Map<String, Bool> = map();
+  for v in SELDOM_VERBS {
+    kinds[plural_of(v)] = false;
+  }
   for f in keys(files) {
     if (!starts_with(f, language + "/words/")) {
       continue;
@@ -659,7 +803,18 @@ def amended_forms(forms: String) -> Result<String, String> {
   var s = forms;
   s = try written(s, "<LATIN-ADJ-P-NOUN-WORDS>: ", "<MC-NOUN-WORDS>: /^\\w.+is$/\n<LATIN-ADJ-P-NOUN-WORDS>: ", 1);
   s = try written(s, "<ING-WORDS>: ", "<ADJ-WORDS>: /^\\w+-\\w+ing$/\n<ING-WORDS>: ", 1);
-  return Ok(s);
+  // Two words with a long dash between them have no form of one word: "a group—within a multitude"
+  var out: List<String> = [];
+  for line in split(s, "\n") {
+    match (find_text(line, ">: /")) {
+      Some(i) if starts_with(line, "<") => {
+        out.append(slice(line, 0, i) + ">: !/—/");
+      }
+      _ => {}
+    }
+    out.append(line);
+  }
+  return Ok(join(out, "\n"));
 }
 
 def compile(args: List<String>) -> Result<Unit, String> with io, actor_io {
