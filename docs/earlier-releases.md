@@ -5,6 +5,54 @@ report. These are kept as they were written with each release: the texts, sizes 
 
 ## Time, memory and size
 
+Release 8.0.0, the native executable, 4 processors, `ingest --rows`, with nothing else running:
+
+| Text | Read and written | Peak memory | Program bytes | Of the text | Facts kept | Names | Let go |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 2,021,245 bytes of FineWeb-Edu | 16.4 to 18.7 s (3 runs) | 597 MiB | 622,252 | 1/3.2 | 55,360 | 29,418 | 0 |
+| 10,700,241 bytes of FineWeb-Edu | 91.4 and 101.2 s (2 runs) | 767 and 903 MiB | 3,115,046 | 1/3.4 | 294,573 | 125,173 | 0 |
+
+It reads as 7.6.0 does, and the file holds 3,247 more places, where other texts say a fact, and where the texts start: 0.6% more. In turn
+on the same machine 7.6.0 read the 2 MB in 17.6 and 18.5 s and the 10.7 MB in 99.4 and 99.7 s, at 758 and 762 MiB.
+
+| | 8.0.0 | 7.6.0 |
+|---|---:|---:|
+| The executable, without the grammar | 4,431,888 bytes | 4,309,008 bytes |
+| Its start (`meaning version`, the median of 20, three times) | 3.4 to 3.5 ms | 3.5 to 3.7 ms |
+| The page's engine (WebAssembly), compressed | 1,314,118 bytes | 1,272,615 bytes |
+| The grammar | 3,192,533 bytes | 3,192,533 bytes |
+
+`meaning serve` holds the whole program in the space. On the 10.7 MB, each question 6 times, in 3 processes, each release on the
+program it wrote:
+
+| Question to `serve` | 8.0.0 | 7.6.0 |
+|---|---:|---:|
+| the program read and put in the space, before the first answer | 5.5 to 5.6 s | 5.3 s |
+| `ask dog`, `ask bacteria`, `ask city`, `ask leadership` | 2 to 22 ms | 2 to 30 ms |
+| `path dog animal`, `path cat animal` | 1 to 3 ms | 1 to 2 ms |
+| `impact water`, `impact bacteria`, `impact smoking` | 0.3 to 3 ms | 0.3 to 3 ms |
+| `find ? cause cancer`, `find bacteria cause ?`, `find ? is toxic`, `find ? produces oil` | 0.5 to 9 ms | 0.4 to 4 ms |
+| `findings`, and `findings` again | 781 to 810 ms, then under 1 ms | 532 to 566 ms, then under 1 ms |
+| Peak memory | 392 to 411 MiB | 377 to 382 MiB |
+
+A question in a process of its own (`ask water`, `ask dog`, `ask leadership`, `path dog animal`, `impact water`, `find ? cause cancer`,
+`find ? is toxic`, `findings`) puts in only its part and takes 0.7 to 1.3 s and 134 to 166 MiB on that program (the median of 3 each;
+7.6.0 0.6 to 1.2 s and 132 to 144 MiB): telling the names of each text apart takes a walk over the facts, and a denial is looked up
+in each text that uses its names. `space`, which places all of it, takes 6.3 and 6.6 s and 436 MiB. So holding the program pays from about
+the eighth question on. 201 questions of every kind drawn from that program have the same answer from the whole of it as from the part.
+Merging a branch of the 2 MB into one of the 10.7 MB takes 2.3 s (7.6.0 1.9 s): each place where both say a fact is kept.
+
+In the page's engine (WebAssembly, one thread, under Node.js, two runs each in turn) the first question to the 2 MB program took 1.8 s
+and to the 10.7 MB one 9.0 and 9.6 s, at 196 to 207 and 419 to 427 MiB (7.6.0: 1.7 s, 8.9 and 9.0 s, 174 to 193 and 397 to 401 MiB),
+and the next ones 0.3 to 36 ms, the first `findings` 0.7 s (7.6.0 0.5 s). A program made up to hold 524,288 facts, the most held whole,
+took 27 s and 728 MiB with 7.3.0; one of 550,832, asked part by part, 2.7 s for the first question and 12 to 77 ms for the next.
+
+On a program of 1,800,156 facts 6.0.0 took 3.4 to 4.0 s for `ask` and `path` at 492 to 728 MiB; 7.0.0 and later are not measured there.
+
+Speed: 106 to 123 KB/s on the 4 processors: the machine is shared. At those rates 50 GB would
+take about five days. Not run beyond 11.8 MB: not verified. The page's engine (WebAssembly, one thread, under
+Node.js) read 1,000,000 bytes in 31.6 s at 527 MiB, 7.6.0 in 33.6 s (one run each).
+
 Release 7.6.0, the native executable, 4 processors, `ingest --rows`, with nothing else running:
 
 | Text | Read and written | Peak memory | Program bytes | Of the text | Facts kept | Names | Let go |
@@ -601,6 +649,13 @@ gives a Promise (`meaning.gpu` is `true`), and the page awaits each. In Chromium
 gave the CPU's answer character for character. Not verified: a hardware GPU, and the time against the CPU.
 
 ## Quality
+
+Release 8.0.0 on the two sets; it reads as 7.6.0 does, and scores the same:
+
+| Set | Sentences | Precision | Recall |
+|---|---:|---:|---:|
+| Held out | 150 | 64.0% (350 of 547) | 71.5% (108 of 151) |
+| Development | 580 | 49.5% (1,197 of 2,417) | 82.3% (455 of 553) |
 
 Release 7.6.0 on the two sets. 7.5.0's precision is counted with the facts judged for 7.6.0 listed, so that both are scored the same way:
 

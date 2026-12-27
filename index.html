@@ -152,16 +152,16 @@ Norway produces oil. Bolivia is a producer of lithium. The production of wheat b
 <h2>Measured</h2>
 <div class="two">
 <div><h3>Time, memory and size</h3>
-<p>Release 8.0.0, the native build on 4 processors, on FineWeb-Edu (sample-10BT from its first document).</p>
+<p>Release 8.1.0, the native build on 4 processors, on FineWeb-Edu (sample-10BT from its first document).</p>
 <div class="tw"><table><thead><tr><th>Text</th><th class="n">2,021,245 bytes</th><th class="n">10,700,241 bytes</th></tr></thead><tbody>
-<tr><td>Read and written in</td><td class="n">16.4 to 18.7 s</td><td class="n">91.4 and 101.2 s</td></tr>
-<tr><td>Peak memory</td><td class="n">597 MiB</td><td class="n">767 and 903 MiB</td></tr>
+<tr><td>Read and written in</td><td class="n">16.0 and 16.4 s</td><td class="n">89.6 s</td></tr>
+<tr><td>Peak memory</td><td class="n">597 MiB</td><td class="n">761 MiB</td></tr>
 <tr><td>Program file</td><td class="n">622,252 bytes</td><td class="n">3,115,046 bytes</td></tr>
 <tr><td>Of the text</td><td class="n">1/3.2</td><td class="n">1/3.4</td></tr>
 <tr><td>Facts</td><td class="n">55,360</td><td class="n">294,573</td></tr>
 <tr><td>Names</td><td class="n">29,418</td><td class="n">125,173</td></tr>
 </tbody></table></div>
-<p class="sub">At these rates 50 GB would take about five days; it has not been run. <code>meaning serve</code> puts the 10.7 MB program in the space in 5.5 to 5.6 s, holds it in 392 to 411 MiB, and answers in 0.3 to 22 ms, the first <code>findings</code> in 0.8 s; a command that answers one question takes 0.7 to 1.3 s. The executable is 4.4 MB. This page's engine runs on one thread: it read 1,000,000 bytes in 32 s, and holds at most 1,048,576 facts.</p></div>
+<p class="sub">At these rates 50 GB would take about five days; it has not been run. <code>meaning serve</code> puts the 10.7 MB program in the space in 5.4 to 6.0 s, holds it in 399 to 404 MiB, and answers in 0.3 to 29 ms, the first <code>findings</code> in 0.8 s; a command that answers one question takes 0.7 to 1.3 s. The executable is 4.4 MB. This page's engine runs on one thread: it read 1,000,000 bytes in 33 s, and holds at most 1,048,576 facts.</p></div>
 <div><h3>Quality</h3>
 <p>Every release passes a gate: two sets of FineWeb-Edu sentences annotated with the facts they state, and 134 checks of what must and must not follow.</p>
 <div class="tw"><table><thead><tr><th>Set</th><th class="n">Sentences</th><th class="n">Precision</th><th class="n">Recall</th></tr></thead><tbody>
