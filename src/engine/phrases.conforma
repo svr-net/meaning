@@ -126,3 +126,40 @@ def Phrasing.side(t: Phrasing, preposition: String, verbs: List<Beside>, nouns: 
   }
   return Either;
 }
+
+// How many of the kinds of things ("kind-food") both of two nouns are of.
+def Phrasing.alike(t: Phrasing, a: String, b: String) -> Int {
+  let both = int(t.says(a).types) & int(t.says(b).types);
+  var n = 0;
+  for i in 0 .. len(t.phrases.types) {
+    if ((both >> i & 1) == 1 && starts_with(t.phrases.types[i], "kind-")) {
+      n += 1;
+    }
+  }
+  return n;
+}
+
+// How a noun stands in a list before a compound noun: "cough" in "cough and cold medicine".
+struct Listed {
+  bare: Bool,      // the dictionary counts it, and it has no determiner, as a noun that is one thing has: "plant and animal species"
+  own: Bool,       // it has a noun of its own before it: "leisure time and summer travel"
+  several: Bool,   // the list has more than two
+}
+
+// Whether what stands first in a list says of what kind the last word is, as the word right before that does: "cough and cold
+// medicine" names two medicines, "durability and water resistance" does not.
+def Phrasing.shares(t: Phrasing, first: String, middle: String, head: String, as: Listed) -> Bool {
+  if (first == middle) {
+    return false;
+  }
+  let near = t.alike(first, middle);
+  let far = t.alike(first, head);
+  let general = match (list.index_of(t.phrases.types, "general")) { Some(i) => t.is(head, i), None => false, };
+  if (as.own) {
+    return near > far + 1;
+  }
+  if (as.several) {
+    return (as.bare && far <= near) || (general && near > far);
+  }
+  return (general && far <= near + 1) || (as.bare && far <= near) || near > far;
+}

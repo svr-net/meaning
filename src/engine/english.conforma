@@ -25,6 +25,17 @@ def noun_class(w: String) -> Bool {
   return false;
 }
 
+// Whether it lists it as an adjective.
+def adjective_class(w: String) -> Bool {
+  match (links_entries(G, w)) {
+    Ok(es) => {
+      return list.contains(es, w + ".a");
+    }
+    Err(_) => {}
+  }
+  return false;
+}
+
 // Whether it lists it as a verb.
 def verb_class(w: String) -> Bool {
   match (links_entries(G, w)) {
@@ -75,6 +86,9 @@ def singular(w: String) -> String {
   if (w == "mice") {
     return "mouse";
   }
+  if (list.contains(["faeces", "feces", "series", "species", "subspecies"], w)) {
+    return w;
+  }
   let n = len(w);
   if (n > 4 && ends_with(w, "ves")) {
     if (list.contains(["knives", "lives", "wives", "midwives"], w)) {
@@ -105,8 +119,8 @@ def singular(w: String) -> String {
       return slice(w, 0, n - 3) + "y";
     }
   }
-  // else its -s taken off, but not of -ss, -us, -is
-  if (n > 3 && !listed(w) && ends_with(w, "s") && !ends_with(w, "ss") && !ends_with(w, "us") && !ends_with(w, "is")) {
+  // else its -s taken off, but not of -ss, -us, -is, nor of a field's name, "robotics"
+  if (n > 3 && !listed(w) && ends_with(w, "s") && !list.any(["ss", "us", "is", "ics"], fn(e: String) => ends_with(w, e))) {
     return slice(w, 0, n - 1);
   }
   return w;

@@ -106,13 +106,13 @@ def definitions(s: String) -> Result<Definitions, String> {
       let i = d.type(said[1]);
       match (what) {
         "type" => {
-          d.senses[i] = words;
+          d.senses[i] = list.concat(d.senses[i], words);
         }
         "word" => {
-          d.words[i] = words;
+          d.words[i] = list.concat(d.words[i], words);
         }
         _ => {
-          d.files[i] = words;
+          d.files[i] = list.concat(d.files[i], words);
         }
       }
     } else if (what == "pair" && len(words) == 2) {
