@@ -5,16 +5,16 @@ target runs `score.mjs` on the `meaning` executable and writes the report, `qual
 on every pull request and every push. Deploy waits for it, and the release attaches its report.
 
 ```
-docker build --target quality -o out .     # out/quality.md; the build fails when the gate does
-node tests/quality/score.mjs build/meaning tests/quality --baseline   # the measured numbers, in baseline.txt's form
+make quality     # docker build --target quality, with the whole documents: build/quality/quality.md; fails when the gate does
+node tests/quality/score.mjs build/meaning tests/quality .cache/fineweb/larger.json --baseline   # the numbers, in baseline.txt's form
 ```
 
 ## What is measured
 
-- **Facts read: precision and recall, on two gold sets.** Each sentence is put alone into a store of its own, and the facts
-  it gives (`meaning facts --fields`) are compared with the facts its block lists, by the two names a fact joins and whether
-  it is denied, not by its kind: the kinds are the grammar's words, which the gold sets written before release 5.0 do not
-  use.
+- **Facts read: precision and recall, on three gold sets.** Each sentence is put alone into a store of its own (those of
+  `documents.txt` are read where they stand in their documents), and the facts it gives (`meaning facts --fields`) are compared
+  with the facts its block lists, by the two names a fact joins and whether it is denied, not by its kind: the kinds are the
+  grammar's words, which the gold sets written before release 5.0 do not use.
   - A fact is right when the block lists a fact joining the same two names (in either order), denied as it is, as a required
     fact (`+`, in any of its forms after `|`) or an acceptable one (`~`). Any other fact is wrong. Precision is right facts
     over facts read.
@@ -57,8 +57,29 @@ node tests/quality/score.mjs build/meaning tests/quality --baseline   # the meas
     finished, 36 were judged: of the 24 facts that only it gave the sentences state 4, which are listed, of the 12 that only 7.5.0's
     gave none. So its precision is that judgment, and a later release's new facts
     count as wrong until judged.
+  - Release 8.2.0's reader, which tells the verb's phrases from the noun's, gives no fact here that 8.1.0's had not and no line lists, and
+    62 fewer. Its recall is one fact lower, 107 of 151, and so is the baseline: in S097, "Repentance means turning from sin to the
+    finished work of Christ by faith", "from sin" is told to be of "turning", which is no name, where 8.1.0 gave "repentance mean from
+    sin" too. That was seen after the reader was finished, and nothing was changed for it.
   - It is never used to change the reader. When it is, its sentences are moved to the development set and new held-out
     sentences are drawn and annotated first.
+- **`documents.txt`, sentences in whole documents:** 117 random sentences of the first six documents of sample-10BT of 100,000
+  tokens or more, 449 to 641 KB each: an encyclopedia's articles on Ireland, lectures, abstracts of science, a novel, Darwin's notebooks
+  with a commentary, and scraped pages with lines of 133 and 252 KB.
+  - Each document is read whole, all six into one store, and a sentence is given the facts read at a place in it. So this set
+    also measures what only a long text has: how it is cut into parts, short forms given far before, and places.
+    A fact is kept at the first place that says it, so a required fact is also found when its document said it before, there
+    in the same words too.
+  - 20 sentences were drawn of each document, those of 20 characters or more, before any was looked at. Three, all of one passage, are
+    left out: they run together with the next with no space, so that they are not sentences.
+  - All was annotated before any reader was run on them: 74 required facts in 52 of the sentences. Then the facts that no line
+    listed, of 8.1.0's reader and of 8.2.0's, were judged one by one, without the reader's name: the 55 the sentences state are
+    listed as acceptable. Three required facts got one more form of a name (as "non-tuberculous mycobacteria" for "NTM", which
+    the text says it stands for); without them 43 of the 74 would be found, not 46.
+  - No reader was changed by its sentences. One of its documents showed, by being read alone and in one file, that a long line
+    could be cut after "Ms."; that is mended in 8.2.0 and changed no fact of the 117 sentences.
+  - The documents are not in the repository: `make fineweb-cache` downloads them (3 MB, `.cache/fineweb/larger.json`), and the
+    set names each by its text's SHA-1. Without them the report says that this set was not measured; the CI job fails.
 - **`checks.txt`, constructed checks:** short texts, or several texts each a row of one file, and the commands run on them (`facts`,
   `ask`, `find`, `path`, `impact`, `findings`), with what their output must and must not hold. They cover:
   - what is read from a sentence;
@@ -89,4 +110,5 @@ Attribution License (ODC-By) 1.0 and subject to Common Crawl's terms of use. The
 - in `fineweb.txt`, its byte offset in the text of the first 10 GiB of sample-10BT (its rows' texts, each after a blank line);
   an H block's is the byte offset of its document's line in the JSON lines of the first 225,303 documents, an N block's
   the byte offset of its document's line in the JSON lines of the first 10 GiB;
-- in `heldout.txt`, the byte offset of its document's line in the JSON lines of the first 10 GiB.
+- in `heldout.txt`, the byte offset of its document's line in the JSON lines of the first 10 GiB;
+- in `documents.txt`, its document, by the first 12 digits of its text's SHA-1, and its byte offset in that text.

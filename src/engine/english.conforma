@@ -228,7 +228,7 @@ const TABLE: Map<String, String> = [
   "repaid": "repay", "rethought": "rethink", "underlain": "underlie", "underwritten": "underwrite",
   "underwrote": "underwrite", "inlaid": "inlay", "interwoven": "interweave", "partook": "partake", "partaken": "partake",
   "slain": "slay", "slew": "slay", "smitten": "smite", "smote": "smite", "sawn": "saw", "shorn": "shear", "shod": "shoe",
-  "strewn": "strew", "strung": "string", "stricken": "strike", "wrung": "wring", "wrought": "work", "beheld": "behold",
+  "strewn": "strew", "strung": "string", "stricken": "strike", "wrung": "wring", "wrought": "wreak", "beheld": "behold",
   "befallen": "befall", "befell": "befall", "begotten": "beget", "bade": "bid", "bidden": "bid", "clad": "clothe",
   "dwelt": "dwell", "outran": "outrun", "outsold": "outsell"
 ];

@@ -34,7 +34,7 @@ ok reader: a list after a colon says the sorts of the noun before it, one noun d
 ok reader: what someone is bidden to do is said of them
 ok reader: what may hang from several nouns hangs from the nearest, and a bracket from the noun before it
 ok reader: a preposition right after a noun is the noun's, and a clause after "that" is of the nearest noun
-ok reader: a preposition that one linkage joins to the verb and to the noun before it is said of both
+ok reader: a preposition that one linkage joins to the verb and to the noun before it is said of the one that takes it
 ok reader: "was" before an "-ing" is its verb's
 ok reader: a noun before a noun is no clause without "that"; a species' name
 ok reader: a word the dictionary does not list is a noun where it is linked as one; a list of sorts is of the many, not of the one
@@ -79,6 +79,13 @@ ok reader: a pronoun is the subject of the sentence before, each of a list, and 
 ok reader: whose, by who does what the verb says
 ok reader: he is a man, and she is neither of two
 ok reader: a pronoun of nothing, of what does not fit and of another paragraph is none
+ok reader: with a tool is of the doing, food with food of the food
+ok reader: a phrase of a list, and one that holds a list
+ok reader: the noun or the verb that takes the preposition, and a noun made of such a verb
+ok reader: a time says when it is done, and a way how
+ok reader: what a thing is said to be keeps its phrase, as the thing does
+ok reader: where nothing tells, both say it
+ok reader: by a grammar file without definitions of phrases, both
 ok facts read
 ok the kinds are the grammar's
 ok source is the SHA-1 of the text
@@ -86,6 +93,9 @@ ok a fact read again is one fact
 ok incremental reading gives the same SHA-1
 ok incremental reading gives the same facts
 ok parts are cut at most max_segment
+ok a long line is cut where a sentence ends, not after "Ms.", in parts of 76
+ok a long line is cut where a sentence ends, not after "Ms.", in parts of 80
+ok a long line is cut where a sentence ends, not after "Ms.", in parts of 90
 ok rows: the source is the rows' texts
 ok short forms: after a text says what one stands for, its facts name that
 ok short forms: from one part of a text to the next

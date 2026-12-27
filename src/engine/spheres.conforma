@@ -1,0 +1,62 @@
+// Where the spheres in one sphere go: the directions, from its centre, that the space of a program's names (expand.conforma) and
+// the space of the grammar's types (grammar/types.conforma) share out among what lies in a sphere.
+
+import "std:list";
+
+const DIM = 16;
+// A sphere in a sphere: its centre at 0.7 of the radius of the one it lies in, its own radius 0.23 of that.
+const RHO = 0.7;
+const SHRINK = 0.23;
+
+// An orthonormal basis of the tangent space at the unit point `p`: the axes, the least aligned with `p` first, with what
+// lies along `p` and along those before taken out (Gram-Schmidt); the axis most aligned with `p` is the one left out.
+def tangent_basis(p: Vec) -> List<Vec> {
+  var axes: List<Int> = [];
+  for k in 0 .. DIM {
+    axes.append(k);
+  }
+  sort_by(inout axes, fn(a: Int, b: Int) -> Bool => abs(p[a]) < abs(p[b]));
+  var out: List<Vec> = [];
+  for k in axes {
+    if (len(out) == DIM - 1) {
+      break;
+    }
+    var v: Vec = p * 0.0;
+    v[k] = 1.0;
+    v = v - p * dot(v, p);
+    for b in out {
+      v = v - b * dot(v, b);
+    }
+    let m = norm(v);
+    if (m > 1e-6) {
+      out.append(v * (1.0 / m));
+    }
+  }
+  return out;
+}
+
+// The number of directions a cap's children take: +-b_k, then (+-b_a +- b_c) / sqrt(2) for a < c.
+def direction_count() -> Int {
+  let m = DIM - 1;
+  return 2 * m + 2 * m * (m - 1);
+}
+
+// The i-th of those directions, in the basis `b`. Any two are at least 45 degrees apart.
+def direction(b: List<Vec>, i: Int) -> Vec {
+  let m = len(b);
+  if (i < 2 * m) {
+    return match (i % 2 == 0) { true => b[i / 2], false => b[i / 2] * -1.0, };
+  }
+  let j = i - 2 * m;
+  var rest = j / 4;
+  let s = j % 4;
+  var a = 0;
+  while (rest >= m - 1 - a) {
+    rest -= m - 1 - a;
+    a += 1;
+  }
+  let c = a + 1 + rest;
+  let sa = match (s & 1) { 0 => 1.0, _ => -1.0, };
+  let sc = match (s & 2) { 0 => 1.0, _ => -1.0, };
+  return (b[a] * sa + b[c] * sc) * (1.0 / sqrt(2.0));
+}

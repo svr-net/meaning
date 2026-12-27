@@ -18,8 +18,35 @@ The dictionary is compiled when the engine is built (the Dockerfile's `grammar` 
   Daniel Sleator and Davy Temperley. Parsing English with a Link Grammar. Third International Workshop on Parsing
   Technologies, 1993.
 
-The grammar file holds the dictionary compiled and the parser's tables, both compressed with DEFLATE
-(`src/engine/grammar.conforma`). The same dictionary gives the same bytes on every machine.
+- **WordNet 3.1**, a dictionary of English by its senses, as the npm package `wordnet-db` 3.1.14 carries its database files,
+  pinned by the SHA-256 of that package (9b93831ae01771d02f360c1ebf3fe415ed2426a31f2201cb0943025c7403e79a): what sort of thing
+  a noun is, and which nouns are made of verbs (see [Which word a phrase belongs to](#which-word-a-phrase-belongs-to)). Its
+  license, which allows any use, is [below](#the-license-of-wordnet) and goes with every grammar file, inside it.
+
+  Christiane Fellbaum (ed.). WordNet: An Electronic Lexical Database. MIT Press, 1998.
+
+The grammar file holds the dictionary compiled, the parser's tables and what words say of the phrases beside them, all compressed
+with DEFLATE (`src/engine/grammar.conforma`). The same sources give the same bytes on every machine.
+
+## Which word a phrase belongs to
+
+The dictionary lets a phrase hang from the noun before it and from the verb, and says nothing of which it belongs to: read by it
+alone, "The boy ate the cake with a fork" gives both "eat with fork" and "cake with fork". Before 8.2.0 the reader kept both, so
+one of the two was wrong. `phrases.txt` holds the definitions that tell them apart, each written by hand: the words that take a
+preposition ("access to", "add … to"), and what the types of the words say where no word is listed ("cake with cherries" is food
+with food; "cut with a saw" is a doing with a tool). The file explains the order in which they are asked. Where none answers, both
+facts stay.
+
+`types.conforma` works out what each word says by them, once, when the grammar is built. WordNet says what sort of thing a noun is:
+a fork is cutlery, which is tableware, and so on up. The types the definitions speak of are put in a Conforma space
+(`space Types`), each once, a sphere in the sphere of the type it is a sort of, tagged with the prepositions it takes and with the
+name the definitions give it. The nearest type a noun lies in, and whether one of the types around it takes a preposition, is read
+off the space by what lies in what (`over`). The grammar file keeps the answers alone, a few bits for each word, so a program that
+reads needs neither WordNet nor the space.
+
+Nothing here is learned from text or counted by the engine. WordNet lists the senses of a word with the usual ones first, and its
+authors took that order partly from how often each was marked in texts; a noun is of a type by its first two senses, and beside a
+word whose type fits by any of them (a cherry is a wood, a tree and a fruit: beside a cake, the fruit).
 
 ## What is amended
 
@@ -81,3 +108,37 @@ definition it changes stands in the dictionary: the build stops when a dictionar
 The kinds of relation the reader stores are paths of the dictionary's link types (`S O`, `S P MV J`, `M J`, `MX`, …) and the
 base forms of the words on those paths. What each link type says is described at
 https://www.link.cs.cmu.edu/link/dict/summarize-links.html.
+
+## The license of WordNet
+
+```
+This software and database is being provided to you, the LICENSEE, by
+Princeton University under the following license. By obtaining, using
+and/or copying this software and database, you agree that you have
+read, understood, and will comply with these terms and conditions.:
+
+Permission to use, copy, modify and distribute this software and
+database and its documentation for any purpose and without fee or
+royalty is hereby granted, provided that you agree to comply with
+the following copyright notice and statements, including the disclaimer,
+and that the same appear on ALL copies of the software, database and
+documentation, including modifications that you make for internal
+use or for distribution.
+
+WordNet 3.1 Copyright 2011 by Princeton University. All rights reserved.
+
+THIS SOFTWARE AND DATABASE IS PROVIDED "AS IS" AND PRINCETON
+UNIVERSITY MAKES NO REPRESENTATIONS OR WARRANTIES, EXPRESS OR
+IMPLIED. BY WAY OF EXAMPLE, BUT NOT LIMITATION, PRINCETON
+UNIVERSITY MAKES NO REPRESENTATIONS OR WARRANTIES OF MERCHANT-
+ABILITY OR FITNESS FOR ANY PARTICULAR PURPOSE OR THAT THE USE
+OF THE LICENSED SOFTWARE, DATABASE OR DOCUMENTATION WILL NOT
+INFRINGE ANY THIRD PARTY PATENTS, COPYRIGHTS, TRADEMARKS OR
+OTHER RIGHTS.
+
+The name of Princeton University or Princeton may not be used in
+advertising or publicity pertaining to distribution of the software
+and/or database. Title to copyright in this software, database and
+any associated documentation shall at all times remain with
+Princeton University and LICENSEE agrees to preserve same.
+```

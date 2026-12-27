@@ -10,7 +10,6 @@
 // same facts while the page's bound (PAGE_HELD) is not reached.
 
 import "std:hash";
-import "std:links";
 import "program.conforma";
 import "reader.conforma";
 import "file.conforma";
@@ -91,7 +90,7 @@ def load_pending() -> Result<Pending, String> with io {
 
 // The reader of the grammar the page gave, kept between its calls.
 actor Reader [pinned: true] {
-  state reader: Option<LinkReader> = None;
+  state reader: Option<Grammared> = None;
 
   on Take(data: Bytes) -> Result<Unit, String> with io {
     reader = Some(try load_grammar(data));

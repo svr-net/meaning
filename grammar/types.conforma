@@ -1,0 +1,507 @@
+// What words say of a phrase beside them (src/engine/grammar.conforma, Phrases), from the definitions of phrases.txt and the types
+// of WordNet's nouns.
+//
+// The types lie in a Conforma space, each type once: a sphere in the sphere of the type it is a sort of (a fork in cutlery, that in
+// tableware), by the rule that places a program's names (src/engine/spheres.conforma). A tag of a sphere says what the definitions
+// say of the type: a preposition it takes, a name they give it ("tool"). What a noun is, and whether a type it lies in takes a
+// preposition, is then asked of the space: the spheres around the noun's own type, the smallest, its nearest type, first, along
+// the index's links between a sphere and what lies in it (over). Only types the definitions speak of are placed, and a word lies
+// in the smallest of those it is of.
+//
+// The answers are the same for every text, so they are asked here once, when the grammar is built, and kept in the grammar file:
+// a program that reads needs neither the types nor their space.
+
+import "std:list" as list;
+import "std:map";
+import "std:text";
+import "../src/engine/english.conforma";
+import "../src/engine/grammar.conforma";
+import "../src/engine/spheres.conforma";
+
+space Types { dim: 16, model: spherical, seed: 1, channels: grade }
+
+const SENSES = 2;   // how many senses of a word tell what types it is of: WordNet gives the usual ones first
+
+// WordNet's files of verbs, by their number (lexnames(5WN)).
+const FILES: Map<Int, String> = [
+  29: "body", 30: "change", 31: "cognition", 32: "communication", 33: "competition", 34: "consumption", 35: "contact",
+  36: "creation", 37: "emotion", 38: "motion", 39: "perception", 40: "possession", 41: "social", 42: "stative", 43: "weather",
+];
+
+// ---------------------------------------------------------------- the definitions
+
+struct Definitions {
+  lists: Map<String, Map<String, Bool>>,   // "noun to", "itself to", "verb to", "how in": the words
+  prepositions: List<String>,
+  when: List<String>,
+  near: List<String>,
+  of_noun: List<String>,
+  of_verb: List<String>,
+  empty: List<String>,
+  types: List<String>,
+  senses: List<List<String>>,              // of each type: the WordNet nouns it is ("tool.1"), the words, the files of verbs
+  words: List<List<String>>,
+  files: List<List<String>>,
+  pairs: List<Pair>,
+}
+
+def words_of(s: String) -> List<String> {
+  return list.keep(split(s, " "), fn(w: String) => w != "");
+}
+
+def Definitions.type(inout d: Definitions, name: String) -> Int {
+  match (list.index_of(d.types, name)) {
+    Some(i) => {
+      return i;
+    }
+    None => {}
+  }
+  d.types.append(name);
+  d.senses.append([]);
+  d.words.append([]);
+  d.files.append([]);
+  return len(d.types) - 1;
+}
+
+def definitions(s: String) -> Result<Definitions, String> {
+  var d = Definitions(map(), [], [], [], [], [], [], [], [], [], [], []);
+  for line in split(s, "\n") {
+    if (line == "" || starts_with(line, "#")) {
+      continue;
+    }
+    let cut = split(line, ": ");
+    if (len(cut) != 2) {
+      return Err("phrases.txt: " + line);
+    }
+    let said = words_of(cut[0]);
+    let words = words_of(cut[1]);
+    let what = said[0];
+    if (len(said) == 2 && list.contains(["itself", "noun", "verb", "how"], what)) {
+      for p in split(said[1], ",") {
+        if (!list.contains(d.prepositions, p)) {
+          d.prepositions.append(p);
+        }
+        var known = match (get(d.lists, what + " " + p)) { Some(m) => m, None => map(), };
+        for w in words {
+          known[w] = true;
+        }
+        d.lists[what + " " + p] = known;
+      }
+    } else if (what == "when") {
+      d.when = words;
+    } else if (what == "near") {
+      d.near = words;
+    } else if (what == "empty") {
+      d.empty = words;
+    } else if (what == "mostly") {
+      match (said[1]) {
+        "noun" => {
+          d.of_noun = words;
+        }
+        _ => {
+          d.of_verb = words;
+        }
+      }
+    } else if (what == "type" || what == "word" || what == "verbs") {
+      let i = d.type(said[1]);
+      match (what) {
+        "type" => {
+          d.senses[i] = words;
+        }
+        "word" => {
+          d.words[i] = words;
+        }
+        _ => {
+          d.files[i] = words;
+        }
+      }
+    } else if (what == "pair" && len(words) == 2) {
+      let of = d.type(words[0]);
+      let object = d.type(words[1]);
+      d.pairs.append(Pair(said[1] == "noun", said[2], of, object));
+    } else {
+      return Err("phrases.txt: " + line);
+    }
+  }
+  if (len(d.prepositions) > 32 || len(d.types) > 32) {
+    return Err("phrases.txt: more than 32 prepositions or types");
+  }
+  return Ok(d);
+}
+
+def Definitions.lists_it(d: Definitions, what: String, word: String) -> Bool {
+  match (get(d.lists, what)) {
+    Some(m) => {
+      return has(m, word);
+    }
+    None => {
+      return false;
+    }
+  }
+}
+
+// ---------------------------------------------------------------- WordNet
+
+// The nouns and verbs of WordNet's database files (wndb(5WN)): a synset by its place in the list.
+struct WordNet {
+  above: List<Int>,                  // the noun synset that each is a sort of, the first it names; -1 for none
+  nouns: Map<String, List<Int>>,     // the synsets of a noun, in WordNet's order
+  verbs: Map<String, List<Int>>,     // the file each sense of a verb is in
+  made: Map<String, List<String>>,   // the verbs a noun is made of, or that are made of it
+  notice: String,                    // its license, as each file begins
+}
+
+def digit(b: Int) -> Int {
+  return match (b >= 97) { true => b - 87, false => b - 48, };
+}
+
+def number(s: String, base: Int) -> Int {
+  var n = 0;
+  for b in bytes(s) {
+    n = n * base + digit(int(b));
+  }
+  return n;
+}
+
+// The lines of a database file that are not its license, each as its fields, without the gloss.
+def entries_of(data: Bytes) -> List<List<String>> {
+  var out: List<List<String>> = [];
+  var from = 0;
+  var bar = -1;
+  for i in 0 .. len(data) {
+    let b = data[i];
+    if (b == 124 && bar < 0) {
+      bar = i;
+    }
+    if (b == 10) {
+      if (i > from && data[from] != 32) {
+        out.append(words_of(text(slice(data, from, match (bar < 0) { true => i, false => bar, }))));
+      }
+      from = i + 1;
+      bar = -1;
+    }
+  }
+  return out;
+}
+
+// The license a database file begins with: its lines before the first that does not start with a space, without their numbers.
+def license(data: Bytes) -> String {
+  var out: List<String> = [];
+  var from = 0;
+  while (from < len(data) && data[from] == 32) {
+    var end = from;
+    while (data[end] != 10) {
+      end += 1;
+    }
+    let all = words_of(text(slice(data, from, end)));
+    out.append(join(slice(all, 1, len(all)), " "));
+    from = end + 1;
+  }
+  return join(out, "\n");
+}
+
+// A word written in letters and hyphens alone, none a capital: no name and not several words.
+def is_word(w: String) -> Bool {
+  for b in bytes(w) {
+    if (!(b >= 97 && b <= 122 || b == 45)) {
+      return false;
+    }
+  }
+  return w != "";
+}
+
+def index_of_words(s: Bytes, at: Map<Int, Int>) -> Map<String, List<Int>> {
+  var out: Map<String, List<Int>> = map();
+  for f in entries_of(s) {
+    let n = number(f[2], 10);
+    var xs: List<Int> = [];
+    for i in len(f) - n .. len(f) {
+      xs.append(at[number(f[i], 10)]);
+    }
+    out[f[0]] = xs;
+  }
+  return out;
+}
+
+def wordnet(nouns: Bytes, index: Bytes, verbs: Bytes, verb_index: Bytes) -> WordNet {
+  // a verb's synset: its words, and the file it is in
+  var verb_words: Map<Int, List<String>> = map();
+  var verb_file: Map<Int, Int> = map();
+  for f in entries_of(verbs) {
+    let at = number(f[0], 10);
+    var ws: List<String> = [];
+    for i in 0 .. number(f[3], 16) {
+      ws.append(lower(f[4 + 2 * i]));
+    }
+    verb_words[at] = ws;
+    verb_file[at] = number(f[1], 10);
+  }
+  let synsets = entries_of(nouns);
+  var at: Map<Int, Int> = map();
+  for i in 0 .. len(synsets) {
+    at[number(synsets[i][0], 10)] = i;
+  }
+  var above: List<Int> = [];
+  var made: Map<String, List<String>> = map();
+  for f in synsets {
+    var up = -1;
+    let words = number(f[3], 16);
+    var k = 4 + 2 * words;
+    let pointers = number(f[k], 10);
+    k += 1;
+    for i in 0 .. pointers {
+      let mark = f[k];
+      if (up < 0 && (mark == "@" || mark == "@i")) {
+        up = at[number(f[k + 1], 10)];
+      } else if (mark == "+" && f[k + 2] == "v") {
+        let noun = lower(f[4 + 2 * (number(slice(f[k + 3], 0, 2), 16) - 1)]);
+        let verb = verb_words[number(f[k + 1], 10)][number(slice(f[k + 3], 2, 4), 16) - 1];
+        var vs = match (get(made, noun)) { Some(x) => x, None => [], };
+        if (!list.contains(vs, verb)) {
+          vs.append(verb);
+        }
+        made[noun] = vs;
+      }
+      k += 4;
+    }
+    above.append(up);
+  }
+  return WordNet(above, index_of_words(index, at), index_of_words(verb_index, verb_file), made, license(nouns));
+}
+
+// ---------------------------------------------------------------- what each word says
+
+def Definitions.noun_takes(d: Definitions, w: WordNet, noun: String, p: String) -> Bool {
+  if (d.lists_it("noun " + p, noun) || d.lists_it("itself " + p, noun)) {
+    return true;
+  }
+  match (get(w.made, noun)) {
+    Some(vs) => {
+      return list.any(vs, fn(v: String) => d.lists_it("itself " + p, v));
+    }
+    None => {
+      return false;
+    }
+  }
+}
+
+// The types the definitions speak of, by their synset, and what they say of each: "in" of one that takes "in", "=tool" of a tool.
+def Definitions.told(d: Definitions, w: WordNet) -> Result<Map<Int, List<String>>, String> {
+  var out: Map<Int, List<String>> = map();
+  for p in d.near {
+    for noun in keys(w.nouns) {
+      if (is_word(noun) && d.noun_takes(w, noun, p)) {
+        let own = w.nouns[noun][0];
+        let both: List<Int> = [own, w.above[own]];
+        for t in both {
+          if (t >= 0) {
+            var marks = match (get(out, t)) { Some(x) => x, None => [], };
+            if (!list.contains(marks, p)) {
+              marks.append(p);
+              out[t] = marks;
+            }
+          }
+        }
+      }
+    }
+  }
+  for i in 0 .. len(d.types) {
+    for s in d.senses[i] {
+      let cut = split(s, ".");
+      match (get(w.nouns, cut[0])) {
+        Some(xs) => {
+          let t = xs[number(cut[1], 10) - 1];
+          var marks = match (get(out, t)) { Some(x) => x, None => [], };
+          marks.append("=" + d.types[i]);
+          out[t] = marks;
+        }
+        None => {
+          return Err("phrases.txt: WordNet has no noun " + cut[0]);
+        }
+      }
+    }
+  }
+  return Ok(out);
+}
+
+// The smallest type spoken of that a synset is of, itself first; -1 for none.
+def WordNet.nearest(w: WordNet, synset: Int, told: Map<Int, List<String>>) -> Int {
+  var t = synset;
+  while (t >= 0 && !has(told, t)) {
+    t = w.above[t];
+  }
+  return t;
+}
+
+// The types spoken of put in the space, each in the nearest of the others that it is a sort of, and what the space says of each: the
+// marks of all the spheres it lies in.
+def placed(w: WordNet, told: Map<Int, List<String>>) -> Map<Int, List<String>> with actor_io {
+  var order = keys(told);
+  sort(inout order);
+  var within: Map<Int, List<Int>> = map();
+  for t in order {
+    let up = w.nearest(w.above[t], told);
+    var xs = match (get(within, up)) { Some(x) => x, None => [], };
+    xs.append(t);
+    within[up] = xs;
+  }
+  var names: List<String> = [];
+  var centres: List<Vec> = [];
+  var radii: List<Float> = [];
+  var top: Vec = [];
+  for k in 0 .. DIM {
+    top.append(match (k) { 0 => 1.0, _ => 0.0, });
+  }
+  var next: List<Int> = [-1];
+  var centre: Map<Int, Vec> = map();
+  var radius: Map<Int, Float> = map();
+  centre[-1] = top;
+  radius[-1] = 1.2;
+  var i = 0;
+  while (i < len(next)) {
+    let of = next[i];
+    i += 1;
+    match (get(within, of)) {
+      Some(xs) => {
+        assert(len(xs) <= direction_count(), "more types in one than there are directions");
+        let basis = tangent_basis(centre[of]);
+        let r = radius[of];
+        for k in 0 .. len(xs) {
+          let c = centre[of] * cos(RHO * r) + direction(basis, k) * sin(RHO * r);
+          centre[xs[k]] = c;
+          radius[xs[k]] = SHRINK * r;
+          names.append(str(xs[k]));
+          centres.append(c);
+          radii.append(SHRINK * r);
+          next.append(xs[k]);
+        }
+      }
+      None => {}
+    }
+  }
+  insert_caps(Types, names, centres, radii);
+  for t in order {
+    for mark in told[t] {
+      tag(Types, str(t), mark);
+    }
+  }
+  var out: Map<Int, List<String>> = map();
+  for t in order {
+    var marks = tags(Types, str(t));
+    // the spheres around it, the nearest first: the types it is of, or the space holds them wrongly
+    var of = t;
+    for h in over(Types, str(t)) {
+      of = w.nearest(w.above[of], told);
+      assert(number(h.name, 10) == of, "the space holds a type in another than WordNet says");
+      for mark in tags(Types, h.name) {
+        if (!list.contains(marks, mark)) {
+          marks.append(mark);
+        }
+      }
+    }
+    assert(w.above[of] < 0 || w.nearest(w.above[of], told) < 0, "the space leaves a type out of one it is a sort of");
+    out[t] = marks;
+  }
+  return out;
+}
+
+// What every word that the dictionary lists says of a phrase beside it.
+def phrases(source: String, w: WordNet) -> Result<Phrases, String> with actor_io {
+  var d = try definitions(source);
+  let told = try d.told(w);
+  let lies = placed(w, told);
+  var words: Map<String, Bool> = map();
+  for x in list.concat(keys(w.nouns), keys(w.verbs)) {
+    if (is_word(x)) {
+      words[x] = true;
+    }
+  }
+  for l in keys(d.lists) {
+    for x in keys(d.lists[l]) {
+      words[x] = true;
+    }
+  }
+  for xs in d.words {
+    for x in xs {
+      words[x] = true;
+    }
+  }
+  var all = keys(words);
+  sort(inout all);
+  var says: List<Says> = [];
+  var at: Map<Says, Int> = map();
+  var text: Bytes = [];
+  var of: List<U16> = [];
+  for x in all {
+    var noun = 0;
+    var verb = 0;
+    var near = 0;
+    var how = 0;
+    var types = 0;
+    var may = 0;
+    let is_noun = noun_class(x);
+    for i in 0 .. len(d.prepositions) {
+      let p = d.prepositions[i];
+      if (d.noun_takes(w, x, p)) {
+        noun = noun | 1 << i;
+      }
+      if (d.lists_it("verb " + p, x)) {
+        verb = verb | 1 << i;
+      }
+      if (d.lists_it("how " + p, x)) {
+        how = how | 1 << i;
+      }
+    }
+    if (is_noun && has(w.nouns, x)) {
+      let senses = w.nouns[x];
+      for k in 0 .. len(senses) {
+        let t = w.nearest(senses[k], told);
+        if (t < 0) {
+          continue;
+        }
+        for mark in lies[t] {
+          if (starts_with(mark, "=")) {
+            let bit = 1 << unwrap_or(list.index_of(d.types, slice(mark, 1, len(mark))), 0);
+            may = may | bit;
+            // a time by its first sense alone: "place" is no time, nor is "work"
+            if (k == 0 || (k < SENSES && mark != "=time")) {
+              types = types | bit;
+            }
+          } else if (k == 0) {
+            near = near | 1 << unwrap_or(list.index_of(d.prepositions, mark), 0);
+          }
+        }
+      }
+    }
+    if (has(w.verbs, x) && verb_class(x)) {
+      let senses = w.verbs[x];
+      for k in 0 .. min(SENSES, len(senses)) {
+        for i in 0 .. len(d.types) {
+          if (list.contains(d.files[i], FILES[senses[k]])) {
+            types = types | 1 << i;
+          }
+        }
+      }
+    }
+    for i in 0 .. len(d.types) {
+      if (list.contains(d.words[i], x)) {
+        types = types | 1 << i;
+        may = may | 1 << i;
+      }
+    }
+    if ((noun | verb | near | how | types | may) == 0) {
+      continue;
+    }
+    let one = Says(u32(noun), u32(verb), u32(near), u32(how), u32(types), u32(may));
+    if (!has(at, one)) {
+      at[one] = len(says);
+      says.append(one);
+    }
+    of.append(u16(at[one]));
+    for b in bytes(x + " ") {
+      text.append(b);
+    }
+  }
+  print("phrases: " + str(len(of)) + " words say " + str(len(says)) + " things, " + str(size(Types)) + " types");
+  return Ok(Phrases(d.prepositions, d.when, d.near, d.of_noun, d.of_verb, d.empty, d.types, d.pairs, says, text, of, w.notice));
+}

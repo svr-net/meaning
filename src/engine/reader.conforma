@@ -40,13 +40,20 @@ import "std:list" as list;
 import "std:text";
 import "english.conforma";
 import "grammar.conforma";
+import "phrases.conforma";
 import "pronouns.conforma";
 
+// What a grammar file reads with: the parser, and what words say of the phrases beside them.
+struct Grammared {
+  links: LinkReader,
+  told: Phrasing,
+}
+
 // The reader of a grammar file's bytes (grammar.conforma); its link grammar is loaded for the words english.conforma looks up.
-def load_grammar(data: Bytes) -> Result<LinkReader, String> with io {
+def load_grammar(data: Bytes) -> Result<Grammared, String> with io {
   let g = try grammar_of(data);
   try links_load(G, g.links);
-  return Ok(g.reader);
+  return Ok(Grammared(g.reader, Phrasing.of(g.phrases)));
 }
 
 enum End {
@@ -3601,12 +3608,12 @@ def is_kind(e: End) -> Bool {
 
 // The facts of a text, its sentences shared out among the threads that are free. The same text gives the same facts, on any
 // thread.
-def read_facts(reader: LinkReader, text: String) -> Result<List<Read>, String> {
+def read_facts(g: Grammared, text: String) -> Result<List<Read>, String> {
   var out: List<Read> = [];
   let to_link = shortened(uncounted(text));
   let names = to_link.names;
   let two = levels(to_link.text);
-  let all = try read_links(reader, two.text);
+  let all = try read_links(g.links, two.text);
   var sentences: List<Linkage> = [];
   var lower_ones: List<Linkage> = [];
   for s in all {
@@ -3616,13 +3623,13 @@ def read_facts(reader: LinkReader, text: String) -> Result<List<Read>, String> {
       lower_ones.append(s);
     }
   }
-  let facts = found_all(sentences, bytes(two.text), names);
+  let facts = found_all(g.told, sentences, bytes(two.text), names);
   // what brackets hold: what it says by itself, and, a name, what the name before it is; both come in the text's order
   var h = 0;
   var i = 0;
   for x in lower_ones {
     let from = x.start - two.below;
-    for f in found_each(x, map()) {
+    for f in found_each(g.told, x, map()) {
       out.append(Read(one_named(f.s, names), f.kind, one_named(f.o, names), f.neg, f.hedged, u32(from)));
     }
     while (h + 1 < len(two.held) && two.held[h + 1] < from) {
@@ -3681,8 +3688,8 @@ def read_facts(reader: LinkReader, text: String) -> Result<List<Read>, String> {
   return Ok(out);
 }
 
-def read_facts_packed(reader: LinkReader, text: String) -> Bytes {
-  match (read_facts(reader, text)) {
+def read_facts_packed(g: Grammared, text: String) -> Bytes {
+  match (read_facts(g, text)) {
     Ok(fs) => {
       return pack(fs);
     }
@@ -3708,6 +3715,112 @@ def one_reading(read: Linkage, links: List<Link>, means: Map<Int, Who>) -> Sent 
   var one = read;
   one.links = links;
   return Sent.of(one, means);
+}
+
+// The words before a phrase that it hangs from in two ways, and what it holds: "with", between "ate" and "cake", with "fork".
+struct Hangs {
+  verb: Int,
+  noun: Int,
+  objects: List<Int>,
+}
+
+// Whether link `l` holds a phrase to the noun before it; a participle or an adjective hangs from a noun by the same type of link.
+def Sent.of_noun(t: Sent, l: Int) -> Bool {
+  return t.up[l] == "M" && !starts_with(t.sub[l], "v") && !starts_with(t.sub[l], "g") && !starts_with(t.sub[l], "a");
+}
+
+def Sent.hangs(t: Sent, w: Int) -> Hangs {
+  var out = Hangs(-1, -1, []);
+  for l in t.lefts[w] {
+    let x = t.s.links[l].left;
+    if (t.up[l] == "MV") {
+      out.verb = max(out.verb, x);
+    } else if (t.of_noun(l)) {
+      out.noun = max(out.noun, x);
+    }
+  }
+  if (out.verb < 0 || out.noun < 0) {
+    return out;
+  }
+  for l in t.rights[w] {
+    if (t.up[l] == "J" || t.up[l] == "IN" || t.up[l] == "ON") {
+      out.objects.append(t.s.links[l].right);
+    }
+  }
+  return out;
+}
+
+// What `i` says beside a phrase, or each item of the list it joins.
+def Sent.beside(t: Sent, i: Int, deep: Int, inout out: List<Beside>) {
+  var joins = false;
+  if (deep < 4) {
+    for l in t.lefts[i] {
+      if ((t.up[l] == "SJ" || t.up[l] == "VJ") && starts_with(t.sub[l], "l")) {
+        joins = true;
+        t.beside(t.s.links[l].left, deep + 1, inout out);
+      }
+    }
+    for l in t.rights[i] {
+      if ((t.up[l] == "SJ" || t.up[l] == "VJ") && starts_with(t.sub[l], "r")) {
+        joins = true;
+        t.beside(t.s.links[l].right, deep + 1, inout out);
+      }
+    }
+  }
+  if (joins) {
+    return;
+  }
+  let w = lower(t.form(i));
+  let n = whole_of(w);
+  let verb = match ((t.can[i] & (VERB | PAST | ING)) != 0) { true => verb_base(w), false => "", };
+  out.append(Beside(singular(w), verb, len(w) == 4 && n >= 1000 && n < 2100, (t.can[i] & MONTH) != 0));
+}
+
+// The phrases of a sentence that hang from a verb and from the noun after it in every one of its readings (`ways`), each left with
+// the one it belongs to where the words tell (phrases.conforma). "Is the capital of France" says it of both: "be" keeps both.
+def settle(told: Phrasing, inout ways: List<Sent>) {
+  if (len(ways) == 0 || len(told.starts) == 0) {
+    return;
+  }
+  for w in 0 .. len(ways[0].lefts) {
+    if (!list.all(ways, fn(t: Sent) => len(t.hangs(w).objects) > 0)) {
+      continue;
+    }
+    let t = ways[0];
+    let h = t.hangs(w);
+    if (verb_base(lower(t.form(h.verb))) == "be") {
+      continue;
+    }
+    var verbs: List<Beside> = [];
+    var nouns: List<Beside> = [];
+    var objects: List<Beside> = [];
+    t.beside(h.verb, 0, inout verbs);
+    t.beside(h.noun, 0, inout nouns);
+    for o in h.objects {
+      t.beside(o, 0, inout objects);
+    }
+    let side = told.side(lower(t.form(w)), verbs, nouns, objects);
+    if (side == Either) {
+      continue;
+    }
+    for i in 0 .. len(ways) {
+      ways[i].unlink(w, side == OfNoun);
+    }
+  }
+}
+
+// The phrase of `w` taken from its verb, or from its noun.
+def Sent.unlink(inout t: Sent, w: Int, from_verb: Bool) {
+  var kept: List<Int> = [];
+  for l in t.lefts[w] {
+    if (match (from_verb) { true => t.up[l] == "MV", false => t.of_noun(l), }) {
+      let x = t.s.links[l].left;
+      t.rights[x] = list.keep(t.rights[x], fn(k: Int) => k != l);
+    } else {
+      kept.append(l);
+    }
+  }
+  t.lefts[w] = kept;
 }
 
 // Whether two facts say something of the same two names, or both deny it.
@@ -3792,17 +3905,17 @@ def means_of(sentences: List<Linkage>, b: Bytes, names: List<Short>) -> List<Map
 }
 
 // The facts of the sentences of a text, on every thread that is free, read with the names in the pronouns' places.
-def found_all(sentences: List<Linkage>, b: Bytes, names: List<Short>) -> List<List<Read>> {
+def found_all(told: Phrasing, sentences: List<Linkage>, b: Bytes, names: List<Short>) -> List<List<Read>> {
   let means = means_of(sentences, b, names);
   var numbers: List<Int> = [];
   for i in 0 .. len(sentences) {
     numbers.append(i);
   }
-  return list.par_collect(numbers, fn(i: Int) => found_meant(sentences[i], means[i]));
+  return list.par_collect(numbers, fn(i: Int) => found_meant(told, sentences[i], means[i]));
 }
 
 // The facts of a sentence whose pronouns stand for `means`.
-def found_meant(read: Linkage, means: Map<Int, List<Who>>) -> List<Read> {
+def found_meant(told: Phrasing, read: Linkage, means: Map<Int, List<Who>>) -> List<Read> {
   var out: List<Read> = [];
   var most = 1;
   for i in keys(means) {
@@ -3813,7 +3926,7 @@ def found_meant(read: Linkage, means: Map<Int, List<Who>>) -> List<Read> {
     for i in keys(means) {
       one[i] = means[i][min(k, len(means[i]) - 1)];
     }
-    for f in found_each(read, one) {
+    for f in found_each(told, read, one) {
       if (!list.contains(out, f)) {
         out.append(f);
       }
@@ -3824,12 +3937,17 @@ def found_meant(read: Linkage, means: Map<Int, List<Who>>) -> List<Read> {
 
 // The facts of a sentence: of each phrase, those that every reading of it says. Phrases that share words read those in ways of
 // their own, so each is borne out by the others.
-def found_each(read: Linkage, means: Map<Int, Who>) -> List<Read> {
+def found_each(told: Phrasing, read: Linkage, means: Map<Int, Who>) -> List<Read> {
   var each: List<List<Read>> = [];
   for p in read.phrases {
+    var ways: List<Sent> = [];
+    for links in p.readings {
+      ways.append(one_reading(read, links, means));
+    }
+    settle(told, inout ways);
     var kept: List<Read> = [];
-    for i in 0 .. len(p.readings) {
-      let fs = one_reading(read, p.readings[i], means).found();
+    for i in 0 .. len(ways) {
+      let fs = ways[i].found();
       if (i == 0) {
         kept = fs;
         continue;

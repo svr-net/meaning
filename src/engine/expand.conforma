@@ -33,13 +33,11 @@ import "std:list";
 import "std:map";
 import "program.conforma";
 import "english.conforma";
+import "spheres.conforma";
 
 space Meaning { dim: 16, model: spherical, seed: 1, channels: grade, M: 2, M_max: 2, ef_construction: 2 }
 
-const DIM = 16;
 const MAX_DEPTH = 20;
-const RHO = 0.7;
-const SHRINK = 0.23;
 const WORLD_RADIUS = 1.2;        // two trees: their worlds, on the two ends of one axis, lie apart
 const WORLD_RADIUS_MANY = 0.7;   // more: worlds on axes a quarter turn apart lie apart
 const BATCH = 4096;              // spheres and points put in the space in one message
@@ -130,61 +128,6 @@ def Schema.lift_of(s: Schema, g: Gate) -> Int {
       return 0;
     }
   }
-}
-
-// ---------------------------------------------------------------- directions
-
-// An orthonormal basis of the tangent space at the unit point `p`: the axes, the least aligned with `p` first, with what
-// lies along `p` and along those before taken out (Gram-Schmidt); the axis most aligned with `p` is the one left out.
-def tangent_basis(p: Vec) -> List<Vec> {
-  var axes: List<Int> = [];
-  for k in 0 .. DIM {
-    axes.append(k);
-  }
-  sort_by(inout axes, fn(a: Int, b: Int) -> Bool => abs(p[a]) < abs(p[b]));
-  var out: List<Vec> = [];
-  for k in axes {
-    if (len(out) == DIM - 1) {
-      break;
-    }
-    var v: Vec = p * 0.0;
-    v[k] = 1.0;
-    v = v - p * dot(v, p);
-    for b in out {
-      v = v - b * dot(v, b);
-    }
-    let m = norm(v);
-    if (m > 1e-6) {
-      out.append(v * (1.0 / m));
-    }
-  }
-  return out;
-}
-
-// The number of directions a cap's children take: +-b_k, then (+-b_a +- b_c) / sqrt(2) for a < c.
-def direction_count() -> Int {
-  let m = DIM - 1;
-  return 2 * m + 2 * m * (m - 1);
-}
-
-// The i-th of those directions, in the basis `b`. Any two are at least 45 degrees apart.
-def direction(b: List<Vec>, i: Int) -> Vec {
-  let m = len(b);
-  if (i < 2 * m) {
-    return match (i % 2 == 0) { true => b[i / 2], false => b[i / 2] * -1.0, };
-  }
-  let j = i - 2 * m;
-  var rest = j / 4;
-  let s = j % 4;
-  var a = 0;
-  while (rest >= m - 1 - a) {
-    rest -= m - 1 - a;
-    a += 1;
-  }
-  let c = a + 1 + rest;
-  let sa = match (s & 1) { 0 => 1.0, _ => -1.0, };
-  let sc = match (s & 2) { 0 => 1.0, _ => -1.0, };
-  return (b[a] * sa + b[c] * sc) * (1.0 / sqrt(2.0));
 }
 
 // ---------------------------------------------------------------- names, and names as one text uses them

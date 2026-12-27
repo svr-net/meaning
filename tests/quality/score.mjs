@@ -1,8 +1,12 @@
 // The quality gate: the meaning executable measured against the gold sets and the checks of tests/quality, as a report in
 // Markdown on the standard output. It fails (exit 1) when a number falls below its baseline or a check fails, and every
 // release waits for it (.github/workflows/pages.yml).
-//   node tests/quality/score.mjs MEANING [DIR]          DIR is tests/quality by default
-//   node tests/quality/score.mjs MEANING DIR --baseline  prints the measured numbers in baseline.txt's form, and fails nothing
+//   node tests/quality/score.mjs MEANING [DIR] [DOCUMENTS]          DIR is tests/quality by default
+//   node tests/quality/score.mjs MEANING DIR DOCUMENTS --baseline   prints the measured numbers in baseline.txt's form, and fails nothing
+//
+// DOCUMENTS is the whole documents that documents.txt's sentences stand in, as the datasets server answers (larger.json of
+// `make fineweb-cache`). Each is read whole, and a sentence is given the facts read at a place in it. Without the file that
+// set is not measured, and the report says so; a release needs it (.github/workflows/pages.yml).
 //
 // Each sentence of a gold set is put alone into a store of its own (`meaning put`), and the facts it gave (`meaning facts
 // --fields`) are compared with the block's by the two names a fact joins and whether it is denied, not by its kind: the
@@ -12,17 +16,19 @@
 // (recall). Each check puts its text the same way and runs its commands: every + line must be in the command's output and no
 // - line may be.
 import { execFile, execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { availableParallelism, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const [meaning, dirArg, flag] = process.argv.slice(2);
+const args = process.argv.slice(2);
+const writeBaseline = args.includes('--baseline');
+const [meaning, dirArg, documentsFile] = args.filter((a) => a !== '--baseline');
 if (!meaning) {
-  console.error('usage: node tests/quality/score.mjs MEANING [DIR] [--baseline]');
+  console.error('usage: node tests/quality/score.mjs MEANING [DIR] [DOCUMENTS] [--baseline]');
   process.exit(2);
 }
 const dir = dirArg || 'tests/quality';
-const writeBaseline = flag === '--baseline';
 const work = mkdtempSync(join(tmpdir(), 'quality-'));
 let stores = 0;
 
@@ -58,7 +64,7 @@ async function ofStores(set, use) {
   return out;
 }
 
-// Blocks of a gold or checks file: "== ID [NUMBER]", the text's lines, then lines that start with a mark and a space.
+// Blocks of a gold or checks file: "== ID [PLACE]", the text's lines, then lines that start with a mark and a space.
 function blocks(file, marks) {
   const out = [];
   let b = null;
@@ -67,7 +73,7 @@ function blocks(file, marks) {
     if (line.startsWith('#')) continue;
     if (line.startsWith('== ')) {
       const [id, at] = line.slice(3).trim().split(/\s+/);
-      b = { id, at: at ? Number(at) : null, text: [], lines: [] };
+      b = { id, at, text: [], lines: [] };
       out.push(b);
       continue;
     }
@@ -116,30 +122,79 @@ function goldJoins(fact) {
   return joins(w.slice(0, n).join(' '), o, neg);
 }
 
+// The words between the two names of a fact, without "not" and without the verb that says it is only possible, which a gold
+// fact leaves out.
+const plainWords = (words) => words.trim().replace(/^not /, '').replace(/^(may|might|can|could|will|would|shall|should|must) /, '');
+
 // The facts read: each as a line, and as what it joins.
 function facts(store) {
   return run(['--repo', store, 'facts', '--fields'])
     .split('\n')
     .filter((l) => l.trim() !== '')
     .map((l) => {
-      const [s, not, may, , words, o] = l.split('\t');
-      return { line: [s, not, may, words, o].filter((x) => x).join(' '), joins: joins(s, o, not === 'not') };
+      const [s, not, may, , words, o, where] = l.split('\t');
+      return {
+        line: [s, not, may, words, o].filter((x) => x).join(' '),
+        joins: joins(s, o, not === 'not'),
+        words,
+        source: where.slice(0, where.lastIndexOf(':')),
+        at: Number(where.slice(where.lastIndexOf(':') + 1)),
+      };
     });
 }
 
+// The rows of a datasets-server answer; none when the file is not there or is a build's empty answer.
+function rowsOf(file) {
+  return file !== undefined && existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')).rows || [] : [];
+}
+
+// What is read of each sentence of documents.txt, whose documents are read whole. A block's place is its document, the first
+// 12 digits of its text's SHA-1, and the byte the sentence starts at in it. A fact is the sentence's when it was read there:
+// only these count as read from it (`here`). A fact is kept once for each text that says it, at the first place that does, so a
+// required fact is also found when the document said it before (`before`), there in the same words too.
+async function factsOfDocuments(set) {
+  const texts = new Map();
+  for (const r of rowsOf(documentsFile)) {
+    const text = Buffer.from(r.row.text, 'utf8');
+    texts.set(createHash('sha1').update(text).digest('hex').slice(0, 12), text);
+  }
+  const ids = [...new Set(set.map((b) => b.at.split(':')[0]))];
+  for (const b of set) {
+    const [id, at] = b.at.split(':');
+    const text = texts.get(id);
+    if (!text) throw new Error(`${documentsFile} has no document ${id}, where ${b.id} stands`);
+    b.from = Number(at);
+    b.to = b.from + Buffer.byteLength(b.text, 'utf8');
+    if (text.toString('utf8', b.from, b.to) !== b.text) throw new Error(`${b.id} does not stand at ${b.at}`);
+  }
+  // all of them into one store, each a source of its own, their parts read on every thread
+  const store = join(work, 'documents');
+  const files = ids.map((id) => store + '-' + id + '.txt');
+  for (const [i, id] of ids.entries()) writeFileSync(files[i], texts.get(id));
+  run(['--repo', store, 'ingest', ...files]);
+  const ofDocument = new Map(ids.map((id) => [id, []]));
+  for (const g of facts(store)) ofDocument.get(g.source).push(g);
+  return set.map((b) => {
+    const all = ofDocument.get(b.at.split(':')[0]);
+    return { here: all.filter((g) => g.at >= b.from && g.at < b.to), before: all.filter((g) => g.at < b.from) };
+  });
+}
+
 // A gold set scored: its numbers, the wrong facts and the required facts missed.
-async function score(file) {
-  const set = blocks(file, ['+', '~']);
-  const given = await ofStores(set, facts);
+async function score(name) {
+  const set = blocks(name + '.txt', ['+', '~']);
+  const given = name === 'documents' ? await factsOfDocuments(set)
+    : (await ofStores(set, facts)).map((here) => ({ here, before: [] }));
   let read = 0, right = 0, required = 0, found = 0;
   const wrong = [], missed = [];
   for (const [i, b] of set.entries()) {
-    const got = given[i];
+    const got = given[i].here;
     const joined = new Set(got.map((g) => g.joins));
+    const before = new Set(given[i].before.map((g) => g.joins + '\t' + plainWords(g.words)));
     const forms = new Set();
     const req = [];
     for (const l of b.lines) {
-      const alts = l.rest.split('|').map((s) => s.trim()).filter((s) => s);
+      const alts = l.rest.split(' | ').map((s) => s.trim()).filter((s) => s);
       for (const a of alts) forms.add(goldJoins(a));
       if (l.mark === '+') req.push(alts);
     }
@@ -150,13 +205,13 @@ async function score(file) {
     }
     required += req.length;
     for (const alts of req) {
-      if (alts.some((a) => joined.has(goldJoins(a)))) found++;
+      if (alts.some((a) => joined.has(goldJoins(a)) || (before.size > 0 && before.has(goldJoins(a) + '\t' + plainWords(a.split(' -- ')[1]))))) found++;
       else missed.push({ id: b.id, fact: alts[0], text: b.text });
     }
   }
   const precision = read ? right / read : 1;
   const recall = required ? found / required : 1;
-  return { file, sentences: set.length, read, right, required, found, precision, recall, wrong, missed };
+  return { name, sentences: set.length, read, right, required, found, precision, recall, wrong, missed };
 }
 
 // The checks: each one's text in a store, its commands run, every expectation met.
@@ -197,15 +252,15 @@ function baseline() {
 const floor3 = (x) => Math.floor(x * 1000 + 1e-9) / 1000;
 const pct = (x) => (100 * x).toFixed(1) + '%';
 const version = run(['version']).trim();
-const sets = [await score('fineweb.txt'), await score('heldout.txt')];
-const named = { 'fineweb.txt': 'fineweb', 'heldout.txt': 'heldout' };
+const documents = rowsOf(documentsFile).length > 0;
+const sets = [await score('fineweb'), await score('heldout'), ...(documents ? [await score('documents')] : [])];
 const checked = await checks('checks.txt');
 rmSync(work, { recursive: true, force: true });
 
 if (writeBaseline) {
   for (const s of sets) {
-    console.log(`${named[s.file]} precision ${floor3(s.precision).toFixed(3)}`);
-    console.log(`${named[s.file]} recall ${floor3(s.recall).toFixed(3)}`);
+    console.log(`${s.name} precision ${floor3(s.precision).toFixed(3)}`);
+    console.log(`${s.name} recall ${floor3(s.recall).toFixed(3)}`);
   }
   process.exit(0);
 }
@@ -214,7 +269,7 @@ const want = baseline();
 const gate = [];
 for (const s of sets) {
   for (const what of ['precision', 'recall']) {
-    const key = `${named[s.file]} ${what}`;
+    const key = `${s.name} ${what}`;
     if (!want.has(key)) throw new Error(`baseline.txt has no "${key}"`);
     gate.push({ key, value: floor3(s[what]), floor: want.get(key) });
   }
@@ -229,8 +284,9 @@ out.push(pass ? '**Gate: passed.** Every number is at or above its baseline, and
 out.push('| Set | Sentences | Facts read | Right | Precision | Facts required | Found | Recall |');
 out.push('|---|---:|---:|---:|---:|---:|---:|---:|');
 for (const s of sets) {
-  out.push(`| ${named[s.file]} | ${s.sentences} | ${s.read} | ${s.right} | ${pct(s.precision)} | ${s.required} | ${s.found} | ${pct(s.recall)} |`);
+  out.push(`| ${s.name} | ${s.sentences} | ${s.read} | ${s.right} | ${pct(s.precision)} | ${s.required} | ${s.found} | ${pct(s.recall)} |`);
 }
+if (!documents) out.push('', 'documents: not measured, as this run was not given the documents (`make fineweb-cache`).');
 out.push('', `Checks: ${checked.length - failedChecks.length} of ${checked.length} pass.`, '');
 out.push('| Baseline | Measured | At least | |', '|---|---:|---:|---|');
 for (const g of gate) out.push(`| ${g.key} | ${g.value.toFixed(3)} | ${g.floor.toFixed(3)} | ${g.value >= g.floor ? 'ok' : '**below**'} |`);
@@ -240,9 +296,9 @@ if (failedChecks.length) {
 }
 const quote = (t) => t.replace(/\s+/g, ' ').slice(0, 160) + (t.length > 160 ? '…' : '');
 for (const s of sets) {
-  out.push('', `## ${named[s.file]}: facts read that the gold set does not list (${s.wrong.length})`, '');
+  out.push('', `## ${s.name}: facts read that the gold set does not list (${s.wrong.length})`, '');
   for (const w of s.wrong) out.push(`- ${w.id}: \`${w.fact}\` (${quote(w.text)})`);
-  out.push('', `## ${named[s.file]}: required facts not read (${s.missed.length})`, '');
+  out.push('', `## ${s.name}: required facts not read (${s.missed.length})`, '');
   for (const m of s.missed) out.push(`- ${m.id}: \`${m.fact}\``);
 }
 // not process.exit: it would end before a pipe has taken the whole report

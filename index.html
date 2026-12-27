@@ -129,7 +129,7 @@ Norway produces oil. Bolivia is a producer of lithium. The production of wheat b
 <h2>How it works</h2>
 <div class="steps">
 <div><b>Stream</b><p>A source is read 64 KiB at a time and cut into parts at sentence ends, read on every thread. The facts held in memory are capped, however long the source.</p></div>
-<div><b>Read</b><p>Conforma links the words of each sentence by the Link Grammar project's English dictionary, fixed definitions written by people: nothing is learned or counted. Of the cheapest linkages those with the shortest links hold, and a fact is what all of them say. Its kind is the links and base forms on the way between two names: "was born in" is <code>be born in</code>. What a list shares is said of each of it. "It", "they", "he" or "she" is read as the one name it can stand for, in its sentence or the one before; when two fit alike, as none. What is denied, only possible or said of only some is marked. Once a text says what a short form stands for, it stands for that to the text's end.</p></div>
+<div><b>Read</b><p>Conforma links the words of each sentence by the Link Grammar project's English dictionary, fixed definitions written by people: nothing is learned from the text or counted in it. Of the cheapest linkages those with the shortest links hold, and a fact is what all of them say. A phrase that could belong to the verb or to the noun before it goes to the one it fits: "ate the cake with a fork" to the eating, "ate the cake with cherries" to the cake. Its kind is the links and base forms on the way between two names: "was born in" is <code>be born in</code>. What a list shares is said of each of it. "It", "they", "he" or "she" is read as the one name it can stand for, in its sentence or the one before; when two fit alike, as none. What is denied, only possible or said of only some is marked. Once a text says what a short form stands for, it stands for that to the text's end.</p></div>
 <div><b>Keep</b><p>A program holds names, the facts between them, and where each text that says one says it first: the source's SHA-1 and the byte offset of the sentence. A fact a text says again is the fact already held.</p></div>
 <div><b>Write</b><p>One file per branch in Conforma's binary format, with no limit on its size: it is as small as its facts make it.</p></div>
 <div><b>Ask</b><p>The first question puts the whole program in the space, where it stays. Names, kinds of link, suffixes, figures and dates are its entries, and every fact is an edge, found from any side. A program of more than 524,288 facts is asked part by part, with the same answers.</p></div>
@@ -152,23 +152,24 @@ Norway produces oil. Bolivia is a producer of lithium. The production of wheat b
 <h2>Measured</h2>
 <div class="two">
 <div><h3>Time, memory and size</h3>
-<p>Release 8.1.0, the native build on 4 processors, on FineWeb-Edu (sample-10BT from its first document).</p>
+<p>Release 8.2.0, the native build on 4 processors, on FineWeb-Edu (sample-10BT from its first document).</p>
 <div class="tw"><table><thead><tr><th>Text</th><th class="n">2,021,245 bytes</th><th class="n">10,700,241 bytes</th></tr></thead><tbody>
-<tr><td>Read and written in</td><td class="n">16.0 and 16.4 s</td><td class="n">89.6 s</td></tr>
-<tr><td>Peak memory</td><td class="n">597 MiB</td><td class="n">761 MiB</td></tr>
-<tr><td>Program file</td><td class="n">622,252 bytes</td><td class="n">3,115,046 bytes</td></tr>
-<tr><td>Of the text</td><td class="n">1/3.2</td><td class="n">1/3.4</td></tr>
-<tr><td>Facts</td><td class="n">55,360</td><td class="n">294,573</td></tr>
-<tr><td>Names</td><td class="n">29,418</td><td class="n">125,173</td></tr>
+<tr><td>Read and written in</td><td class="n">18.1 to 22.8 s</td><td class="n">114.0 s</td></tr>
+<tr><td>Peak memory</td><td class="n">597 MiB</td><td class="n">807 MiB</td></tr>
+<tr><td>Program file</td><td class="n">584,093 bytes</td><td class="n">2,902,917 bytes</td></tr>
+<tr><td>Of the text</td><td class="n">1/3.5</td><td class="n">1/3.7</td></tr>
+<tr><td>Facts</td><td class="n">50,731</td><td class="n">269,590</td></tr>
+<tr><td>Names</td><td class="n">29,009</td><td class="n">123,406</td></tr>
 </tbody></table></div>
-<p class="sub">At these rates 50 GB would take about five days; it has not been run. <code>meaning serve</code> puts the 10.7 MB program in the space in 5.4 to 6.0 s, holds it in 399 to 404 MiB, and answers in 0.3 to 29 ms, the first <code>findings</code> in 0.8 s; a command that answers one question takes 0.7 to 1.3 s. The executable is 4.4 MB. This page's engine runs on one thread: it read 1,000,000 bytes in 33 s, and holds at most 1,048,576 facts.</p></div>
+<p class="sub">At these rates 50 GB would take about six days; it has not been run. <code>meaning serve</code> puts the 10.7 MB program in the space in 5.7 to 6.1 s, holds it in 381 to 387 MiB, and answers in 0.3 to 24 ms, the first <code>findings</code> in 0.8 to 0.9 s; a command that answers one question takes 0.7 to 1.3 s. The executable is 4.5 MB. This page's engine runs on one thread: it read 1,000,000 bytes in 34 s, and holds at most 1,048,576 facts.</p></div>
 <div><h3>Quality</h3>
-<p>Every release passes a gate: two sets of FineWeb-Edu sentences annotated with the facts they state, and 134 checks of what must and must not follow.</p>
+<p>Every release passes a gate: three sets of FineWeb-Edu sentences annotated with the facts they state, and 140 checks of what must and must not follow.</p>
 <div class="tw"><table><thead><tr><th>Set</th><th class="n">Sentences</th><th class="n">Precision</th><th class="n">Recall</th></tr></thead><tbody>
-<tr><td>Held out: drawn at random, never used to make a fix</td><td class="n">150</td><td class="n">64.0% (350 of 547)</td><td class="n">71.5% (108 of 151)</td></tr>
-<tr><td>Development: its gold lists only some of the facts</td><td class="n">580</td><td class="n">49.5% (1,197 of 2,417)</td><td class="n">82.3% (455 of 553)</td></tr>
+<tr><td>Held out: drawn at random, never used to make a fix</td><td class="n">150</td><td class="n">68.2% (331 of 485)</td><td class="n">70.9% (107 of 151)</td></tr>
+<tr><td>In whole documents of 449 to 641 KB, drawn at random</td><td class="n">117</td><td class="n">67.4% (205 of 304)</td><td class="n">62.2% (46 of 74)</td></tr>
+<tr><td>Development: its gold lists only some of the facts</td><td class="n">580</td><td class="n">51.8% (1,158 of 2,234)</td><td class="n">82.3% (455 of 553)</td></tr>
 </tbody></table></div>
-<p class="sub">So of ordinary sentences seven in ten facts are found, and more than one fact read in three is wrong. Of what <b>Ask</b> gives as what a thing is, 40 of 45 answers drawn at random were right (6.9.0). What follows in turn is taken from one text at a time, as a word can mean another thing in the next: of 50 such answers drawn at random 24 were right. Of 50 that hold only if a word means the same in two texts 8 were, so they are told apart, that word in brackets.</p></div>
+<p class="sub">So of ordinary sentences seven in ten facts are found, in long documents six in ten, and nearly one fact read in three is wrong. Of what <b>Ask</b> gives as what a thing is, 40 of 45 answers drawn at random were right (6.9.0). What follows in turn is taken from one text at a time, as a word can mean another thing in the next: of 50 such answers drawn at random 24 were right. Of 50 that hold only if a word means the same in two texts 8 were, so they are told apart, that word in brackets.</p></div>
 </div>
 </div></section>
 

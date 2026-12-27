@@ -1,14 +1,16 @@
-// Makes the grammar file (src/engine/grammar.conforma): compile ROOT LANGUAGE OUT. ROOT holds the dictionary's directory
-// LANGUAGE (4.0.dict, 4.0.affix, 4.0.regex, 4.0.dialect, 4.0.knowledge and words/); OUT receives the file. The dictionary is
-// amended (`amended`; grammar/README.md), compiled, put in its space (std:links, links_space), and the parser's tables are
-// read back from the space, so that a program that reads needs neither the dictionary's text nor its space.
+// Makes the grammar file (src/engine/grammar.conforma): compile ROOT LANGUAGE WORDNET PHRASES OUT. ROOT holds the dictionary's
+// directory LANGUAGE (4.0.dict, 4.0.affix, 4.0.regex, 4.0.dialect, 4.0.knowledge and words/), WORDNET WordNet's database files, and
+// PHRASES is phrases.txt, which types.conforma turns into what each word says; OUT receives the file. The dictionary is amended
+// (`amended`; grammar/README.md), compiled, put in its space (std:links, links_space), and the parser's tables are read back from
+// the space, so that a program that reads needs neither the dictionary's text nor its space.
 
 import "std:list" as list;
 import "std:links";
 import "std:text";
 import "../src/engine/grammar.conforma";
+import "types.conforma";
 
-def whole(path: String) -> Result<String, String> with io {
+def whole(path: String) -> Result<Bytes, String> with io {
   let f = try open(path);
   var all: Bytes = [];
   while (true) {
@@ -21,7 +23,7 @@ def whole(path: String) -> Result<String, String> with io {
     }
   }
   try close(f);
-  return Ok(text(all));
+  return Ok(all);
 }
 
 // `from`, which stands `times` times in `s`, written as `to`. A dictionary where it stands another number of times is not the
@@ -510,8 +512,8 @@ def amended_forms(forms: String) -> Result<String, String> {
 }
 
 def compile(args: List<String>) -> Result<Unit, String> with io, actor_io {
-  if (len(args) != 3) {
-    return Err("compile ROOT LANGUAGE OUT");
+  if (len(args) != 5) {
+    return Err("compile ROOT LANGUAGE WORDNET PHRASES OUT");
   }
   let root = args[0];
   let language = args[1];
@@ -519,21 +521,24 @@ def compile(args: List<String>) -> Result<Unit, String> with io, actor_io {
   for name in ["4.0.dict", "4.0.affix", "4.0.regex", "4.0.dialect", "4.0.knowledge"] {
     let path = root + "/" + language + "/" + name;
     if (file_exists(path)) {
-      files[language + "/" + name] = try whole(path);
+      files[language + "/" + name] = text(try whole(path));
     }
   }
   files[language + "/4.0.dict"] = try amended(files[language + "/4.0.dict"]);
   files[language + "/4.0.regex"] = try amended_forms(files[language + "/4.0.regex"]);
   for name in try list_dir(root + "/" + language + "/words") {
-    files[language + "/words/" + name] = amended_words(name, try whole(root + "/" + language + "/words/" + name));
+    files[language + "/words/" + name] = amended_words(name, text(try whole(root + "/" + language + "/words/" + name)));
   }
   let plural = plurals(files, language);
   files[language + "/4.0.dict"] = files[language + "/4.0.dict"] + "\n" + plural + ":\n  [<generic-plural-id>]0.5;\n";
   let links = try links_compile(files, language);
   try links_load(language, links);
   try links_space(language);
-  let file = written_grammar(links, try links_reader(language));
-  let out = try create(args[2]);
+  let net = wordnet(try whole(args[2] + "/data.noun"), try whole(args[2] + "/index.noun"), try whole(args[2] + "/data.verb"),
+                    try whole(args[2] + "/index.verb"));
+  let told = try phrases(text(try whole(args[3])), net);
+  let file = written_grammar(links, try links_reader(language), told);
+  let out = try create(args[4]);
   try write(out, file);
   try close(out);
   print("grammar: " + str(len(file)) + " bytes from " + str(len(files)) + " files");
