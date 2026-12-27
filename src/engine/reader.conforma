@@ -199,11 +199,13 @@ struct Sent {
   means: Map<Int, Who>,
 }
 
-// Whether the word right before `word` is a participle or an adjective that something is said by: "are associated", "is bad".
+// Whether the word right before `word` is a participle or an adjective that something is said by, "are associated", "is bad", or the verb
+// of a relative clause: "coins and statues that came from Rome".
 def follows(links: List<Link>, word: Int) -> Bool {
   for l in links {
     if (l.right == word - 1 && (starts_with(l.label, "Pv") || starts_with(l.label, "Pa") || starts_with(l.label, "Pg") ||
-                                          starts_with(l.label, "PP") || starts_with(l.label, "Mv") || starts_with(l.label, "Mg"))) {
+                                          starts_with(l.label, "PP") || starts_with(l.label, "Mv") || starts_with(l.label, "Mg") ||
+                                          link_type(l.label) == "B")) {
       return true;
     }
   }
@@ -245,7 +247,7 @@ def hung(links: List<Link>) -> List<Link> {
       }
     }
   }
-  // what comes right after a participle or an adjective is said of it: "birds that are associated with water"
+  // what comes right after one of these is said of it: "birds that are associated with water"
   for i in 0 .. len(out) {
     let word = out[i].right;
     if (gone[i] || !(starts_with(out[i].label, "Mp") || starts_with(out[i].label, "MVp")) || !follows(links, word)) {
@@ -254,6 +256,16 @@ def hung(links: List<Link>) -> List<Link> {
     var first = true;
     for k in 0 .. i {
       first = first && (gone[k] || out[k].right != word || out[k].left != word - 1 || !starts_with(out[k].label, "MVp"));
+    }
+    // the phrase hung from the "and" of a list, over a relative clause that says of the whole list too: "coins and statues that came from"
+    for k in 0 .. len(out) {
+      if (link_type(out[k].label) == "SJ" && out[k].left == links[i].left && starts_with(out[k].label, "SJr")) {
+        for j in 0 .. len(out) {
+          if (out[j].left == out[k].right && out[j].right < word && list.contains(["R", "B"], link_type(out[j].label))) {
+            out[j].left = links[i].left;
+          }
+        }
+      }
     }
     if (first) {
       out[i].left = word - 1;

@@ -423,10 +423,13 @@ def amended(dict: String) -> Result<String, String> {
   s = try written_in(s, "\nAB.y A.B..y ", "\n\n", "    AN+ or\n", "    [AN+] or\n", 1);
   // "..., said John Brown": "said" says of no one what they are like
   s = try written_in(s, "\nsaid.v-d:", ";", "  <verb-adj> or\n", "  [[A+]] or\n", 1);
+  // "The film shows John Brown, author of the book." has no comma after the role, which has a phrase then
+  s = try written(s, "\n/en/words/words.n.t:\n  <noun-modifiers> & {@M+}\n    & (BIt- or (Xd- & Xc+  & MX-) or Ou- or TI-);",
+                  "\n/en/words/words.n.t:\n  (<noun-modifiers> & {@M+} & (BIt- or (Xd- & Xc+ & MX-) or Ou- or TI-)) or [<noun-modifiers> & @M+ & Xd- & MX-]0.2;", 1);
   // "Regarding" and "concerning" say what something is about: "a dispute regarding the role of trade"
   s = try written(s, " regarding.g viewing.g", " viewing.g", 1);
   s = try written(s, " regarding.v viewing.v", " viewing.v", 1);
-  s = s + "\nregarding.r concerning.r:\n  (J+ or Mgp+) & (Mp- or MVp- or Pp- or (Xd- & Xc+ & ([MX*x-]0.1 or MVx-)) or [({Xc+ & {Xd-}} & dCO+)]);\n";
+  s = s + "\nregarding.r concerning.r:\n  (J+ or Mgp+) & ([Mp-]-0.05 or MVp- or Pp- or (Xd- & Xc+ & ([MX*x-]0.1 or MVx-)) or [({Xc+ & {Xd-}} & dCO+)]);\n";
   // Words that say together how things stand to each other are one preposition: "consider the family in terms of its use"; and "in order
   // to" is a "to" that says what for
   s = s + "\n" + join(TOGETHER, " ") +
