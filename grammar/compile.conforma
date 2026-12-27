@@ -193,11 +193,17 @@ def plain(dict: String) -> String {
   return join(out, ";\n");
 }
 
+// The verbs whose past form is the plain one, which tells no time: "can read and write", "read and wrote".
+const OF_ANY_TIME: List<String> = [
+  "bet", "burst", "cast", "cost", "cut", "fit", "hit", "hurt", "let", "put", "quit", "read", "rid", "set", "shut", "split", "spread",
+];
+
 // The definitions of the verbs with the time each form tells in the links that join two of them: "makes" (s), "made" (d).
 def timed(dict: String) -> String {
   var out: List<String> = [];
   for x in split(dict, ";\n") {
-    let past = len(split(x, "<verb-sp>")) + len(split(x, "<verb-sp,pp>")) > 2;
+    let past = len(split(x, "<verb-sp>")) + len(split(x, "<verb-sp,pp>")) > 2 &&
+               !list.any(OF_ANY_TIME, fn(w: String) => find_text(x, "\n" + w + ".v-d") != None || find_text(x, " " + w + ".v-d") != None);
     let time = match (past) { true => "d", false => match (find_text(x, "<verb-s>")) { Some(i) => "s", None => "", }, };
     out.append(match (time) {
       "" => x,
@@ -209,9 +215,16 @@ def timed(dict: String) -> String {
   return join(out, ";\n");
 }
 
-// Two verbs joined that share a subject (`x`: how, as the link's name says it), both of one time before they are of two.
-def of_a_time(x: String) -> String {
-  return "((hVJl" + x + "d- & hVJr" + x + "d+) or (hVJl" + x + "s- & hVJr" + x + "s+) or [hVJl" + x + "- & hVJr" + x + "+]0.25)";
+// Two verbs joined that share a subject (`x`: how, as the link's name says it), both of one time before they are of two: past (d), or
+// the plain form (p) of a plural's and the "-s" (s) of a singular's. `mid`: what stands between the two; `also`: what goes with each.
+def of_a_time(x: String, mid: String, also: String) -> String {
+  let own = slice(x, 0, 1);
+  var out = "";
+  for t in ["d", own, ""] {
+    let one = "hVJl" + x + t + "- & " + mid + "hVJr" + x + t + "+" + match (also) { "" => "", _ => " & " + also + x + t + "-", };
+    out += match (t) { "" => "[" + one + "]0.25", _ => "(" + one + ") or ", };
+  }
+  return "(" + out + ")";
 }
 
 // The English dictionary (4.0.dict) amended: what its definitions leave open or cost the wrong way about, each with a
@@ -412,8 +425,8 @@ def amended(dict: String) -> Result<String, String> {
   // A joined verb that may do something to a thing seldom has none: "The skin was removed and examined in a laboratory" says what
   // was done to the skin twice, and not that the skin examined
   s = replace(s, "]0.2 or ())", "]0.2 or [()]0.4)");
-  var of_time = "<verb-and-pl-i->: {@E-} & dVJrpi-;\n<verb-and-pl-i+>: {@E-} & dVJlpi+;\n" +
-    "<verb-and-pl-t>: ({@E-} & dVJrpt-) or ({@E-} & dVJlpt+);\n";
+  var of_time = "<verb-and-pl-i->: {@E-} & dVJrpip-;\n<verb-and-pl-i+>: {@E-} & dVJlpip+;\n" +
+    "<verb-and-pl-t>: ({@E-} & dVJrptp-) or ({@E-} & dVJlptp+);\n";
   for t in ["s", "d"] {
     let n = match (t) { "s" => "s", _ => "*", };
     of_time += "<verb-and-s" + t + "-i->: {@E-} & {Ift-} & dVJr" + n + "i" + t + "-;\n<verb-and-s" + t + "-i+>: {@E-} & dVJl" + n + "i" + t + "+;\n" +
@@ -423,7 +436,7 @@ def amended(dict: String) -> Result<String, String> {
   // Of the verbs that need nothing after them, "be" and those before another verb none shares an object: "was aware of its use and made
   // the first" is not aware the first
   for two in [["<verb-and-s->: {@E-} & dVJrs-;", "<verb-and-s->: {@E-} & dVJrsi-;"], ["<verb-and-s+>: {@E-} & dVJls+;", "<verb-and-s+>: {@E-} & dVJlsi+;"],
-              ["<verb-and-pl->: {@E-} & dVJrp-;", "<verb-and-pl->: {@E-} & dVJrpi-;"], ["<verb-and-pl+>: {@E-} & dVJlp+;", "<verb-and-pl+>: {@E-} & dVJlpi+;"],
+              ["<verb-and-pl->: {@E-} & dVJrp-;", "<verb-and-pl->: {@E-} & dVJrpip-;"], ["<verb-and-pl+>: {@E-} & dVJlp+;", "<verb-and-pl+>: {@E-} & dVJlpip+;"],
               ["<verb-and-sp->: {@E-} & dVJr-;", "<verb-and-sp->: {@E-} & dVJr*i-;"], ["<verb-and-sp+>: {@E-} & dVJl+;", "<verb-and-sp+>: {@E-} & dVJl*i+;"]] {
     s = try written(s, two[0], two[1], 1);
   }
@@ -434,22 +447,24 @@ def amended(dict: String) -> Result<String, String> {
                        "    ((O+ & {@MV+} & S" + n + "- & <verb-wall>) or\n    (O+ & {@MV+} & RS- & B" + n + "-) or\n    (O+ & [I-]0.2 & {@MV+} & <verb-wall>) or\n" +
                        "    ({@MV+} & S" + n + "- & <verb-wall> & B- & {B+}) or\n    ([I-]0.2 & {@MV+} & <verb-wall> & B- & {B+})))", 1);
   }
-  s = try written_in(s, "\n<verb-conjunction>:\n", ";", "hVJlsi- & hVJrsi+", of_a_time("si"), 1);
-  s = try written_in(s, "\n<verb-conjunction>:\n", ";", "hVJlst- & hVJrst+", of_a_time("st"), 1);
+  s = try written_in(s, "\n<verb-conjunction>:\n", ";", "hVJlsi- & hVJrsi+", of_a_time("si", "", ""), 1);
+  s = try written_in(s, "\n<verb-conjunction>:\n", ";", "hVJlst- & hVJrst+", of_a_time("st", "", ""), 1);
+  s = try written_in(s, "\n<verb-conjunction>:\n", ";", "({[Xd-]1.5} & hVJlpi- & {N+} & {TO+} & hVJrpi+)", "({[Xd-]1.5} & " + of_a_time("pi", "{N+} & {TO+} & ", "") + ")", 1);
+  s = try written_in(s, "\n<verb-conjunction>:\n", ";", "hVJlpt- & hVJrpt+", of_a_time("pt", "", ""), 1);
   // A list of verbs ends in "and" or "or", as a list of nouns does, and then costs as little: "The oceans absorb heat, store carbon
   // and drive the weather". Each comma holds the verb before it and, by a link of its own (VL), the comma or the "and" after
   // it; the last takes the place of a verb in "A and B". Two verbs with a comma alone between them seldom share an object.
   let verbs = try part(s, "\n<verb-conjunction>:\n", ";");
-  let listed = replace(replace(replace(replace(replace(verbs, "<verb-conjunction>", "<verb-list>"), "({[Xd-]1.5} & hVJl", "(hVJl"),
+  let listed = replace(replace(replace(replace(replace(replace(verbs, "<verb-conjunction>", "<verb-list>"), "{[Xd-]1.5} & ", ""), "]0.25", "]0.6"),
                                        "({Xd-} & hVGl", "(hVGl"), "VJr", "VL"), "VGr", "VL");
   // Three things are a list of nouns before one of verbs: "They sell shoes, used cars, and frames"
   let later = replace(replace(listed, "& Sp- &", "& [Sp-]0.45 &"), "& Ss- &", "& [Ss-]0.45 &");
   let heads = "\n<verb-g-head>:\n  Pg- or Mg- or (Ss*g+ & <CLAUSE>) or [Xd- & (Xc+ or Xp+ or RW+) & ([MX*p-]0.15 or MVg-)]0.1;\n" +
     "<verb-v-head>: ([Pv-]-0.1 & {<verb-wall>}) or Mv-;\n";
-  let last = "\n<verb-list-end>:\n  {Xd-} & ((hVJlsi- & hVJrsi+ & dVLsi-) or (hVJlpi- & {N+} & {TO+} & hVJrpi+ & dVLpi-) or (hVJlst- & hVJrst+ & dVLst-) or\n" +
-    "  (hVJlpt- & hVJrpt+ & dVLpt-) or (hVJlh- & hVJrh+ & dVLh-) or (hVJlp- & hVJrp+ & dVLp-) or (hVJls- & hVJrs+ & dVLs-) or\n" +
+  let last = "\n<verb-list-end>:\n  {Xd-} & (" + of_a_time("si", "", "dVL") + " or " + of_a_time("pi", "{N+} & {TO+} & ", "dVL") + " or " +
+    of_a_time("st", "", "dVL") + " or\n  " + of_a_time("pt", "", "dVL") + " or (hVJlh- & hVJrh+ & dVLh-) or (hVJlp- & hVJrp+ & dVLp-) or (hVJls- & hVJrs+ & dVLs-) or\n" +
     "  (hVGlgi- & hVGrgi+ & dVLgi-) or (hVGlgt- & hVGrgt+ & dVLgt-) or (hVGlvi- & hVGrvi+ & dVLvi-));\n";
-  s = try written(s, "\nand.j-v or.j-v: <verb-conjunction>;", heads + later + last + "\nand.j-v or.j-v: <verb-conjunction> or <verb-list-end>;", 1);
+  s = try written(s, "\nand.j-v or.j-v: <verb-conjunction>;", heads + later + replace(last, "]0.25", "]0.6") + "\nand.j-v or.j-v: <verb-conjunction> or <verb-list-end>;", 1);
   s = try written_in(s, "\n\",.j\":", "\n\",.v\":", "+ & dSJl+)", "+ & dSJl+)\n  or <verb-list>", 1);
   let but = "  or ({Xd-} & hVGlgi- & hVGrgi+ & <verb-g-head>)\n  or ({Xd-} & hVGlvi- & hVGrvi+ & <verb-v-head>)";
   s = try written_in(s, "\nbut.j-v:\n", "\n\n", ";", "\n" + but + ";", 1);
@@ -512,6 +527,8 @@ def amended(dict: String) -> Result<String, String> {
   // "A" that starts a sentence is seldom a letter's name: "A circumscribed melanosis appearing in body folds"
   s = try written(s, "\nA.n B.n C.n ", "\nA.n: [[<noun-main-s> or <noun-and-s>]];\nB.n C.n ", 1);
   // A heading may be a noun and what hangs from it: "A look at old gardens", "Fossils from Kenya"
+  s = try written_in(s, "\nand.j-n 'n':", ";", "    or Wa-\n", "    or [Wa-]0.3\n", 3);
+  s = try written_in(s, "\nor.j-n:", ";", "    or Wa-\n", "    or [Wa-]0.3\n", 2);
   s = replace(s, "or ({Dmc-} & Wa-)", "or ({Dmc-} & Wa-) or ({Dmc-} & [Wa-]0.8 & @M+ & {@MXp+})");
   s = replace(s, "or ({Dmu-} & Wa-)", "or ({Dmu-} & Wa-) or ({Dmu-} & [Wa-]0.8 & @M+ & {@MXs+})");
   s = replace(s, "or ({Ds-} & [Wa-]0.02 & {Mf+})", "or ({Ds-} & [Wa-]0.02 & {Mf+}) or ({Ds-} & [Wa-]0.8 & @M+ & {@MXs+})");
