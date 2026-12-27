@@ -317,6 +317,72 @@ def of_last(links: List<Link>) -> List<Link> {
   return out;
 }
 
+// The links of a sentence, with who does it and when said of both of two joined participles where the dictionary hangs it from the
+// last: "was reviewed and rejected by the board", "was built and opened in 1950". Of the first only where nothing else follows it.
+def of_both(links: List<Link>, words: List<LinkedWord>) -> List<Link> {
+  var out = links;
+  for l in links {
+    let w = l.right;
+    if (!starts_with(l.label, "MV") || !(lower(words[w].form) == "by" || list.any(links, fn(k: Link) => k.left == w && list.contains(["IN", "ON"], link_type(k.label))))) {
+      continue;
+    }
+    for c in links {
+      if (c.right != l.left || !starts_with(c.label, "VGrv")) {
+        continue;
+      }
+      for f in links {
+        if (f.right == c.left && starts_with(f.label, "VGlv") && list.all(links, fn(k: Link) => k.left != f.left || k.right == c.left)) {
+          var too = l;
+          too.left = f.left;
+          out.append(too);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+// What someone has in doing something, "had trouble finding it", and by it does that.
+const HAD_IN_DOING: List<String> = ["difficulty", "difficulties", "fun", "luck", "problem", "problems", "success", "trouble"];
+
+// The links of a sentence, with what someone spends time or money doing said of the one who spends it: "women spend time cooking meals",
+// "spent an hour of the day reading". The dictionary has the time cook.
+def spent(links: List<Link>, words: List<LinkedWord>) -> List<Link> {
+  var out = links;
+  for i in 0 .. len(links) {
+    if (!starts_with(links[i].label, "Mg") || starts_with(links[i].label, "Mgp")) {
+      continue;
+    }
+    // up from the noun before it to the verb that has it for its object, over "of", a place and a list
+    var n = links[i].left;
+    var verb = -1;
+    for step in 0 .. 6 {
+      var next = -1;
+      for l in links {
+        if (l.right == n && l.left < n && list.contains(["J", "M", "O", "SJ"], link_type(l.label))) {
+          next = l.left;
+          if (link_type(l.label) == "O") {
+            verb = l.left;
+          }
+        }
+      }
+      if (next < 0 || verb >= 0) {
+        break;
+      }
+      n = next;
+    }
+    if (verb < 0) {
+      continue;
+    }
+    let base = verb_base(lower(words[verb].form));
+    if (list.contains(["spend", "waste"], base) || (base == "have" && list.contains(HAD_IN_DOING, lower(words[n].form)))) {
+      out[i].left = verb;
+      out[i].label = "MVg";
+    }
+  }
+  return out;
+}
+
 // The letters a link's label begins with: its type.
 def link_type(label: String) -> String {
   let b = bytes(label);
@@ -492,6 +558,15 @@ def is_quality(w: LinkedWord) -> Bool {
   return list.any(w.entries, fn(e: String) => class_of(w.form, e) == ADJ);
 }
 
+def is_quality_word(w: String) -> Bool {
+  return match (links_entries(G, w)) { Ok(es) => list.any(es, fn(e: String) => class_of(w, e) == ADJ), Err(_) => false, };
+}
+
+// Whether a word is written with a capital only because it opens the sentence: "Fire and police departments".
+def opens(words: List<LinkedWord>, x: Int) -> Bool {
+  return x == 1 && listed(lower(words[x].form)) && !list.any(words[x].entries, fn(e: String) => is_capital(e));
+}
+
 // Whether an adjective says of what kind a thing is, as a noun before it does: "microbial species", not "small species".
 def is_of_kind(w: String) -> Bool {
   return list.any(["al", "ic", "an", "ar", "ary", "ine", "ous"], fn(e: String) => ends_with(w, e));
@@ -573,12 +648,12 @@ def headed(told: Phrasing, links: List<Link>, words: List<LinkedWord>) -> List<L
         // what is said of the first word alone makes it a thing of its own: "risk of floods and storm damage"
         shares = shares && !(l.left == x && l.right < j && !list.contains(["SJ", "X"], u));
       }
-      let noun = noun_class(w) && !is_guess(words[x]) && !is_capital(words[x].form) && singular(w) == w && x + 1 < len(words);
+      let noun = noun_class(w) && !is_guess(words[x]) && (!is_capital(words[x].form) || opens(words, x)) && singular(w) == w && x + 1 < len(words);
       let as = Listed(is_counted(words[x]) && !determined, own, several);
       let m = singular(lower(words[middle].form));
       let h = singular(lower(words[head].form));
       whole = whole && !is_mass_noun(words[x]);
-      if (is_quality(words[x]) && !noun_class(w) && !own && !determined) {
+      if ((is_quality(words[x]) || (opens(words, x) && is_quality_word(w))) && !noun_class(w) && !own && !determined) {
         // a quality is no item by itself: "respiratory or heart failure"
       } else if (by == "A") {
         // before a quality only what is one thing, or a quality as well: "plant and microbial species", "primary and secondary goods"
@@ -680,10 +755,162 @@ def titled(told: Phrasing, read: Linkage) -> Linkage {
   return s;
 }
 
+// What the bodies, papers and offices are whose names say their field after "of" or "for", so that a list there is part of the name:
+// "Department of Health and Human Services", "Centers for Disease Control and Prevention".
+const OF_A_FIELD: List<String> = [
+  "academy", "administration", "agency", "archives", "association", "board", "bureau", "center", "centers", "centre", "centres",
+  "college", "commission", "committee", "conference", "council", "department", "directorate", "division", "faculty", "federation",
+  "foundation", "institute", "institutes", "institution", "journal", "laboratory", "ministry", "office", "organisation",
+  "organization", "school", "secretariat", "society", "union", "minister", "secretary", "bachelor", "master", "doctor",
+];
+
+// And those whose names say a place or anything else there, one alone.
+const OF_A_PLACE: List<String> = ["bank", "church", "corps", "gallery", "house", "league", "library", "museum", "republic", "royal", "university"];
+
+// Whether a word is all capitals: "NASA".
+def is_letters(w: String) -> Bool {
+  return len(w) > 1 && upper(w) == w;
+}
+
+// Whether a word is a given name and nothing else: "John", not "Art".
+def is_first_name(w: LinkedWord) -> Bool {
+  return is_given(w) && !noun_class(lower(w.form));
+}
+
+// The last word of the run of capitals from word `y` on that can be the rest of a name, `y - 1` where there is none. `held`: by a
+// person, whose name is none of it, "State" in "Secretary of State John Kerry".
+def capitals(words: List<LinkedWord>, y: Int, held: Bool) -> Int {
+  var e = y;
+  while (e < len(words) - 1 && is_capital(words[e].form) && !(held && is_first_name(words[e])) && month_number(words[e].form) == 0) {
+    e += 1;
+  }
+  return e - 1;
+}
+
+// Whether words `y` to `e` say a field: a noun of the dictionary that is no body itself and no short form, "Prevention".
+def is_field(words: List<LinkedWord>, y: Int, e: Int) -> Bool {
+  let w = lower(words[e].form);
+  return e >= y && noun_class(w) && !is_letters(words[e].form) && !list.contains(OF_A_FIELD, w) && !list.contains(OF_A_PLACE, w);
+}
+
+// The last word of the name of a body that word `x` begins to say what it is of: "Technology" for "Institute" in "Georgia Institute of
+// Technology in Atlanta"; -1 where it does not.
+def end_of_body(words: List<LinkedWord>, x: Int) -> Int {
+  let w = lower(words[x].form);
+  if (!is_capital(words[x].form) || !(list.contains(OF_A_FIELD, w) || list.contains(OF_A_PLACE, w)) || x + 2 >= len(words)) {
+    return -1;
+  }
+  let held = list.contains(["minister", "secretary"], w);
+  let by = words[x + 1].form;
+  if (by != "of" && by != "for") {
+    return -1;
+  }
+  let y = match (by == "for" && words[x + 2].form == "the") { true => x + 3, false => x + 2, };
+  var e = capitals(words, y, held);
+  if (e < y) {
+    return -1;
+  }
+  // "Center for the Study of Slavery", "University of Colorado School of Medicine"
+  while (e + 2 < len(words) && words[e + 1].form == "of" && capitals(words, e + 2, held) >= e + 2) {
+    e = capitals(words, e + 2, held);
+  }
+  // "Department of Health and Human Services", "Foundation for Education, Science and Community Development", "Lunar and Planetary
+  // Laboratory"
+  let cut = adjective_class(lower(words[e].form)) && !noun_class(lower(words[e].form));
+  if (cut || list.any(slice(words, x, e + 1), fn(b: LinkedWord) => list.contains(OF_A_FIELD, lower(b.form)))) {
+    var k = e;
+    while (k + 2 < len(words) && (cut || is_field(words, y, e) || words[e + 1].form == "&") &&
+           list.contains([",", "and", "&"], words[k + 1].form)) {
+      let and = match (words[k + 1].form == "," && words[k + 2].form == "and") { true => k + 2, false => k + 1, };
+      let to = capitals(words, and + 1, held);
+      if (!is_field(words, and + 1, to) && !(cut && to > and + 1)) {
+        break;
+      }
+      k = to;
+      if (words[and].form != ",") {
+        e = k;
+        break;
+      }
+    }
+  }
+  return e;
+}
+
+// The links of a sentence, with the name of a body as one name to its end: "the Georgia Institute of Technology", "the American Academy
+// of Arts and Sciences". The dictionary hangs what follows from its words one by one, and a list in it from the body.
+def bodied(read: Linkage) -> Linkage {
+  var s = read;
+  var x = 1;
+  while (x < len(s.words)) {
+    let e = end_of_body(s.words, x);
+    if (e < 0) {
+      x += 1;
+      continue;
+    }
+    // who holds an office may be named right after it: "Secretary of State John Kerry"
+    var who = -1;
+    if (list.contains(["Minister", "Secretary"], s.words[x].form) && is_first_name(s.words[e + 1])) {
+      for k in e + 1 .. len(s.words) {
+        if (!list.any(s.links, fn(l: Link) => l.left == k - 1 && l.right == k && link_type(l.label) == "G")) {
+          break;
+        }
+        who = k;
+      }
+      if (who < 0) {
+        x += 1;
+        continue;
+      }
+    }
+    // and the name may say of what kind something is: "the Centers for Disease Control list"
+    var of_this = -1;
+    for l in s.links {
+      if (l.left >= x && l.left <= e && l.right > e && list.contains(["A", "AN"], link_type(l.label))) {
+        of_this = l.right;
+      }
+    }
+    let head = match (who >= 0) { true => who, false => match (of_this >= 0) { true => of_this, false => x, }, };
+    var out: List<Link> = [];
+    for l in s.links {
+      var n = l;
+      let from = l.left > x && l.left <= e;
+      let to = l.right > x && l.right <= e;
+      if ((from || l.left == x) && (to || l.right == x)) {
+        continue;
+      }
+      let kind = link_type(l.label);
+      if ((from || l.left == x) && l.right == of_this && list.contains(["A", "AN"], kind)) {
+        n.left = x;
+        n.label = "AN";
+      } else if (from && kind == "NM") {
+        n.left = x;
+      } else if (from || (head != x && l.left == x)) {
+        n.left = head;
+      }
+      if (to || (head != x && l.right == x && !(list.contains(["G", "A", "AN"], kind) || (who >= 0 && list.contains(["D", "DD", "DG"], kind))))) {
+        n.right = head;
+      }
+      if (n.left < n.right && !list.any(out, fn(o: Link) => o.left == n.left && o.right == n.right && o.label == n.label)) {
+        out.append(n);
+      }
+    }
+    out.append(Link(x, x + 1, "MGt", 0, true));
+    out.append(Link(x + 1, e, "JG", 0, true));
+    for k in x + 2 .. e {
+      out.append(Link(k, k + 1, "G", 0, true));
+    }
+    if (who >= 0) {
+      out.append(Link(x, who, "GN", 0, true));
+    }
+    s.links = out;
+    x = e + 1;
+  }
+  return s;
+}
+
 def Sent.of(told: Phrasing, read: Linkage, means: Map<Int, Who>) -> Sent {
   // the two ways to write an apostrophe are one: "dog’s", "aren’t"
-  var s = read;
-  s.links = headed(told, paired(two_worded(told, hung(of_last(read.links)), read.words), read.words), read.words);
+  var s = bodied(read);
+  s.links = headed(told, paired(two_worded(told, spent(hung(of_both(of_last(s.links), s.words)), s.words), s.words), s.words), s.words);
   s = titled(told, s);
   for i in 0 .. len(s.words) {
     s.words[i].form = replace(s.words[i].form, "’", "'");
@@ -1541,6 +1768,9 @@ def Sent.parts(t: Sent, i: Int, inout out: List<Int>) {
 def Sent.is_whole(t: Sent, l: Int) -> Bool {
   let w = t.s.links[l].right;
   var x = t.s.links[l].left;
+  if (t.sub[l] == "t") {
+    return true;
+  }
   if ((t.can[x] & NOUN) != 0 || !list.contains(["of", "for"], lower(t.form(w)))) {
     return false;
   }
@@ -3142,7 +3372,7 @@ def Sent.found(t: Sent) -> List<Read> {
           xs = t.doers_by(w);
         }
         ps = t.preds(v, Pred([], [u], [], lower(t.form(w)) == "without" || t.not_after_mark(v), false, []), 0);
-      } else if (u == "MV" && starts_with(s, "g") && t.is_ing(v) && !t.is_using(v)) {
+      } else if (u == "MV" && starts_with(s, "g") && (t.is_ing(v) || ends_with(lower(t.form(v)), "ing")) && !t.is_using(v)) {
         // "..., facilitating connections"
         xs = t.doers(match (v > 0 && list.any(t.lefts[v], fn(k: Int) => t.up[k] == "X" && starts_with(t.sub[k], "d"))) { true => t.back_up(w), false => w, }, []);
         ps = t.preds(v, Pred([], [u], [], false, false, []), 0);

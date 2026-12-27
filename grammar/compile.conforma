@@ -529,6 +529,15 @@ def amended(dict: String) -> Result<String, String> {
                   "  or <locative>\n  or [MVp- & B-]1.1", 1);
   s = try written(s, "or ((MVp+ or <to-verb>) & <prep-main-a>);", "or [(MVp+ or <to-verb>) & <prep-main-a>]0.7;", 1);
   s = try written_in(s, "\nbut.j-m and.j-m ", ";", "({Xd-} & hMJlp- & {EBb+} & hMJrp+ & <post-nom-p>)", "({Xd-} & hMJlp- & {EBy-} & {EBb+} & hMJrp+ & <post-nom-p>)", 1);
+  // "Both" and "not only" stand before two phrases as "either" does, and "not only" before two things after a preposition: "both in cities
+  // and in villages", "not only in Africa but also in Asia", "by not only farmers but also workers"
+  let pairs = try part(s, "\nbut.j-m and.j-m vs.j-m vs..j-m versus.j-m v.j-m v..j-m:\n", ";");
+  let others = replace(pairs, "but.j-m and.j-m vs.j-m", "vs.j-m");
+  s = try written(s, pairs, others + "\n\nand.j-m:\n" + replace(try part(pairs, "  ({Xd-} & hMJla-", ";"), "{EBb+}", "{XJa-} & {EBb+}") +
+                  "\n\nbut.j-m:\n" + replace(try part(pairs, "  ({Xd-} & hMJla-", ";"), "{EBb+}", "{XJb-} & {EBb+}"), 1);
+  s = try written(s, "\nnot_only: XJb+;", "\nnot_only not_just not_merely not_simply not_solely: XJb+;", 1);
+  s = try written(s, "(XJb- or EBy- or EBb+) & hSJr+) & Ou-);", "(XJb- or EBy- or EBb+) & hSJr+) & (Ou- or Ju-));", 1);
+  s = try written(s, "  {Xd-} & hSJl- & XJb- & hSJr+ & Ou-;", "  {Xd-} & hSJl- & XJb- & hSJr+ & (Ou- or Ju-);", 1);
   // "John Brown, MD, director of the fund": the degree is no part of what comes after it
   s = try written_in(s, "\nAB.y A.B..y ", "\n\n", "    AN+ or\n", "    [AN+] or\n", 1);
   // "..., said John Brown": "said" says of no one what they are like
