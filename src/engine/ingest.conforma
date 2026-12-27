@@ -14,7 +14,6 @@
 // what is said in one text need not go with what another says (Program.starts).
 
 import "std:hash";
-import "std:links";
 import "std:list";
 import "program.conforma";
 
@@ -212,7 +211,7 @@ struct Piece {
 }
 
 // The facts of each part of a text (packed: List<Read>), the parts read together (on every thread: `par_collect`).
-def facts_of(g: LinkReader, parts: List<String>) -> List<Bytes> {
+def facts_of(g: Grammared, parts: List<String>) -> List<Bytes> {
   return par_collect(parts, fn(s: String) -> Bytes => read_facts_packed(g, s));
 }
 
@@ -257,7 +256,7 @@ def Reading.add_facts(inout r: Reading, inout p: Program, facts: List<Bytes>, o:
 }
 
 // The parts cut so far, read with the grammar's reader and added to the program.
-def Reading.read_parts(inout r: Reading, inout p: Program, g: LinkReader, o: Options) -> Result<Unit, String> {
+def Reading.read_parts(inout r: Reading, inout p: Program, g: Grammared, o: Options) -> Result<Unit, String> {
   let facts = facts_of(g, r.parts);
   return r.add_facts(inout p, facts, o);
 }
@@ -301,7 +300,7 @@ def Reading.feed(inout r: Reading, data: Bytes, last: Bool, o: Options) -> Resul
 }
 
 // A piece of the source fed, and the parts read once there are `batch` of them.
-def Reading.feed_into(inout r: Reading, inout p: Program, g: LinkReader, data: Bytes, last: Bool,
+def Reading.feed_into(inout r: Reading, inout p: Program, g: Grammared, data: Bytes, last: Bool,
                       o: Options) -> Result<Unit, String> {
   try r.feed(data, last, o);
   if (len(r.parts) >= o.batch) {
@@ -319,7 +318,7 @@ def Reading.end(inout r: Reading, o: Options) -> Source {
 }
 
 // The source read to its end into the program: its last parts read and the source placed among the program's sources.
-def Reading.finish(inout r: Reading, inout p: Program, g: LinkReader, o: Options) -> Result<Source, String> {
+def Reading.finish(inout r: Reading, inout p: Program, g: Grammared, o: Options) -> Result<Source, String> {
   let src = r.end(o);
   try r.read_parts(inout p, g, o);
   p.place_source(r.source, src);
@@ -327,7 +326,7 @@ def Reading.finish(inout r: Reading, inout p: Program, g: LinkReader, o: Options
 }
 
 // A whole source in one string (a test): what it gives, as a program of its own.
-def read_text(g: LinkReader, source: String, o: Options) -> Result<Program, String> {
+def read_text(g: Grammared, source: String, o: Options) -> Result<Program, String> {
   var p = Program.empty();
   var r = Reading.start(0);
   try r.feed_into(inout p, g, bytes(source), true, o);
@@ -336,7 +335,7 @@ def read_text(g: LinkReader, source: String, o: Options) -> Result<Program, Stri
 }
 
 // A file (or the standard input, "-") read to its end into the program, 64 KiB at a time: the source it was.
-def read_file(inout p: Program, g: LinkReader, path: String, o: Options) -> Result<Source, String> with io {
+def read_file(inout p: Program, g: Grammared, path: String, o: Options) -> Result<Source, String> with io {
   var f = stdin();
   if (path != "-") {
     f = try open(path);

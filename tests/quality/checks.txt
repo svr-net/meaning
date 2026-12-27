@@ -929,3 +929,44 @@ $ find ? causes cholera
 + cholera not be caused by virus
 $ find virus causes cholera
 - stated
+
+# ---- which word a phrase belongs to
+== with-a-tool-is-of-the-doing
+The boy ate the cake with a fork.
+$ facts
++ some boy eat with fork
+- cake with fork
+
+== with-food-is-of-the-food
+The boy ate the cake with cherries.
+$ facts
++ cake with cherry
+- eat with cherry
+
+== a-noun-that-takes-the-preposition
+The team developed a vaccine against malaria. The law caused a reaction to taxes.
+$ facts
++ vaccine against malaria
++ reaction to tax
+- develop against malaria
+- cause to tax
+
+== a-verb-that-takes-the-preposition-beside-its-object
+The king added the province to the empire.
+$ facts
++ some king add to empire
+- province to empire
+
+== a-time-says-when-it-is-done
+Germany invaded Poland in 1939. The army attacked the town at night.
+$ facts
++ Germany invade in 1939
++ some army attack at night
+- Poland in 1939
+- town at night
+
+== where-nothing-tells-both-say-it
+The nurse found a bottle in the hospital.
+$ facts
++ bottle in hospital
++ some nurse find in hospital

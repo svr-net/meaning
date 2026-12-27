@@ -124,7 +124,7 @@ def lines_of(p: Program) -> List<String> {
 }
 
 // The facts a text gives, as lines, as the reader reads them: "<subject> [not ]<words> <object>" and their kinds' paths.
-def read_lines(g: LinkReader, text: String) -> Result<List<String>, String> {
+def read_lines(g: Grammared, text: String) -> Result<List<String>, String> {
   var out: List<String> = [];
   for r in try read_facts(g, text) {
     var line = end_name(r.s) + " | " + r.kind.path + " | ";
@@ -456,7 +456,7 @@ def entries_tagged(tag: String) -> List<String> with actor_io {
 }
 
 // The nouns a suffix makes of an adjective or of another noun.
-def check_stems(g: LinkReader) -> Result<Unit, String> with actor_io, approx_route {
+def check_stems(g: Grammared) -> Result<Unit, String> with actor_io, approx_route {
   let sorts_text = "The toxicity of mercury is known. Mercury is a metal. The length of the river is known. Rivers are waters. The awareness of patients is low. The hardness of steel is known. The leadership of the party resigned. Leaders lead people. Student leadership is a skill. A botanist met a colonist. Botany is a science. The colony is a town. Hospitality is a virtue. Hospitals treat patients. The battleship is a vessel. A battle is a fight. Women's hardship is a problem. The scarcity of water is a problem. Scarce water is a problem.";
   let sorts = program_of(try read_facts(g, sorts_text), sorts_text);
   let of_sorts = compile_program(sorts);
@@ -494,7 +494,7 @@ def check_stems(g: LinkReader) -> Result<Unit, String> with actor_io, approx_rou
 }
 
 // All that is said by one stem, by the verb or the adjective itself or by a noun made of it, in one sphere and found by one lookup.
-def check_one_stem(g: LinkReader) -> Result<Unit, String> with actor_io {
+def check_one_stem(g: Grammared) -> Result<Unit, String> with actor_io {
   let text = "Brazil produces oil. Oil is produced by Norway. Bolivia is a producer of oil. The production of oil is high. The production by farmers is low. Norway is a country. Cobalt is toxic to children. The toxicity of mercury is known. Mercury is a metal. Zinc is more toxic than tin. Peru does not produce oil. Peru is a producer of oil.";
   let p = program_of(try read_facts(g, text), text);
   let c = compile_program(p);
@@ -556,7 +556,7 @@ def check_one_stem(g: LinkReader) -> Result<Unit, String> with actor_io {
 }
 
 // What is said of only some of a kind says nothing of the kind.
-def check_some(g: LinkReader) -> Result<Unit, String> with actor_io {
+def check_some(g: Grammared) -> Result<Unit, String> with actor_io {
   let few = try read_lines(g, "Some cats and dogs eat fish. Not all birds eat fish. People who have diabetes need insulin. Most of the students passed the exam. " +
                               "A number of cows eat grass. In Finland there are many lakes. The town was built by some monks.");
   check("reader: what a verb says of some is marked so, each of a list too", contains(few, "cat | D S O | eat | fish") &&
@@ -591,7 +591,7 @@ def check_some(g: LinkReader) -> Result<Unit, String> with actor_io {
 }
 
 // What a list shares is said of each of it, and a pronoun is read as the one name it can stand for.
-def check_lists_and_pronouns(g: LinkReader) -> Result<Unit, String> with actor_io {
+def check_lists_and_pronouns(g: Grammared) -> Result<Unit, String> with actor_io {
   let did = try read_lines(g, "The kidneys filter blood, remove waste and control pressure.");
   check("reader: each of a list of verbs has the subject and its own object", contains(did, "kidney | D S O | filter | blood") &&
         contains(did, "kidney | D S O | remove | waste") && contains(did, "kidney | D S O | control | pressure") && len(did) == 3, str(did));
@@ -608,6 +608,31 @@ def check_lists_and_pronouns(g: LinkReader) -> Result<Unit, String> with actor_i
   check("reader: he is a man, and she is neither of two", contains(sorts, "Peter* | S O | sell | house") && len(sorts) == 4, str(sorts));
   let none = try read_lines(g, "The Romans built a wall. The Saxons destroyed it. Aspirin is a drug. It is raining in Paris.\n\nIt relieves pain.");
   check("reader: a pronoun of nothing, of what does not fit and of another paragraph is none", none == ["Romans* | S O | build | wall", "aspirin | S O | be | drug"], str(none));
+  return Ok();
+}
+
+// Which word a phrase belongs to, where the dictionary lets it hang from the verb and from the noun before it.
+def check_phrases(g: Grammared) -> Result<Unit, String> {
+  let cake = try read_lines(g, "The boy ate the cake with a fork. The girl ate the cake with cherries.");
+  check("reader: with a tool is of the doing, food with food of the food", contains(cake, "boy | D S MV J | eat with | fork") &&
+        contains(cake, "cake | M J | with | cherry") && len(cake) == 4, str(cake));
+  let lists = try read_lines(g, "The chef cut the bread with a sharp knife and a saw. She ate bread and cheese with butter.");
+  check("reader: a phrase of a list, and one that holds a list", contains(lists, "chef | D S MV J | cut with | sharp knife") &&
+        contains(lists, "chef | D S MV J | cut with | saw") && contains(lists, "bread | M J | with | butter") &&
+        contains(lists, "cheese | M J | with | butter") && !any(lists, fn(l: String) => contains_text(l, "eat with")) && len(lists) == 7, str(lists));
+  let listed = try read_lines(g, "The team developed a vaccine against malaria. The king added the province to the empire. The law caused a reaction to taxes.");
+  check("reader: the noun or the verb that takes the preposition, and a noun made of such a verb", contains(listed, "vaccine | M J | against | malaria") &&
+        contains(listed, "king | D S MV J | add to | empire") && contains(listed, "reaction | M J | to | tax") && len(listed) == 6, str(listed));
+  let when = try read_lines(g, "Germany invaded Poland in 1939. The army attacked the town at night. The writer finished the book in this way.");
+  check("reader: a time says when it is done, and a way how", contains(when, "Germany* | S MV IN | invade in | 1939") &&
+        contains(when, "army | D S MV J | attack at | night") && !any(when, fn(l: String) => contains_text(l, "| M ")), str(when));
+  let is = try read_lines(g, "Paris is the capital of France.");
+  check("reader: what a thing is said to be keeps its phrase, as the thing does", contains(is, "capital | M J | of | France*") &&
+        contains(is, "Paris* | S O M J | be capital of | France*"), str(is));
+  let open = try read_lines(g, "The nurse found a bottle in the hospital.");
+  check("reader: where nothing tells, both say it", contains(open, "bottle | M J | in | hospital") && contains(open, "nurse | D S MV J | find in | hospital"), str(open));
+  let old = Grammared(g.links, Phrasing.of(Phrases.none()));
+  check("reader: by a grammar file without definitions of phrases, both", len(try read_lines(old, "The boy ate the cake with a fork.")) == 3, "");
   return Ok();
 }
 
@@ -795,9 +820,10 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
         contains(ash, "ash | M J | in | Mongolia*") && lacks(ash, "layer | M J | in | Mongolia*") &&
         contains(ash, "exercise | D B O | cause | rapid breathing") && lacks(ash, "week | B O | cause | rapid breathing"), str(ash));
   let visits = try read_lines(g, "The nurse keeps a record of visits after lunch. The company moved the head of the office to Berlin. The museum shows a set of drawings in this way.");
-  check("reader: a preposition that one linkage joins to the verb and to the noun before it is said of both",
-        contains(visits, "nurse | D S MV J | keep after | lunch") && contains(visits, "visit | M J | after | lunch") &&
-        contains(visits, "company | D S MV J | move to | Berlin*") && contains(visits, "museum | D S MV J | show in | way") &&
+  check("reader: a preposition that one linkage joins to the verb and to the noun before it is said of the one that takes it",
+        contains(visits, "nurse | D S MV J | keep after | lunch") && lacks(visits, "visit | M J | after | lunch") &&
+        contains(visits, "company | D S MV J | move to | Berlin*") && lacks(visits, "office | M J | to | Berlin*") &&
+        contains(visits, "museum | D S MV J | show in | way") && lacks(visits, "drawing | M J | in | way") &&
         contains(visits, "record | M J | of | visit") && lacks(visits, "record | M J | after | lunch"), str(visits));
   let homes = try read_lines(g, "California was constructing only about 100,000 new homes per year.");
   check("reader: \"was\" before an \"-ing\" is its verb's", contains(homes, "California* | S P O | construct | new home"), str(homes));
@@ -927,6 +953,7 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
 
   try check_some(g);
   try check_lists_and_pronouns(g);
+  try check_phrases(g);
 
   // ---- a program read from a text
   let p0 = try read_text(g, WORLD, o);

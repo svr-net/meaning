@@ -5,6 +5,57 @@ report. These are kept as they were written with each release: the texts, sizes 
 
 ## Time, memory and size
 
+Release 8.1.0, the native executable, 4 processors, `ingest --rows`, with nothing else running:
+
+| Text | Read and written | Peak memory | Program bytes | Of the text | Facts kept | Names | Let go |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 2,021,245 bytes of FineWeb-Edu | 16.0 and 16.4 s (2 runs) | 597 MiB | 622,252 | 1/3.2 | 55,360 | 29,418 | 0 |
+| 10,700,241 bytes of FineWeb-Edu | 89.6 s (1 run) | 761 MiB | 3,115,046 | 1/3.4 | 294,573 | 125,173 | 0 |
+
+Both files are 8.0.0's, byte for byte. In turn on the same machine 8.0.0 read the 2 MB in 15.5 and 16.0 s and the 10.7 MB in 92.4 s, at 786 MiB.
+
+| | 8.1.0 | 8.0.0 |
+|---|---:|---:|
+| The executable, without the grammar | 4,452,368 bytes | 4,431,888 bytes |
+| Its start (`meaning version`, the median of 20, three times) | 3.8 to 3.9 ms | 3.8 to 4.0 ms |
+| The page's engine (WebAssembly), compressed | 1,317,381 bytes | 1,314,118 bytes |
+| The grammar | 3,192,533 bytes | 3,192,533 bytes |
+
+`meaning serve` holds the whole program in the space. On the 10.7 MB, each question 6 times, in 3 processes, both releases on the
+same program:
+
+| Question to `serve` | 8.1.0 | 8.0.0 |
+|---|---:|---:|
+| the program read and put in the space, before the first answer | 5.4 to 6.0 s | 5.8 to 6.0 s |
+| `ask dog`, `ask bacteria`, `ask city`, `ask leadership` | 2 to 29 ms | 2 to 29 ms |
+| `path dog animal`, `path cat animal` | 0.5 to 0.8 ms | 0.9 to 2.7 ms |
+| `impact water`, `impact bacteria`, `impact smoking` | 0.3 to 3 ms | 0.3 to 4 ms |
+| `find ? cause cancer`, `find bacteria cause ?`, `find ? is toxic`, `find ? produces oil` | 0.3 to 9 ms | 0.5 to 10 ms |
+| `findings`, and `findings` again | 762 to 900 ms, then under 1 ms | 793 to 860 ms, then under 1 ms |
+| Peak memory | 399 to 404 MiB | 392 to 394 MiB |
+
+300 paths between names drawn from that program took 0.5 ms in the median and 2.7 ms at most, with 8.0.0 2.0 and 13.7 ms. Each has as
+many facts as before; 165 go by other facts, as several ways are as short. For them the space holds 17,706 edges more, 329,970 in all.
+1,868 other questions of every kind have the answers they had.
+
+A question in a process of its own (`ask water`, `ask dog`, `ask leadership`, `path dog animal`, `impact water`, `find ? cause cancer`,
+`find ? is toxic`, `findings`) puts in only its part and takes 0.7 to 1.3 s and 129 to 145 MiB on that program (the median of 3 each;
+8.0.0 as long, at 131 to 165 MiB). So holding the program pays from about the eighth question on. 120 of those paths, each asked that
+way, are the ones the whole program gives; of 8.0.0 201 questions of every kind were compared so. `space`, which places all of it, took
+6.3 and 6.6 s and 436 MiB with 8.0.0. Merging a branch of the 2 MB into one of the 10.7 MB took 2.3 s with 8.0.0.
+
+In the page's engine (WebAssembly, one thread, under Node.js, two runs each) the first question to the 2 MB program took 1.6 and 1.7 s
+and to the 10.7 MB one 8.6 s, at 183 to 197 and 432 to 448 MiB (8.0.0, one run on the 10.7 MB: 8.6 s, 436 MiB), and the next ones 0.3 to
+35 ms, the first `findings` 0.6 s. A path (`path dog water`) took 3.6 ms there and 1.1 ms again, with 8.0.0 8.5 and 5.8 ms. A program
+made up to hold 524,288 facts, the most held whole, took 27 s and 728 MiB with 7.3.0; one of 550,832, asked part by part, 2.7 s for the
+first question and 12 to 77 ms for the next.
+
+On a program of 1,800,156 facts 6.0.0 took 3.4 to 4.0 s for `ask` and `path` at 492 to 728 MiB; 7.0.0 and later are not measured there.
+
+- **Speed:** 119 to 126 KB/s on the 4 processors; 8.0.0 measured 106 to 123 before, as the machine is shared. At those rates 50 GB would
+  take about five days. Not run beyond 11.8 MB: not verified. The page's engine (WebAssembly, one thread, under
+  Node.js) read 1,000,000 bytes in 33.2 s at 531 MiB (one run; 8.0.0 31.6 s at 527 MiB, on another day).
+
 Release 8.0.0, the native executable, 4 processors, `ingest --rows`, with nothing else running:
 
 | Text | Read and written | Peak memory | Program bytes | Of the text | Facts kept | Names | Let go |
@@ -649,6 +700,13 @@ gives a Promise (`meaning.gpu` is `true`), and the page awaits each. In Chromium
 gave the CPU's answer character for character. Not verified: a hardware GPU, and the time against the CPU.
 
 ## Quality
+
+Release 8.1.0 on the two sets; it reads as 8.0.0 does, and scores the same:
+
+| Set | Sentences | Precision | Recall |
+|---|---:|---:|---:|
+| Held out | 150 | 64.0% (350 of 547) | 71.5% (108 of 151) |
+| Development | 580 | 49.5% (1,197 of 2,417) | 82.3% (455 of 553) |
 
 Release 8.0.0 on the two sets; it reads as 7.6.0 does, and scores the same:
 

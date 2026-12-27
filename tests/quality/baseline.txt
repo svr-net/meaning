@@ -1,4 +1,4 @@
-fineweb precision 0.495
+fineweb precision 0.518
 fineweb recall 0.822
-heldout precision 0.639
-heldout recall 0.715
+heldout precision 0.682
+heldout recall 0.708

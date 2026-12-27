@@ -1,0 +1,288 @@
+# Which word a phrase belongs to: "ate the cake with a fork", "ate the cake with cherries".
+#
+# The dictionary lets a phrase hang from the noun before it (link M) and from the verb (link MV), and nothing in it tells which of
+# the two "with a fork" says something of. These definitions do, each written by hand: which words take a preposition, and what the
+# types of the words tell where no word is listed. The types are WordNet's (grammar/README.md): a noun is of a type, that lies in a
+# wider one, and so on. When the grammar is built, types.conforma puts them in a space, each type a sphere in the wider one, asks
+# there what each noun lies in, and writes what every word says (src/engine/grammar.conforma, Says).
+#
+# Asked in this order (src/engine/phrases.conforma); the first that answers decides, and where none does the phrase stays with both:
+#   empty    a noun that names nothing by itself, or a year, takes no phrase: the verb does
+#   how      the object says how the verb is done ("in this way"): the verb
+#   when     the object is a time after such a preposition ("in winter"), and the noun is not listed with it: the verb
+#   noun     the noun is listed with the preposition ("access to"), or is made of a verb that takes it by itself ("reaction to",
+#            "suffering from"): the noun
+#   verb     the verb is listed with it, as it takes it beside an object ("add the tree to"): the verb. One that takes it by itself
+#            ("share in", "react to") has no noun between
+#   pair     the type of the noun, or the kind of the verb, and the type of the object: "cake with cherries" is food with food, "cut
+#            with a saw" is a doing with a tool. The object is of a type by any of its senses, as the word beside it says which is
+#            meant: a cherry is a wood, a tree and a fruit, and beside a cake the fruit
+#   near     the noun lies in a type that takes the preposition, as a type does when a noun listed with it is of that type or lies
+#            right in it; the nearest is the smallest that does: the noun
+#   mostly   what the preposition goes with where nothing else tells ("like" with the noun, "through" with the verb)
+
+# verbs that take the preposition themselves; what is made of them (react: reaction, reacting) takes it too
+itself to: accede adapt adhere adjust allude amount apologize appeal aspire assent attend belong cater cling commit compare
+itself to: comport conform connect consent contribute convert correspond dedicate defer devote expose gravitate immigrate
+itself to: incline lead link listen matter migrate object pertain proceed react refer relate reply resort respond retaliate
+itself to: return revert speak subject submit subscribe succumb surrender swear switch testify transfer transit travel
+itself to: visit yield
+itself on: agree bank bet build center comment concentrate count decide depend draw dwell elaborate embark encroach
+itself on: experiment expound feed focus frown gamble harp hinge impact improve infringe insist intrude lean meditate
+itself on: operate pivot prevail prey reflect rely remark report rest rule settle speculate spy survive trample verge vote
+itself on: work write
+itself in: abound assist believe collaborate compete confide consist culminate deal delight differ end engage excel gain
+itself in: grow improve indulge inhere interfere invest join meddle originate partake participate persevere persist reside
+itself in: result revel rise share specialize succeed trade vary wallow
+itself for: account aim apologize apply argue ask beg bid call campaign care compensate compete dig fight fish forage grieve
+itself for: hope hunt lobby long look mourn negotiate opt pay plan plead pray prepare press provide push qualify quest reach
+itself for: register root run search settle shop stand strive substitute suffer testify thirst vie volunteer vote vouch wait
+itself for: watch wish work yearn
+itself with: agree align argue associate bargain battle collaborate collide combine communicate compete comply confer
+itself with: conflict conform connect consort consult contend converse cooperate coordinate cope correlate correspond deal
+itself with: debate differ disagree empathize experiment fight flirt grapple identify integrate interact interfere intermarry
+itself with: liaise link mate meddle meet merge mingle negotiate overlap partner quarrel reconcile speak sympathize talk
+itself with: tamper trade wrestle
+itself from: abstain arise benefit borrow date defect depart derive descend deviate differ digress disappear diverge emanate
+itself from: emerge escape evolve exit flee flow graduate import migrate originate profit radiate recoil recover refrain
+itself from: resign result retire retreat return secede separate shrink stem stray suffer transition vanish withdraw
+itself at: aim arrive bark excel gape gaze glance glare grab hint jeer laugh look marvel nibble point rage scoff shout
+itself at: smile sneer snipe stare swear wink yell
+itself about: agonize argue boast brag care chat complain dream fret gossip grumble inquire joke know learn lie moan quarrel
+itself about: rave read speak speculate talk think wonder worry write
+itself into: break bump change collapse collide convert crash degenerate delve descend develop divide enquire enter evolve
+itself into: expand fall flow fuse gaze grow inquire integrate investigate look merge migrate morph move penetrate probe
+itself into: research sink slip tap transform translate turn
+itself against: appeal argue battle campaign compete conspire crusade demonstrate discriminate fight guard hedge militate object
+itself against: plot protest react rebel retaliate revolt rule sin speak struggle testify vote war warn
+itself over: agonize argue battle clash compete debate fight fuss gloat haggle negotiate preside prevail quarrel reign rule
+itself over: squabble tower triumph
+itself through: browse filter flow leaf march migrate pass rummage scroll sift travel wade walk
+
+# nouns that take the preposition, beside those made of such a verb
+noun to: access adaptation addition adherence admission advice adviser advisor aid aide allegiance allergy allusion
+noun to: alternative ambassador amendment annex answer antidote approach assistance assistant attachment attention
+noun to: attitude aversion backdrop barrier benefit blow bond boost boundary breakthrough bridge call cession challenge
+noun to: claim clue commitment compliance complication concession connection consideration contribution contributor
+noun to: counterpart credit cruelty cue cure damage danger decline deference delivery descent detriment devotion
+noun to: disruption distance donation door drop duty entrance entry equivalent exception exposure extension fidelity
+noun to: foreword gateway gift grant guide handbook harm hazard heir help hindrance hostility immunity impediment
+noun to: importance incentive increase indifference injury insult introduction invitation invulnerability journey justice
+noun to: key kindness letter liability limit link loan loyalty march marriage meaning menace message modification move
+noun to: nuisance objection obligation obstacle offense openness opposition orientation pathway payment pilgrimage pledge
+noun to: pointer postscript preface preference prelude proximity push receptivity recourse reduction reference relation
+noun to: relationship relevance reluctance remedy repair replacement request resemblance resistance response
+noun to: responsibility restriction return reward ride right risk road route sacrifice salute secretary sensitivity
+noun to: sentence sequel service shift significance similarity solution source spread statement stimulus submission
+noun to: subscription substitute successor suitability supplement support susceptibility testament testimony thanks
+noun to: threat ticket tie title toast transition trauma tribute trip tunnel update upgrade value visit visitor vow
+noun to: voyage vulnerability warning way welcome willingness window witness
+noun on: advice agreement angle article assault attack attempt authority ban bearing bet blockade blog book bounty brief
+noun on: briefing burden cap case chapter check claim class comment commentary committee conference consensus constraint
+noun on: controversy course crackdown critique curb curse data deal debate debt decision decree demand dependence
+noun on: dependency dictum discount discourse discussion dissertation document documentary documentation drag duty edict
+noun on: editorial effect embargo emphasis essay evidence exhibit exhibition expenditure expert fact fee feedback
+noun on: fixation focus footnote guidance guide guideline harm heading hearing hold impact imposition influence
+noun on: info information injunction input insight insistence interest interview investment item judgment law leaflet
+noun on: lecture lesson levy lien limit limitation line literature loan lock lookout mandate manual material memo
+noun on: memorandum monograph monopoly moratorium mortgage motion negotiation news note obsession offensive offer
+noun on: onslaught opinion outlook page panel paper paragraph perspective plan play poem policy position post premium
+noun on: preoccupation presentation pressure primer profit program prohibition project proposal publication quota quote
+noun on: raid recommendation reference referendum reflection regulation reliance remark report reporting research
+noun on: resolution resource restraint restriction return review rule ruling sanction saving section seminar sermon
+noun on: session slant speech spending squeeze stake stance standard statement statistics stipulation story strain
+noun on: strategy stress strike study subsidy suggestion summary summit survey symposium take talk tariff tax teaching
+noun on: testimony text theory thesis thought title toll tract training treatise treaty tutor tutorial update verdict
+noun on: veto video view volume vote war webinar work workshop writing
+noun in: advance advancement adventure anomaly apprenticeship background bargain beginner beginning belief boom
+noun in: breakthrough bump career certificate certification change class coincidence collapse competence competition
+noun in: concentration confidence contraction contrast conviction course crash cut decline decrease defect deficiency
+noun in: deficit degree delay delight development deviation difference difficulty dip diploma disparity diversity
+noun in: doctorate downturn drop education emphasis error excellence exercise expansion experience experiment expert
+noun in: expertise explosion fact faith fall figure flaw fluctuation foothold gain gap glitch growth hike hole imbalance
+noun in: improvement inconsistency increase indulgence inequality innovation inroad instruction interest interruption
+noun in: investment investor involvement irregularity jump lag lapse lead leader leap lesson link loss major masters
+noun in: mastery milestone minor mutation nuance outbreak participant participation partner partnership peak pioneer
+noun in: pleasure plunge presence pride proficiency progress push qualification rebound recession reduction reform
+noun in: reversal revolution rise role rupture satisfaction setback share shift shortage shortfall similarity skill
+noun in: slowdown slump specialist spike stake step success surge swing talent training trend trust turnover tutorial
+noun in: uncertainty upheaval upsurge uptick variability variance variation workshop
+noun for: abbreviation ability acronym admiration advertisement advocate affection affinity aid aim algorithm alibi
+noun for: allowance alternative ambition ammunition amnesty analogy anthem apparatus appetite applicant application
+noun for: appointment appreciation appropriation approval aptitude argument assistance authorization award background
+noun for: baseline basis battle benchmark bid bill blame blueprint budget bursary campaign candidate capability capacity
+noun for: care case catalyst cause center centre certificate chance charge charity claim class code collateral committee
+noun for: compassion compensation competition concern condition consideration contempt contender contest contract cost
+noun for: craving credit criterion cue cure deadline deal death demand department design desire device diagnosis directive
+noun for: disdain disregard disrespect drug emblem encouragement endorsement enthusiasm environment equipment equivalent
+noun for: evidence excuse expense expertise explanation eye facility fee fight flair fondness food forecast formula forum
+noun for: foundation framework fuel fund funding future gift goal grant ground grounds groundwork guide guideline habitat
+noun for: hope hotspot hunger hunt impetus implication incentive indication infrastructure instruction insurance interface
+noun for: invoice job justification knack lesson license location logic longing love lust magnet market material meaning
+noun for: means measure mechanism medicine menu metaphor method milestone model money motivation motive name need niche
+noun for: nominee nostalgia notation objective obligation opportunity option order outlet outlook partner passion patent
+noun for: payment penalty permission permit petition place placeholder plan platform plea policy position possibility
+noun for: potential praise prediction preference preparation prerequisite prescription price prize procedure process
+noun for: prognosis program programme project proof proposal prospect protection protocol provision punishment purpose
+noun for: qualification quest race rationale readiness reason recipe recommendation refuge regard regulation remedy
+noun for: remorse replacement reputation request requirement reservation resource respect responsibility reverence reward
+noun for: role room route rule sanctuary scholarship scope script service session setting shelter shortcut sign site
+noun for: software solution source space spec specification stage standard station strategy struggle substitute suggestion
+noun for: support symbol sympathy synonym system tactic talent target task taste technique technology template tendency
+noun for: term test testing therapy ticket time timeline tip title tool topic training treatment trial trigger use vaccine
+noun for: value vehicle venue victory visa vision voucher warrant word workshop yearning zeal
+noun with: acquaintance affair affiliation affinity agreement alliance appointment arrangement association battle bond
+noun with: boundary brush chat clash closeness collaboration collision comparison compatibility compliance confrontation
+noun with: connection contact contract conversation correspondence date deal dealing debate dialogue difficulty
+noun with: disagreement discontent discussion disillusionment dispute dissatisfaction encounter engagement exchange
+noun with: experience experiment familiarity feud fight flirtation friendship frustration harmony helping impatience
+noun with: infatuation infection interaction intercourse interface interview intimacy involvement issue liaison link
+noun with: marriage match meeting negotiation obsession overlap pact parity partnership patience peace preoccupation
+noun with: problem quarrel rapport relation relations relationship rendezvous satisfaction session settlement similarity
+noun with: solidarity struggle success synergy talk tie trade trading treaty trouble truce union war
+noun from: absence abstinence aid allowance analysis assistance attack benefit call casualty comment complaint
+noun from: contamination contribution criticism damage data death deduction departure derivation descent deviation
+noun from: discharge distance divergence donation download email emission energy escape estimate evidence excerpt exclusion
+noun from: exemption exhaust exit extract extraction fallout feedback finding fragment freedom fume funding gift graduate
+noun from: grant grief heat help immunity import income independence infection influence information injury input insight
+noun from: interest interference isolation leadership lesson letter light loss message metadata money needing noise
+noun from: nutrient observation opposition output pain participation passage payment permission persecution photo picture
+noun from: pollution pressure proceeds product profit protection provenance quotation quote radiation reaction reading
+noun from: record recovery refugee release relief remains reply report request residue resistance respite response result
+noun from: retreat return revelation revenue runoff sample scene selection separation shelter signal smell smoke snapshot
+noun from: sound spillover statement story student subsidy suffering suggestion support survivor testimony threat transfer
+noun from: transition translation trash trauma vapor vapour view visit visitor volunteer warning waste water wave
+noun from: withdrawal word wound
+noun at: anger astonishment attempt chance clerk dismay fellow glance glimpse job lecturer look outrage peek professor
+noun at: researcher scientist shock shot stab stare student success surprise teacher
+noun about: agreement allegation anecdote announcement anxiety argument article assertion assumption awareness belief book
+noun about: clue comment complaint concern conclusion confusion controversy conversation curiosity data debate decision
+noun about: detail discussion document documentary doubt education evidence excitement experience explanation fact fear
+noun about: feeling fiction film fun generalization gossip guess guidance hint hypothesis idea illusion info information
+noun about: inquiry insight instruction intelligence interview issue joke judgement judgment knowledge lecture legend lesson
+noun about: lie literature material message misconception misgiving misinformation monologue movie myth narrative news note
+noun about: notion observation opinion optimism perception perspective pessimism poem point prediction presentation question
+noun about: reality remark reminder report research resource rumor rumour scenario secret sense sentiment skepticism
+noun about: something song speculation speech statement stereotype stigma story study suggestion suspicion talk teaching
+noun about: theory thing thought tip truth uncertainty understanding update video view warning wisdom work worry writing
+noun against: accusation action aggression allegation animosity argument atrocity battle bias boycott bulwark campaign case
+noun against: charge claim complaint coverage crackdown crime crusade defamation defence defense deterrent discrimination
+noun against: effectiveness efficacy evidence fight grievance grudge hedge immunity injunction insurance law lawsuit
+noun against: legislation offence offense opposition precaution prejudice prohibition propaganda prosecution protection
+noun against: protest reaction rebellion resentment resistance retaliation revolt rule safeguard sanction shield stigma strike
+noun against: struggle suit taboo threat vaccination vaccine vendetta victory violence vote war warning weapon
+noun into: breakdown conversion division entrance entry excursion expedition foray inquiry insight integration
+noun into: investigation journey migration probe research transformation translation window
+noun over: advantage argument authority battle command concern conflict control controversy debate disagreement dispute
+noun over: dominance domination dominion feud fight improvement influence jurisdiction lead leverage power quarrel
+noun over: sovereignty superiority supremacy sway tension triumph uncertainty veto victory war win
+noun through: flow journey passage path pathway ride route transmission trip tunnel walk way
+noun toward,towards: attitude behavior behaviour bias contribution feeling hostility inclination movement path progress resentment
+noun toward,towards: shift step tendency trend
+noun by: article attack attempt book claim composition decision deposition drawing essay execution film import invasion
+noun by: invention music novel painting paper photo photograph play poem quote raid remark report review sculpture song
+noun by: speech statement story study translation use visit work writing
+noun between: agreement alliance association balance barrier battle bond border boundary bridge chasm choice clash
+noun between: collaboration communication comparison competition compromise conflict confusion connection contact contrast
+noun between: conversation cooperation correlation correspondence dialogue difference discrepancy discrimination disparity
+noun between: distance distinction divide division encounter equality exchange friction friendship gap harmony hostility
+noun between: interaction interface interplay interval link linkage love marriage match mediator meeting merger negotiation
+noun between: overlap pact parallel partnership peace relation relationship resemblance rivalry separation similarity space
+noun between: struggle symmetry synergy tension tie transition treaty truce union variation war
+
+# verbs that take the preposition after their object
+verb to: acclimate accustom adapt add address adjust administer admit affix allocate allot anchor append apply appoint
+verb to: apprentice ascribe assign attach attract attribute auction award bequeath bill bind bring carry catapult
+verb to: chain circulate cite commend commit communicate compare condemn confine connect consign contribute convert
+verb to: convey couple credit dedicate deed delegate deliver demonstrate deport describe devote dictate direct
+verb to: disclose dispatch dispense distribute divert divulge donate drag draw drive elevate email entice entrust
+verb to: equate escort evacuate explain export expose extend fasten feed forward give glue grant guide hand haul help
+verb to: hitch impart import impute introduce invite issue join lead lease leave lend liken limit link lower mail map
+verb to: match mention migrate move nail offer ordain outsource owe pair pass pay pin pledge post preach present
+verb to: promise promote propel propose pull push put raise read recommend recruit redirect reduce refer relate relay
+verb to: release relegate relocate remand render repeat report restore restrict return reveal route sacrifice screw
+verb to: sell send sentence serve shift ship show sing slash slow smuggle sound spell steer stick stitch strap subject
+verb to: submit subordinate subscribe suggest summon supply surrender switch tailor take teach tell tether throw tie
+verb to: toss transcribe transfer translate transmit transport treat turn vary wed welcome whisper widen write yield
+verb from: abduct absolve abstract acquire adapt adopt amputate ban banish bar borrow buy choose cleanse clear collect
+verb from: commission conceal copy cull cut deduce deduct delete derive detach deter differentiate discharge disconnect
+verb from: discourage disentangle dislodge disqualify dissociate dissuade distance distinguish distract divert divorce
+verb from: download drain draw earn eject elicit eliminate emancipate erase escape evacuate evict excise exclude excuse
+verb from: exempt exile expel export expunge extort extract extradite extricate filter free gain gather get glean harvest
+verb from: hear hide import infer inherit insulate isolate keep launch learn liberate lift migrate move obtain omit order
+verb from: oust pick pluck prevent prohibit protect pull purchase quote raise rebuild receive reclaim reconstruct recover
+verb from: recruit release relieve remove rescue restrain retrieve salvage save scrape scrub segregate seize select
+verb from: separate shelter shield siphon source squeeze steal stop strip subtract suck summon take tell trace transfer
+verb from: translate transplant unload uproot vary weed win wipe withdraw withhold wrest wring
+verb with: acquaint adorn align annotate anoint arm assist associate bathe bless bombard burden charge coat combine compare
+verb with: complement concoct confront confuse connect contaminate contrast cover cram credit cross decorate diagnose drape
+verb with: embellish encrust endow engrave enrich entrust equip exchange feed fertilize fill flood furnish fuse garnish
+verb with: glaze graft help imbue impregnate infect inflate infuse inject inoculate inscribe integrate intersperse
+verb with: juxtapose label lace line link litter load lubricate meet merge mix pack paint pair pelt pepper plague ply
+verb with: present provide punctuate reconcile regale replace replenish reward saddle saturate season share shower smear
+verb with: smooth soak spike spray sprinkle stock stuff suffuse supplement supply surround swap swathe tag taunt tease
+verb with: tempt top treat trust unite upholster vaccinate wash wipe wrap
+verb for: arrest ask bill blame buy charge check chide commend compensate condemn criticise criticize earmark exchange
+verb for: excuse execute fault fine forgive hire honor indict jail mistake name nominate order pardon patent pay praise
+verb for: prosecute punish ransack rebuke remember reprimand reward scan scold scour screen search select send substitute
+verb for: sue swap switch test thank trade try use
+verb on: base bestow blame center centre compliment confer congratulate drape dump exert expend focus foist hang heap
+verb on: impose inflict lavish lay lecture levy load modulate mount perform pin place press print project put quiz record
+verb on: rest set spend squander stake stick superimpose thrust waste wreak
+verb in: anchor bathe bury catch clothe coat conceal cover deposit dip dissolve divide drape dress drown embed encase
+verb in: encode engage engrave engulf enroll enshrine ensnare envelop hide hold immerse implicate imprison include
+verb in: incorporate indulge insert install instill instruct intern invest involve keep locate lock lodge mix pack
+verb in: package place plant plunge publish put rank reflect root score seal set shroud situate soak store submerge
+verb in: swathe trap wrap write
+verb at: aim direct fire hurl launch lob pitch price sell shout target throw toss value
+verb about: advise ask complain consult educate enlighten forewarn inform notify query question quiz remind say teach tell
+verb about: think warn write
+verb against: advise brace defend guard immunize inoculate insulate insure lean measure pit press protect secure set turn use
+verb against: vaccinate weigh
+verb over: drape hang lay pour spill spread throw
+verb into: assimilate attract bend blend break bring build carve cast change channel coax coerce combine compress condense
+verb into: convert crowd curl cut deceive develop divide drag draw drive drop enter expand feed fold force form fuse grind
+verb into: group import incorporate infuse inject insert integrate introduce ladle launch lead load lure make merge mix
+verb into: mold move organise organize pack paste place plug pour pressure provoke pull push put reclassify release render
+verb into: reorganize roll rush scare send separate shape shove sink slip sort split squeeze stick stuff subdivide talk
+verb into: throw transform translate transmute transport trick turn twist weave work
+
+# what names nothing by itself
+empty: another each her herself him himself it itself me myself other ourselves them themselves us you yourself
+
+# what says how the verb is done
+how in: accordance addition attempt case context detail effort fact fashion favor favour general haste hurry lieu manner mode
+how in: order part particular private public response rush secret silence spite succession tandem term terms turn unison vain way
+how with: aim care ease exception regard respect view
+how at: all cost expense least once rate risk speed time
+how on: account average basis behalf grounds
+how by: accident means mistake virtue way
+how to: degree extent
+how for: example instance
+
+# the prepositions a time follows
+when: after at before by during for from in on over since throughout until within
+
+# the prepositions a noun takes when it lies in a type that does
+near: against at by from in on over
+
+# what a preposition goes with where nothing else tells
+mostly verb: because before after despite during into onto since through throughout to toward towards until upon via while with
+mostly noun: about along among amongst around between concerning from including like of on per regarding such than under within
+
+# the types: a WordNet noun and which of its senses, or words by themselves
+type time: time_period.1 time_unit.1
+word time: a.m. am beginning end future midnight moment noon p.m. past pm start time
+type food: food.1 food.2
+type tool: container.1 cutlery.1 device.1 implement.1 tool.1 vehicle.1 weapon.1
+type part: ability.1 body_part.1 clothing.1 condition.1 disease.1 disorder.1 illness.1 knowledge.1 skill.1 trait.1
+type holder: animal.1 group.1 person.1
+type building: structure.1 tract.1
+# a kind of verb: WordNet's files of verbs
+verbs doing: body change competition consumption contact creation motion
+
+# the types beside a preposition that tell: the noun's or the verb's, then the object's
+pair noun with: food food
+pair noun with: holder part
+pair noun with: building building
+pair verb with: doing tool

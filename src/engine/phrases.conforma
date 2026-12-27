@@ -1,0 +1,128 @@
+// Which word a phrase belongs to, where the dictionary lets it hang from the noun before it and from the verb: "ate the cake with a
+// fork", "ate the cake with cherries". The definitions are grammar/phrases.txt, in this order; what each word says by them was
+// found when the grammar was built (grammar/types.conforma) and is looked up here.
+
+import "std:list" as list;
+import "grammar.conforma";
+
+// What the words of a grammar file say of phrases, and where each word starts in Phrases.words.
+struct Phrasing {
+  phrases: Phrases,
+  starts: List<Int>,
+}
+
+def Phrasing.of(p: Phrases) -> Phrasing {
+  var starts: List<Int> = [];
+  var from = 0;
+  for i in 0 .. len(p.words) {
+    if (p.words[i] == 32) {
+      starts.append(from);
+      from = i + 1;
+    }
+  }
+  return Phrasing(p, starts);
+}
+
+enum Side {
+  Either,
+  OfNoun,
+  OfVerb,
+}
+
+// A word beside a phrase: the base form of what it names, and of the verb it is a form of ("" for none), and whether it is a year,
+// or a time.
+struct Beside {
+  name: String,
+  verb: String,
+  year: Bool,
+  time: Bool,
+}
+
+// Whether the word that starts at `from` in `words`, ended by a space, comes before `w`: -1, after it: 1, or is it: 0.
+def against(words: Bytes, from: Int, w: Bytes) -> Int {
+  var k = 0;
+  while (words[from + k] != 32 && k < len(w) && words[from + k] == w[k]) {
+    k += 1;
+  }
+  if (words[from + k] == 32) {
+    return match (k == len(w)) { true => 0, false => -1, };
+  }
+  return match (k == len(w) || words[from + k] > w[k]) { true => 1, false => -1, };
+}
+
+def Phrasing.says(t: Phrasing, word: String) -> Says {
+  let w = bytes(word);
+  var low = 0;
+  var high = len(t.starts);
+  while (low < high) {
+    let mid = (low + high) / 2;
+    let o = against(t.phrases.words, t.starts[mid], w);
+    if (o == 0) {
+      return t.phrases.says[int(t.phrases.of[mid])];
+    }
+    if (o < 0) {
+      low = mid + 1;
+    } else {
+      high = mid;
+    }
+  }
+  return Says(u32(0), u32(0), u32(0), u32(0), u32(0), u32(0));
+}
+
+def Phrasing.is(t: Phrasing, word: String, type: Int) -> Bool {
+  return (int(t.says(word).types) >> type & 1) == 1;
+}
+
+// Whether a noun takes a phrase with the preposition of `bit`: by itself, or as an -ing form of a verb that takes it.
+def Phrasing.takes(t: Phrasing, n: Beside, bit: Int) -> Bool {
+  let verb = t.says(n.verb);
+  return (int(t.says(n.name).noun) & bit) != 0 || (n.verb != "" && ((int(verb.noun) | int(verb.verb)) & bit) != 0);
+}
+
+// Which side the phrase of `preposition` belongs to, between what hangs before it: the verbs it may be said of, the nouns (each a
+// list's items, or one), and what the preposition holds.
+def Phrasing.side(t: Phrasing, preposition: String, verbs: List<Beside>, nouns: List<Beside>, objects: List<Beside>) -> Side {
+  let p = t.phrases;
+  if (len(objects) == 0) {
+    return Either;
+  }
+  // the preposition's bit: none for one no word is listed with
+  let bit = match (list.index_of(p.prepositions, preposition)) { Some(i) => 1 << i, None => 0, };
+  if (list.all(nouns, fn(n: Beside) => n.year || list.contains(p.empty, n.name))) {
+    return OfVerb;
+  }
+  if ((int(t.says(objects[0].name).how) & bit) != 0) {
+    return OfVerb;
+  }
+  let listed = list.any(nouns, fn(n: Beside) => t.takes(n, bit));
+  let time = unwrap_or(list.index_of(p.types, "time"), 63);
+  if (!listed && list.contains(p.when, preposition) && list.all(objects, fn(o: Beside) => o.year || o.time || t.is(o.name, time))) {
+    return OfVerb;
+  }
+  if (listed) {
+    return OfNoun;
+  }
+  if (list.any(verbs, fn(v: Beside) => (int(t.says(v.verb).verb) & bit) != 0)) {
+    return OfVerb;
+  }
+  for x in p.pairs {
+    if (x.preposition == preposition && list.any(objects, fn(o: Beside) => (int(t.says(o.name).may) >> x.object & 1) == 1)) {
+      if (x.noun && list.any(nouns, fn(n: Beside) => t.is(n.name, x.of))) {
+        return OfNoun;
+      }
+      if (!x.noun && list.any(verbs, fn(v: Beside) => t.is(v.verb, x.of))) {
+        return OfVerb;
+      }
+    }
+  }
+  if (list.contains(p.near, preposition) && list.any(nouns, fn(n: Beside) => (int(t.says(n.name).near) & bit) != 0)) {
+    return OfNoun;
+  }
+  if (list.contains(p.of_verb, preposition)) {
+    return OfVerb;
+  }
+  if (list.contains(p.of_noun, preposition)) {
+    return OfNoun;
+  }
+  return Either;
+}

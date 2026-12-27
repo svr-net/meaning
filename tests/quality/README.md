@@ -57,6 +57,10 @@ node tests/quality/score.mjs build/meaning tests/quality --baseline   # the meas
     finished, 36 were judged: of the 24 facts that only it gave the sentences state 4, which are listed, of the 12 that only 7.5.0's
     gave none. So its precision is that judgment, and a later release's new facts
     count as wrong until judged.
+  - Release 8.2.0's reader, which tells the verb's phrases from the noun's, gives no fact here that 8.1.0's had not and no line lists, and
+    62 fewer. Its recall is one fact lower, 107 of 151, and so is the baseline: in S097, "Repentance means turning from sin to the
+    finished work of Christ by faith", "from sin" is told to be of "turning", which is no name, where 8.1.0 gave "repentance mean from
+    sin" too. That was seen after the reader was finished, and nothing was changed for it.
   - It is never used to change the reader. When it is, its sentences are moved to the development set and new held-out
     sentences are drawn and annotated first.
 - **`checks.txt`, constructed checks:** short texts, or several texts each a row of one file, and the commands run on them (`facts`,

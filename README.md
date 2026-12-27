@@ -3,16 +3,16 @@
 Text in, its meaning out. The meaning engine reads text and keeps only what it means: the names of the things it names and
 the facts it states between them, each with where it was read (the source's SHA-1 and the offset of its sentence). No
 sentence, no word and no wording is kept. What it keeps is one program file per branch holding every fact it read (no limit
-is put on its size: 10.7 MB of FineWeb-Edu gives a program of 3.1 MB, 1/3.4 of the text);
+is put on its size: 10.7 MB of FineWeb-Edu gives a program of 2.9 MB, 1/3.7 of the text);
 running the program works out what follows from them, which is never stored.
 
 The engine is a [Conforma](https://github.com/svr-net/conforma) program (`src/engine/*.conforma`), compiled ahead of time by
 the Conforma compiler of the `conforma/` submodule into one native executable, `meaning`, and into a WebAssembly library for
 the page. It reads text by a link grammar: the Link Grammar project's English dictionary (`grammar/`), linked by Conforma's
-`std:links`; nothing is learned and nothing is counted. The only C++ of its own splits a datasets-server answer into its
+`std:links`, with definitions of what goes with what; it learns nothing from text and counts nothing. The only C++ of its own splits a datasets-server answer into its
 texts (`src/bridge.cpp`, through Conforma's `extern`).
 
-Release 8.1.0, program format 6, built with Conforma 3.9.0. Every release passes the quality gate of `tests/quality` (below),
+Release 8.2.0, program format 6, built with Conforma 3.9.0. Every release passes the quality gate of `tests/quality` (below),
 and carries its report.
 
 ## How it works
@@ -23,7 +23,12 @@ and carries its report.
    and a sentence is read by linking its words so that every definition is met. Where linkages overlap, which one holds has
    an order: the least cost by the grammar, then the shortest links, so that a word hangs from the nearest word it can hang
    from; of those still equal none is put before another, and a fact is what all of them say (of some of a kind, where they differ in
-   whether it is of all). The reader
+   whether it is of all). A phrase that the grammar lets hang from the verb and from the noun before it is told by what the words
+   mean: "The boy ate the cake with a fork" is a boy who eats with a fork, "The boy ate the cake with cherries" a cake with cherries
+   (`src/engine/phrases.conforma`). First come the words that take the preposition ("a vaccine against", "add … to"), then the types of
+   things that go together (a tool with a doing, food with food), by the nearest type a word lies in. The definitions are written by
+   hand and the types are WordNet's (`grammar/README.md`); what each word says by them is worked out when the grammar is built. Where
+   nothing tells, both facts stay. The reader
    (`src/engine/reader.conforma`) walks the links in every direction, as deep as they go: left and right along a list, down
    from a verb to its objects and their prepositions, up from what a comma adds to the one that does it ("Music can change
    the nature of routine tasks, facilitating new connections": the music facilitates them) or a clause without a subject says
@@ -264,56 +269,50 @@ puts the same sentences and questions to the site's engine and fails when a fact
 
 ## Measured
 
-Release 8.1.0, the native executable, 4 processors, `ingest --rows`, with nothing else running:
+Release 8.2.0, the native executable, 4 processors, `ingest --rows`, with nothing else running:
 
 | Text | Read and written | Peak memory | Program bytes | Of the text | Facts kept | Names | Let go |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| 2,021,245 bytes of FineWeb-Edu | 16.0 and 16.4 s (2 runs) | 597 MiB | 622,252 | 1/3.2 | 55,360 | 29,418 | 0 |
-| 10,700,241 bytes of FineWeb-Edu | 89.6 s (1 run) | 761 MiB | 3,115,046 | 1/3.4 | 294,573 | 125,173 | 0 |
+| 2,021,245 bytes of FineWeb-Edu | 18.1 to 22.8 s (4 runs) | 597 MiB | 584,093 | 1/3.5 | 50,731 | 29,009 | 0 |
+| 10,700,241 bytes of FineWeb-Edu | 114.0 s (1 run) | 807 MiB | 2,902,917 | 1/3.7 | 269,590 | 123,406 | 0 |
 
-Both files are 8.0.0's, byte for byte. In turn on the same machine 8.0.0 read the 2 MB in 15.5 and 16.0 s and the 10.7 MB in 92.4 s, at 786 MiB.
+In turn on the same machine, slow that day as it is shared, 8.1.0 read the 2 MB in 18.4 to 20.5 s (3 runs) and the 10.7 MB in 108.9 s, at 597
+and 832 MiB: telling which word a phrase belongs to takes no time that shows. The program holds 24,983 facts fewer of the 10.7 MB (8.5%): those of the other word.
 
-| | 8.1.0 | 8.0.0 |
+| | 8.2.0 | 8.1.0 |
 |---|---:|---:|
-| The executable, without the grammar | 4,452,368 bytes | 4,431,888 bytes |
-| Its start (`meaning version`, the median of 20, three times) | 3.8 to 3.9 ms | 3.8 to 4.0 ms |
-| The page's engine (WebAssembly), compressed | 1,317,381 bytes | 1,314,118 bytes |
-| The grammar | 3,192,533 bytes | 3,192,533 bytes |
+| The executable, without the grammar | 4,497,424 bytes | 4,452,368 bytes |
+| Its start (`meaning version`, the median of 20, three times) | 4.2 to 4.3 ms | 4.6 to 4.7 ms |
+| The page's engine (WebAssembly), compressed | 1,332,086 bytes | 1,317,381 bytes |
+| The grammar | 3,279,961 bytes | 3,192,533 bytes |
 
-`meaning serve` holds the whole program in the space. On the 10.7 MB, each question 6 times, in 3 processes, both releases on the
-same program:
+`meaning serve` holds the whole program in the space. On the 10.7 MB, each question 6 times, in 3 processes, each release on the program
+it wrote:
 
-| Question to `serve` | 8.1.0 | 8.0.0 |
+| Question to `serve` | 8.2.0 | 8.1.0 |
 |---|---:|---:|
-| the program read and put in the space, before the first answer | 5.4 to 6.0 s | 5.8 to 6.0 s |
-| `ask dog`, `ask bacteria`, `ask city`, `ask leadership` | 2 to 29 ms | 2 to 29 ms |
-| `path dog animal`, `path cat animal` | 0.5 to 0.8 ms | 0.9 to 2.7 ms |
-| `impact water`, `impact bacteria`, `impact smoking` | 0.3 to 3 ms | 0.3 to 4 ms |
-| `find ? cause cancer`, `find bacteria cause ?`, `find ? is toxic`, `find ? produces oil` | 0.3 to 9 ms | 0.5 to 10 ms |
-| `findings`, and `findings` again | 762 to 900 ms, then under 1 ms | 793 to 860 ms, then under 1 ms |
-| Peak memory | 399 to 404 MiB | 392 to 394 MiB |
-
-300 paths between names drawn from that program took 0.5 ms in the median and 2.7 ms at most, with 8.0.0 2.0 and 13.7 ms. Each has as
-many facts as before; 165 go by other facts, as several ways are as short. For them the space holds 17,706 edges more, 329,970 in all.
-1,868 other questions of every kind have the answers they had.
+| the program read and put in the space, before the first answer | 5.7 to 6.1 s | 6.1 to 6.4 s |
+| `ask dog`, `ask bacteria`, `ask city`, `ask leadership` | 2 to 24 ms | 3 to 37 ms |
+| `path dog animal`, `path cat animal` | 0.4 to 0.9 ms | 0.4 to 1.3 ms |
+| `impact water`, `impact bacteria`, `impact smoking` | 0.3 to 4 ms | 0.4 to 3 ms |
+| `find ? cause cancer`, `find bacteria cause ?`, `find ? is toxic`, `find ? produces oil` | 0.4 to 12 ms | 0.5 to 11 ms |
+| `findings`, and `findings` again | 771 to 881 ms, then under 1 ms | 811 to 1,008 ms, then under 1 ms |
+| Peak memory | 381 to 387 MiB | 398 to 416 MiB |
 
 A question in a process of its own (`ask water`, `ask dog`, `ask leadership`, `path dog animal`, `impact water`, `find ? cause cancer`,
-`find ? is toxic`, `findings`) puts in only its part and takes 0.7 to 1.3 s and 129 to 145 MiB on that program (the median of 3 each;
-8.0.0 as long, at 131 to 165 MiB). So holding the program pays from about the eighth question on. 120 of those paths, each asked that
-way, are the ones the whole program gives; of 8.0.0 201 questions of every kind were compared so. `space`, which places all of it, took
-6.3 and 6.6 s and 436 MiB with 8.0.0. Merging a branch of the 2 MB into one of the 10.7 MB took 2.3 s with 8.0.0.
+`find ? is toxic`, `findings`) puts in only its part and takes 0.7 to 1.3 s and 117 to 135 MiB on that program (the median of 3 each;
+8.1.0 0.8 to 1.3 s and 129 to 144 MiB). So holding the program pays from about the eighth question on.
 
-In the page's engine (WebAssembly, one thread, under Node.js, two runs each) the first question to the 2 MB program took 1.6 and 1.7 s
-and to the 10.7 MB one 8.6 s, at 183 to 197 and 432 to 448 MiB (8.0.0, one run on the 10.7 MB: 8.6 s, 436 MiB), and the next ones 0.3 to
-35 ms, the first `findings` 0.6 s. A path (`path dog water`) took 3.6 ms there and 1.1 ms again, with 8.0.0 8.5 and 5.8 ms. A program
-made up to hold 524,288 facts, the most held whole, took 27 s and 728 MiB with 7.3.0; one of 550,832, asked part by part, 2.7 s for the
-first question and 12 to 77 ms for the next.
+In the page's engine (WebAssembly, one thread, under Node.js) the first question to the 2 MB program took 1.8 and 2.0 s and to the 10.7 MB
+one 9.4 s (one run), at 195 to 214 and 413 to 415 MiB, and the next ones 0.3 to 37 ms, the first `findings` 0.8 s. A program made up to hold
+524,288 facts, the most held whole, took 27 s and 728 MiB with 7.3.0; one of 550,832, asked part by part, 2.7 s for the first question and 12
+to 77 ms for the next.
 
 On a program of 1,800,156 facts 6.0.0 took 3.4 to 4.0 s for `ask` and `path` at 492 to 728 MiB; 7.0.0 and later are not measured there.
 
-- **Speed:** 119 to 126 KB/s on the 4 processors; 8.0.0 measured 106 to 123 before, as the machine is shared. At those rates 50 GB would
-  take about five days. Not run beyond 11.8 MB: not verified. The page's engine (WebAssembly, one thread, under
-  Node.js) read 1,000,000 bytes in 33.2 s at 531 MiB (one run; 8.0.0 31.6 s at 527 MiB, on another day).
+- **Speed:** 89 to 112 KB/s on the 4 processors, 98 to 110 for 8.1.0 on the same day and 119 to 126 on another. At those rates 50 GB would
+  take about six days. Not run beyond 11.8 MB: not verified. The page's engine (WebAssembly, one thread, under
+  Node.js) read 1,000,000 bytes in 34.0 s at 533 MiB, 8.1.0 just before it in 33.1 s at 538 MiB (another run of 8.2.0 took 44.4 s).
 - **Long headings:** a table of contents of 231 words, nearly all capitalized, is one sentence no linkage links whole:
   reading it alone takes 8 s and 605 MiB (measured with 6.2.0).
 
@@ -322,23 +321,28 @@ What was measured of earlier releases is in [docs/earlier-releases.md](docs/earl
 ## Quality
 
 Every release passes the quality gate, `docker build --target quality` (`tests/quality`, its README says how it is made):
-the executable reads two gold sets of FineWeb-Edu sentences, each annotated with the facts it states, and 134 constructed
+the executable reads two gold sets of FineWeb-Edu sentences, each annotated with the facts it states, and 140 constructed
 checks of what is read, what follows and what is found. CI deploys and releases only after it passes, and the release
 carries its report (`quality-<version>.md`). It fails when a check fails or a number falls below `tests/quality/baseline.txt`.
 
-Release 8.1.0 on the two sets; it reads as 8.0.0 does, and scores the same:
+Release 8.2.0 on the two sets:
 
-| Set | Sentences | Precision | Recall |
-|---|---:|---:|---:|
-| Held out | 150 | 64.0% (350 of 547) | 71.5% (108 of 151) |
-| Development | 580 | 49.5% (1,197 of 2,417) | 82.3% (455 of 553) |
+| Set | Sentences | Precision 8.2.0 | Precision 8.1.0 | Recall 8.2.0 | Recall 8.1.0 |
+|---|---:|---:|---:|---:|---:|
+| Held out | 150 | 68.2% (331 of 485) | 64.0% (350 of 547) | 70.9% (107 of 151) | 71.5% (108 of 151) |
+| Development | 580 | 51.8% (1,158 of 2,234) | 49.5% (1,197 of 2,417) | 82.3% (455 of 553) | 82.3% (455 of 553) |
 
+- **Which word a phrase belongs to:** where the grammar allows both the verb and the noun before it, the definitions tell one of them in
+  79% of 113 such places in web text (89), and rightly in 84% of those (75). The places were drawn from texts of FineWeb-Edu and judged when the definitions were
+  finished, without seeing what they say, by the one that wrote them; 16 more, where the grammar had linked something else wrongly, are not counted. The weakest step is the
+  last, what a preposition mostly does: 11 of 20. Where nothing tells, in 24 of the 113, both facts stay, as before. So facts are lost too where the
+  definitions tell wrongly: on the held-out set one that must be found ("repentance mean from sin", which the text says of "turning").
 - **Pronouns on web text:** of 57 facts that 45 sentences drawn at random gained by their pronouns 43 are right (a build before the last
   two rules). The wrong ones mostly name the subject where another thing is meant ("The bullet entered near its blow hole", the
   whale's). A pronoun whose name stands further back than the sentence before, or in another paragraph, is left out.
 - **Verbs that share an object:** "Farmers grow and sell wheat" gives only that they sell it, as "grow" may stand without an object and
   the grammar puts neither reading first; "The company designs and makes engines" gives both.
-- **Of some, not of all:** 90,767 of the 294,573 facts of the 10.7 MB are said of only some of a kind (with 7.4.0 85,762 of 275,456). The 40 looked at beside their sentences, drawn at random from marked and unmarked ones, were marked rightly (measured with
+- **Of some, not of all:** 90,767 of the 294,573 facts 8.1.0 read of the 10.7 MB are said of only some of a kind (with 7.4.0 85,762 of 275,456). The 40 looked at beside their sentences, drawn at random from marked and unmarked ones, were marked rightly (measured with
   7.4.0).
 - **Short names:** of the ends that name a short form after its text gave it, 1,756 in 7.3.0, 59 are left in 7.4.0: 58 in a sentence that
   gives the form itself, which is kept as written, and one after "(CMB, lower left)", which is taken for a remark. 870 are in texts that
@@ -351,14 +355,14 @@ Release 8.1.0 on the two sets; it reads as 8.0.0 does, and scores the same:
   5 were left in 7.4.0. In 3 of them the text says both (black is and is not a color, white too, and a force is and is not required to
   keep a thing in motion: each quotes a view); the other 2 are of different times, and of what is only supposed. 7.6.0 and 8.0.0 list 7.
 - **What a thing is:** 40 of 45 answers of `ask`'s `is` line, drawn at random from the 10.7 MB, are right (measured with 6.9.0).
-- **What follows, on web text:** half of it is right. A thing follows where one text says every step: of the 10.7 MB, 2,156 texts, 2,001
+- **What follows, on web text:** half of it is right. A thing follows where one text says every step: of the 10.7 MB as 8.1.0 read it, 2,156 texts, 2,001
   things do. 58,783 more would if one name meant the same in two texts, which `ask` tells apart, and 38,554 if several did, which it
   counts; releases before 8.0.0 gave them all alike as what follows. Of 50 drawn at random from each of the first two, mixed and judged
   without knowing which was which, 24 of what follows are right and 8 of what rests on one name; of 50 that rest on several, looked over
   and not judged one by one, hardly any. No fixed rule was found that tells the right ones of two texts from the wrong. What is wrong of
   what follows is mostly said of one thing and read as said of its kind ("the context is a file"), or misread. In a text that uses its words
   in one sense ("Poodles are dogs. Dogs are mammals.") it holds.
-- **One fact in several texts:** 3,247 more places, of 294,573 facts: web texts seldom say the same. 3,639 times a text says what a name that
+- **One fact in several texts:** 3,247 more places, of 294,573 facts, with 8.1.0: web texts seldom say the same. 3,639 times a text says what a name that
   other texts use too is.
 - **Nouns made of verbs:** on the same text 2,456 words that end 14,748 of its kinds are made of 1,750 of its 3,795 verbs; of 100
   drawn at random 97 are. Their "of", "by" and "'s" join 9,127 pairs of a verb and a name, 8,317 of which no fact of the verb
@@ -371,7 +375,7 @@ Release 8.1.0 on the two sets; it reads as 8.0.0 does, and scores the same:
 - **What the precisions say:** on the held-out set each fact read was judged against its sentence, but for a few that 6.7.0's
   last rules added and that count as wrong. On the development set a fact that no line lists counts as wrong, right or not,
   so the reader is better than that number.
-- **What is missed:** 43 of the 151 required facts. Of the 98 missed on the development set about a third are items of long
+- **What is missed:** 44 of the 151 required facts. Of the 98 missed on the development set about a third are items of long
   lists, whose commas can be linked in many ways that cost as little, and about a third are read under a longer or a shorter name.
 
 ## Build and test
@@ -396,7 +400,7 @@ every pull request and on the deployed site.
 |---|---|
 | `src/engine/` | the engine, in Conforma: reader, program, ingest, file, store, the space (expand, world), compiled, query, main (the executable), lib (the page's library) |
 | `src/bridge.*` | the C++ the engine calls through `extern`: the texts of a datasets-server answer |
-| `grammar/` | the English grammar: the link grammar's dictionary, what is amended in it, how it is compiled (`compile.conforma`), and its license |
+| `grammar/` | the English grammar: the link grammar's dictionary, what is amended in it, how it is compiled (`compile.conforma`), which word a phrase belongs to (`phrases.txt`, with WordNet's types, `types.conforma`), and the licenses |
 | `conforma/` | the Conforma compiler and runtime (submodule, pinned) |
 | `tests/` | `engine/` (the modules), `cli.sh` (the executable), `wasm_test.mjs`, `page_test.mjs`, `quality/` (the quality gate), `texts/` |
 | `docs/4.0-conforma.md` | why and how the engine moved onto Conforma, and what was removed |

@@ -54,9 +54,15 @@ ADD --checksum=sha256:04d04c6017a99f38e1cef1fee8238d2c444fffc90989951cfd64331f15
     https://codeload.github.com/opencog/link-grammar/tar.gz/refs/tags/link-grammar-5.12.5 /link-grammar.tar.gz
 RUN mkdir -p /dictionary && tar -xzf /link-grammar.tar.gz -C /dictionary --strip-components=2 \
       link-grammar-link-grammar-5.12.5/data/en
-COPY grammar/compile.conforma grammar/
-COPY src/engine/grammar.conforma src/engine/
-RUN /opt/conforma/bin/conforma build grammar/compile.conforma -o /compile && /compile --threads 4 /dictionary en /en.grammar
+# WordNet 3.1's database files, as the npm package wordnet-db carries them unchanged (grammar/README.md).
+ADD --checksum=sha256:9b93831ae01771d02f360c1ebf3fe415ed2426a31f2201cb0943025c7403e79a \
+    https://registry.npmjs.org/wordnet-db/-/wordnet-db-3.1.14.tgz /wordnet.tgz
+RUN mkdir -p /wordnet && tar -xzf /wordnet.tgz -C /wordnet --strip-components=2 package/dict/data.noun package/dict/index.noun \
+      package/dict/data.verb package/dict/index.verb
+COPY grammar/compile.conforma grammar/types.conforma grammar/phrases.txt grammar/
+COPY src/engine/english.conforma src/engine/grammar.conforma src/engine/spheres.conforma src/engine/
+RUN /opt/conforma/bin/conforma build grammar/compile.conforma -o /compile && \
+    /compile --threads 4 /dictionary en /wordnet grammar/phrases.txt /en.grammar
 # Its SHA-256, beside it on the site: the page keeps the grammar in IndexedDB under it and downloads it only when it changes.
 RUN sha256sum /en.grammar | cut -c1-64 > /en.grammar.sha256
 
