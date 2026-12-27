@@ -298,11 +298,11 @@ def Run.edges_naming(r: Run, name: Int) -> List<List<String>> with actor_io {
 }
 
 // The facts of its edges alone, in the program's order.
-def Run.facts_of(r: Run, n: Int) -> List<List<String>> with actor_io {
+def Run.facts_of(r: Run, p: Program, n: Int) -> List<List<String>> with actor_io {
   var by: Map<Int, List<String>> = map();
   for e in r.edges_naming(n) {
     if (has(r.wordings, e[1])) {
-      by[r.facts[r.fact(e)]] = e;
+      by[p.number(r.fact(e))] = e;
     }
   }
   var numbers = keys(by);
@@ -319,7 +319,7 @@ def Run.said(r: Run, p: Program, edges: List<List<String>>) -> List<Said> with a
       continue;   // it says how a word is made (Run.put_made), and no fact
     }
     let g = r.fact(e);
-    let n = r.facts[g];
+    let n = p.number(g);
     if (!has(seen, n)) {
       seen[n] = true;
       out.append(Said(g, p.facts[g], e, r.doings[doing_entry(r.wordings[e[1]].doing)], n));
@@ -530,7 +530,7 @@ def Run.need_about(inout r: Run, p: Program, c: Compiled, ids: List<Int>) with a
       let mine = k.naming(ids);
       var seeds = ids;
       for i in mine {
-        let g = c.facts[i];
+        let g = p.fact(i);
         match (g.o) {
           Ent(o) => {
             if (contains(ids, g.s) && c.schema.lift_of(g) > 0) {
@@ -560,7 +560,7 @@ def Run.made_from(r: Run, p: Program, c: Compiled, id: Int) -> String with actor
         let stem = r.stem_said(p, c, m[2]);
         out += match (out == "") { true => "", false => ", " + r.stem_said(p, c, at) + " = ", } + stem + " + " + m[1];
         at = m[2];
-        more = has(r.ends, at) && has(r.made, r.name_at(at));
+        more = has(r.made, r.name_at(at));
         break;
       }
     }
@@ -570,7 +570,7 @@ def Run.made_from(r: Run, p: Program, c: Compiled, id: Int) -> String with actor
 
 // The word an entry other words are made of stands for.
 def Run.stem_said(r: Run, p: Program, c: Compiled, entry: String) -> String {
-  return match (get(r.ends, entry)) {
+  return match (end_at(entry)) {
     Some(o) => match (o) { Ent(n) => p.names[r.nodes.name(n)].name, _ => "", },
     None => match (starts_with(entry, "v ")) { true => c.verbs[slice(entry, 2, len(entry))], false => slice(entry, 2, len(entry)), },
   };
@@ -652,7 +652,7 @@ const ASKED: List<String> = ["asked figures", "asked dates"];   // the spheres a
 
 // Those spheres taken out again.
 def Run.forget_stretches(r: Run, a: Asked, b: Asked) with actor_io {
-  if ((a.is_stretch() || b.is_stretch()) && grade(Meaning, FIGURES) > 0) {
+  if (a.is_stretch() || b.is_stretch()) {
     remove_all(Meaning, ASKED);
   }
 }
@@ -669,7 +669,7 @@ def Run.end_entries(r: Run, e: Asked) -> List<String> with actor_io {
       out.append(r.entry(n));
     }
   }
-  if (e.is_stretch() && grade(Meaning, FIGURES) > 0) {
+  if (e.is_stretch()) {
     let lows = [figure_at(e.from), date_at(int(floor(e.from)), 0, 0)];
     let highs = [figure_at(e.to), date_at(int(floor(e.to)) + 1, 0, 0)];
     for k in 0 .. 2 {
@@ -848,7 +848,7 @@ def Run.found(inout run: Run, p: Program, c: Compiled, asked: AskedKind, any_doi
 def Run.found_across(r: Run, p: Program, c: Compiled, asked: AskedKind, any_doing: Bool, a: Asked, b: Asked, found: List<List<String>>) -> List<Said> with actor_io {
   var had: Map<Int, Bool> = map();
   for e in found {
-    had[r.facts[r.fact(e)]] = true;
+    had[p.number(r.fact(e))] = true;
   }
   var out: List<List<String>> = [];
   for turn in [false, true] {
@@ -857,9 +857,9 @@ def Run.found_across(r: Run, p: Program, c: Compiled, asked: AskedKind, any_doin
     var within: Map<String, Bool> = map();     // of the entries looked at, whether they lie in the end so
     var beside: Map<String, Bool> = map();     // and in the other as it is
     for name in keys(c.names_below(e.names)) {
-      for edge in r.facts_of(name) {
+      for edge in r.facts_of(p, name) {
         let w = r.wordings[edge[1]];
-        if (w.neg || has(had, r.facts[r.fact(edge)]) || !(any_doing || asked.asks(w.doing) || (w.noun != "" && asked.asks(c.doings[w.rel])))) {
+        if (w.neg || has(had, p.number(r.fact(edge))) || !(any_doing || asked.asks(w.doing) || (w.noun != "" && asked.asks(c.doings[w.rel])))) {
           continue;
         }
         let ends = match (any_doing || !asked.asks(w.doing)) { true => r.ends_of(edge), false => [edge[0], edge[2]], };
@@ -872,7 +872,7 @@ def Run.found_across(r: Run, p: Program, c: Compiled, asked: AskedKind, any_doin
           beside[others] = r.lies_so(c, others, other, NEVER);
         }
         if (within[its] && beside[others]) {
-          had[r.facts[r.fact(edge)]] = true;
+          had[p.number(r.fact(edge))] = true;
           out.append(edge);
         }
       }
@@ -886,7 +886,7 @@ def Run.lies_so(r: Run, c: Compiled, entry: String, e: Asked, turns: Int) -> Boo
   if (e.any) {
     return true;
   }
-  match (r.ends[entry]) {
+  match (unwrap(end_at(entry))) {
     Ent(n) => {
       if (contains(e.names, r.nodes.name(n))) {
         return true;
@@ -900,7 +900,7 @@ def Run.lies_so(r: Run, c: Compiled, entry: String, e: Asked, turns: Int) -> Boo
       return false;
     }
     _ => {
-      return e.holds(r.ends[entry]);
+      return e.holds(unwrap(end_at(entry)));
     }
   }
 }
@@ -939,12 +939,12 @@ def Run.need_between(inout r: Run, p: Program, c: Compiled, asked: AskedKind, an
       let among = match (named) {
         true => k.naming(keys(match (len(a.names) > 0 && (len(b.names) == 0 || len(ends_a) <= len(ends_b))) { true => ends_a, false => ends_b, })),
         false => match (any_doing) {
-          true => range(0, len(c.facts)),
+          true => range(0, len(p.facts)),
           false => k.saying(p, c, fn(d: Doing) => asked.asks(d), concat(asked.stems, collect(asked.words, fn(d: String) => "v " + d))),
         },
       };
       r.put(p, c, keep(among, fn(i: Int) -> Bool {
-        let g = c.facts[i];
+        let g = p.fact(i);
         let o = match (g.o) { Ent(n) => n, _ => -1, };
         // an end may be the fact's subject or its object, as its wording turns it: the space, which has it the right way round, says
         return o != g.s && (len(a.names) == 0 || has(ends_a, g.s) || has(ends_a, o)) && (len(b.names) == 0 || has(ends_b, g.s) || has(ends_b, o)) &&
@@ -991,7 +991,7 @@ def Run.edges_between(r: Run, froms: List<String>, tags: List<String>, tos: List
 
 // The text an entry is of, with all that lies in it (SEVERAL: it is not of one).
 def Run.text_at(r: Run, entry: String) -> Int {
-  return match (get(r.ends, entry)) { Some(o) => match (o) { Ent(n) => r.nodes.text(n), _ => SEVERAL, }, None => SEVERAL, };
+  return match (end_at(entry)) { Some(o) => match (o) { Ent(n) => r.nodes.text(n), _ => SEVERAL, }, None => SEVERAL, };
 }
 
 // The ends of a fact as its own words have them: "production by farmers" goes from the production to the farmers, though its edge,
@@ -1051,7 +1051,7 @@ def Run.lying_in(r: Run, ids: List<Int>) -> List<Int> with actor_io {
 // How a name that is not asked for lies in one that is, as the text that says the fact uses it, or else if two texts mean one thing by
 // a name: "\tE. coli be bacteria" ("" when it is asked for itself).
 def Run.way_in(r: Run, p: Program, c: Compiled, entry: String, e: Asked) -> String {
-  match (r.ends[entry]) {
+  match (unwrap(end_at(entry))) {
     Ent(n) => {
       if (len(e.names) > 0 && !contains(e.names, r.nodes.name(n))) {
         for turns in NEVER .. OFTEN {
@@ -1113,9 +1113,9 @@ def Run.path(inout run: Run, p: Program, c: Compiled, a: String, b: String) -> R
       return Ok(p.names[n].name + "\n");
     }
   }
-  run.need_facts(p, c, fn(its: Picks) => its.between(c, from, to));
+  run.need_facts(p, c, fn(its: Picks) => its.between(p, from, to));
   let ends = fn(ids: List<Int>) => keep(collect(ids, fn(n: Int) => run.entry(n)), fn(e: String) => e != "");
-  let values = keep([FIGURES, DATES], fn(world: String) => grade(Meaning, world) != 0);
+  let values = [FIGURES, DATES];
   var ways: List<List<List<String>>> = [];
   if (len(ends(from)) > 0 && len(ends(to)) > 0) {
     ways = match (ends(from)) (-[!in MADE_BY]- (!in values)){1,} (ends(to)) in Meaning limit 1;
@@ -1174,7 +1174,7 @@ def Run.impact(inout run: Run, p: Program, c: Compiled, name: String, hops: Int,
     }
     // the facts that name one of them, and those one of them does something in
     run.need_facts(p, c, fn(k: Picks) => keep(k.naming(front), fn(i: Int) -> Bool {
-      let g = c.facts[i];
+      let g = p.fact(i);
       return !g.neg && match (g.o) { Ent(o) => o != g.s && (has(last, o) || c.doings[g.rel].acts), _ => false, };
     }));
     var next: List<Int> = [];
@@ -1182,7 +1182,7 @@ def Run.impact(inout run: Run, p: Program, c: Compiled, name: String, hops: Int,
       if (count >= limit) {
         break;
       }
-      let edges = run.facts_of(n);
+      let edges = run.facts_of(p, n);
       for outward in [false, true] {   // the facts that name it, then those it does something in
         for e in edges {
           let g = run.fact(e);
@@ -1231,8 +1231,8 @@ def Run.findings(inout run: Run, p: Program, c: Compiled) -> List<String> with a
   var denied: List<Gate> = [];
   var pairs: Map<Int, Bool> = map();          // the two names of each denied fact
   var picked: List<Int> = [];                 // the facts with a figure or a date
-  for i in 0 .. len(c.facts) {
-    let g = c.facts[i];
+  for i in 0 .. len(p.facts) {
+    let g = p.fact(i);
     if (g.hedged) {
       continue;
     }
@@ -1262,9 +1262,9 @@ def Run.findings(inout run: Run, p: Program, c: Compiled) -> List<String> with a
   if (len(seeds) > 0) {
     run.need(p, c, seeds);
   }
-  run.need_facts(p, c, fn(k: Picks) => concat(picked, keep(range(0, len(c.facts)), fn(i: Int) => match (c.facts[i].o) {
-    Ent(o) => !c.facts[i].hedged && has(pairs, pair(c.facts[i].s, o)),
-    _ => false,
+  run.need_facts(p, c, fn(k: Picks) => concat(picked, keep(range(0, len(p.facts)), fn(i: Int) -> Bool {
+    let g = p.fact(i);
+    return match (g.o) { Ent(o) => !g.hedged && has(pairs, pair(g.s, o)), _ => false, };
   })));
   // stated and denied: for each denial, the edges between the same two ends whose wordings lie in the same doing, by the same noun
   // where one says it
@@ -1297,9 +1297,6 @@ def Run.findings(inout run: Run, p: Program, c: Compiled) -> List<String> with a
   }
   // two figures, or two dates, for one thing: the edges that end in the world of each
   for world in [FIGURES, DATES] {
-    if (grade(Meaning, world) == 0) {
-      continue;
-    }
     var firsts: Map<String, Said> = map();
     for f in run.said(p, edges_within(Meaning, "", "", world)) {
       let g = f.fact;
@@ -1466,7 +1463,7 @@ struct Links {
 
 def link_spheres(p: Program, c: Compiled, run: Run, labels: List<String>, all: Bool) -> Links with actor_io {
   var out = Links([], map());
-  if (grade(Meaning, LINKS) == 0 || (len(labels) == 0 && !all)) {
+  if (len(labels) == 0) {
     return out;
   }
   let world = "kind of link";
@@ -1517,7 +1514,7 @@ def link_spheres(p: Program, c: Compiled, run: Run, labels: List<String>, all: B
   for d in keys(doings) {
     out.spheres.append(Drawn(d, world, label_of(d, doings[d]), -1, -1, 2, [at[doings[d]]]));
   }
-  if (all && grade(Meaning, MADE_BY) > 0) {
+  if (all && len(run.made) > 0) {
     out.spheres.append(Drawn(MADE_BY, world, "suffix", -1, -1, 1, [0]));
     out.words[MADE_BY] = suffixes();
   }
@@ -1586,17 +1583,14 @@ def chosen_spheres(all: List<Drawn>, first: List<Int>, most: Int) -> List<Bool> 
 // `name`, of all that is in it the names a question about it needs (focus_of) and what the facts that name it say; with no name,
 // the whole program. The spheres are numbered, those of the names first, in the order they were placed, and then those of the kinds of link; at most
 // `most` are given (chosen_spheres), a third of them kinds of link when there are as many:
-//   sphere <number> <world> <label> <depth> <radius> <top layer> <inside> <stated> <crosses>
+//   sphere <number> <world> <label> <depth> <radius> <inside> <stated> <crosses>
 // where the label is the name, the verb or the doing (a world itself: "world"), the depth is how many spheres hold it, one in
 // the other, the radius is the space's (cap_radius), inside is the spheres it lies in directly (meets, "inside"; a group sphere
 // stands for the name it is in), stated the holders it lies in by the stated edge alone, and crosses those it crosses (meets,
 // "overlaps"), all by number, separated by commas. What holds nothing is no sphere: a name lies in the spheres of what holds it,
 // a wording of the facts in the sphere of its doing or its verb, a line each (at most 12 a sphere):
 //   name <number> <name>
-// Then the search graph the space keeps over the spheres, a line for each sphere and layer it has links on:
-//   links <number> <layer> <numbers>
-// and last: `spheres <how many of those there are> <given>`, `layers <the space's layers>`, `entries <all the space holds: spheres
-// and points> <its edges>` (when the whole program is in it, every name, wording, figure and date an entry and every fact an
+// and last: `spheres <how many of those there are> <given>`, `entries <all the space holds: spheres and points> <its edges>` (when the whole program is in it, every name, wording, figure and date an entry and every fact an
 // edge) and `lens`, the counts of names that lie where holders cross, of holders followed by the stated edge alone and of names
 // that found no place, in all of the space.
 def Run.drawn(inout run: Run, p: Program, c: Compiled, name: String, most: Int) -> Result<String, String> with actor_io, approx_route {
@@ -1617,7 +1611,7 @@ def Run.drawn(inout run: Run, p: Program, c: Compiled, name: String, most: Int) 
     focus = Some(focus_of(c.trees, c.nodes.all_of(ids)));
     var said: Map<String, Bool> = map();
     for id in ids {
-      for e in run.facts_of(id) {
+      for e in run.facts_of(p, id) {
         said[e[1]] = true;
       }
     }
@@ -1659,7 +1653,6 @@ def Run.drawn(inout run: Run, p: Program, c: Compiled, name: String, most: Int) 
   };
   var out = "";
   var leaves = "";
-  var links = "";
   let at = len(number);
   for k in 0 .. placed {
     if (!chosen[k]) {
@@ -1690,17 +1683,9 @@ def Run.drawn(inout run: Run, p: Program, c: Compiled, name: String, most: Int) 
     for h in s.inside {
       inside.append(str(place[h]));
     }
-    let top = layer(Meaning, s.entry);
     out += "sphere\t" + me + "\t" + s.world + "\t" + field_str(s.label) + "\t" + str(s.depth) + "\t" + str(cap_radius(Meaning, s.entry)) + "\t" +
-           str(top) + "\t" + join(inside, ",") + "\t" + numbers_of(stated) + "\t" + numbers_of(meets(Meaning, s.entry, "overlaps")) + "\n";
-    for l in 0 .. top + 1 {
-      let ns = numbers_of(neighbors(Meaning, s.entry, l));
-      if (ns != "") {
-        links += "links\t" + me + "\t" + str(l) + "\t" + ns + "\n";
-      }
-    }
+           join(inside, ",") + "\t" + numbers_of(stated) + "\t" + numbers_of(meets(Meaning, s.entry, "overlaps")) + "\n";
   }
-  let layers_n = layers(Meaning);
   let entries = size(Meaning);
   let edges = edge_count(Meaning);
   var lens = 0;
@@ -1713,7 +1698,7 @@ def Run.drawn(inout run: Run, p: Program, c: Compiled, name: String, most: Int) 
       stated_n += len(g.links[n]);
     }
   }
-  return Ok(out + leaves + links + "spheres\t" + str(placed) + "\t" + str(at) + "\nlayers\t" + str(layers_n) + "\nentries\t" + str(entries) + "\t" + str(edges) +
+  return Ok(out + leaves + "spheres\t" + str(placed) + "\t" + str(at) + "\nentries\t" + str(entries) + "\t" + str(edges) +
             "\nlens\t" + str(lens) +
             "\t" + str(stated_n) + "\t" + str(unplaced) + "\n");
 }

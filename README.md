@@ -12,7 +12,7 @@ the page. It reads text by a link grammar: the Link Grammar project's English di
 `std:links`, with definitions of what goes with what; it learns nothing from text and counts nothing. The only C++ of its own splits a datasets-server answer into its
 texts (`src/bridge.cpp`, through Conforma's `extern`).
 
-Release 8.3.0, program format 6, built with Conforma 3.9.0. Every release passes the quality gate of `tests/quality` (below),
+Release 8.4.0, program format 6, built with Conforma 3.10.0. Every release passes the quality gate of `tests/quality` (below),
 and carries its report.
 
 ## How it works
@@ -96,11 +96,15 @@ and carries its report.
    to those it crosses (`meets`, inside and overlaps), and `over` and `under` walk those links up and down without
    scanning the space. What holds an entry is therefore what one text says of it, step by step. Two places lie apart when neither holds the other and nothing lies in both, whether or not their
    spheres touch. The spheres go in 4,096 to a message (`fit_caps`) and come out the same way (`remove_all`), and
-   the space keeps the smallest search graph Conforma allows (`M: 2, ef_construction: 2`): nothing searches it by nearness. A poodle is a dog, a dog a mammal and a pet, so a poodle is a pet, a mammal and an animal.
+   the space keeps no graph of neighbours (`M: 0`): no question searches by nearness, so such a graph would only say again what the
+   spheres, the tags and the edges say. An entry of a name is called by the name's number in the program, so what a walk through the space
+   comes to is the program's record itself, with no list between them. A poodle is a dog, a dog a mammal and a pet, so a poodle is a pet, a mammal and an animal.
    A name that holds nothing is a point where the spheres of what holds it overlap (`fit_caps` with a radius of 0: Conforma
    chooses where by the spheres, not by their order); a name in no tree is a point on the band between the worlds, inside no
    sphere.
-6. **Place what is said.** Everything a question asks by lies in that one space (`src/engine/world.conforma`). The kinds of
+6. **Place what is said.** Everything a question asks by lies in that one space (`src/engine/world.conforma`). What is the same in
+   every program, the worlds of the kinds of link, of the figures and of the dates, and the suffixes, is worked out ahead of time and
+   compiled into the engine as the bytes the space keeps (`src/engine/fixed.conforma`), loaded before anything else goes in. The kinds of
    link have a world of their own, across from the names: each stem a sphere, the verb that tells what is done ("cause") or the
    word that tells what a thing is ("toxic" of "be toxic to"), in it a sphere for each thing said by it that is worded in several ways, and in that a point for
    each wording ("cause", "can cause", "be caused by", denied, of some), tagged with the link types the grammar read it by. What a noun
@@ -206,9 +210,8 @@ object and place, separated by tabs.
 those stops it.
 `--threads` is the threads the text is read on (default: one for each processor of the machine). `space` gives the space a question about NAME runs in (every name
 without one) as Conforma holds it, in lines of fields separated by tabs: each sphere (its tree, name, or name as one text uses it, "cell in
-401a02a01a10:21" for the text that starts there, depth, radius, top
-layer of the search graph, the spheres the space links it into, the holders it lies in by the stated edge alone, and the
-spheres it crosses), the names that hold nothing in each, the search graph's links on each layer, how many entries and
+401a02a01a10:21" for the text that starts there, depth, radius, the spheres the space links it into, the holders it lies in by the stated edge alone, and the
+spheres it crosses), the names that hold nothing in each, how many entries and
 edges the space holds, and how many spheres lie where two holders or more cross, how many holders are followed by the stated edge alone and how many names found no place;
 the page draws it. Findings are: a fact stated and denied; a denial of what follows in
 the space; two figures or two dates of one kind for one thing; names on a cycle. What is said of only some of a kind opposes
@@ -259,7 +262,7 @@ brought up to date, and that program, brought up to date once the log holds 16 M
 came before it. The page shows how much of a file it has read. A file named `.json` or `.jsonl` is read as rows (the
 `"text"` values). Each branch's program file is kept in the browser's IndexedDB. A branch's program is
 decoded by its first question and kept for the next ones, until the branch is written again. The page draws the space a question runs in
-(`space`): the spheres inside one another by the links Conforma's space keeps, and its search graph a band for each layer;
+(`space`): the spheres inside one another by the links Conforma's space keeps;
 clicking a sphere shows what holds it (`over`) and what it holds (`under`), and goes on into its own space. Of a branch with
 more spheres than can be told apart it draws 60: those that lie inside the most others, each with all that holds it. It draws
 the first lines of the example text when it loads. The questions beside that text are asked in a branch of its own, "example". `?math=gpu` (or `shared`, `qpu`) runs the engine's kernels on that math
@@ -271,51 +274,54 @@ puts the same sentences and questions to the site's engine and fails when a fact
 
 ## Measured
 
-Release 8.3.0, the native executable, 4 processors, `ingest --rows`, with nothing else running:
+Release 8.4.0, the native executable, 4 processors, `ingest --rows`, with nothing else running, and 8.3.0 in turn with it (two runs each of the
+first text, one of the others):
 
-| Text | Read and written | Peak memory | Program bytes | Of the text | Facts kept | Names | Let go |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| 2,021,245 bytes of FineWeb-Edu | 19.0 to 21.3 s (3 runs) | 613 MiB | 583,212 | 1/3.5 | 50,613 | 29,072 | 0 |
-| 3,068,561 bytes: 6 documents of 449 to 641 KB | 41.8 s (1 run) | 877 MiB | 802,646 | 1/3.8 | 73,100 | 37,971 | 0 |
-| 10,700,241 bytes of FineWeb-Edu | 93.4 and 106.0 s (2 runs) | 756 and 769 MiB | 2,910,245 | 1/3.7 | 269,938 | 124,127 | 0 |
+| Text | Read and written | 8.3.0 | Peak memory | 8.3.0 | Program bytes | Of the text | Facts kept | Names | Let go |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 2,021,245 bytes of FineWeb-Edu | 21.7 and 22.3 s | 21.5 and 23.1 s | 613 MiB | 613 MiB | 583,212 | 1/3.5 | 50,613 | 29,072 | 0 |
+| 3,068,561 bytes: 6 documents of 449 to 641 KB | 54.7 s | 60.0 s | 791 MiB | 751 MiB | 802,646 | 1/3.8 | 73,100 | 37,971 | 0 |
+| 10,700,241 bytes of FineWeb-Edu | 122.0 s | 124.0 s | 803 MiB | 774 MiB | 2,910,245 | 1/3.7 | 269,938 | 124,127 | 0 |
 
-In turn on the same machine 8.2.0 read the 2 MB in 20.2 to 20.6 s (3 runs), the six documents in 41.8 s and the 10.7 MB in 91.4 and
-92.4 s, at 598, 679 and 751 to 832 MiB.
+8.4.0 reads as 8.3.0 does: the three files are the same byte for byte. The machine is shared and was slower than earlier that day, when
+8.3.0 read the 10.7 MB in 93.4 and 106.0 s.
 
-| | 8.3.0 | 8.2.0 |
+| | 8.4.0 | 8.3.0 |
 |---|---:|---:|
-| The executable, without the grammar | 4,509,712 bytes | 4,497,424 bytes |
-| Its start (`meaning version`, the median of 20, three times) | 3.8 to 4.0 ms | 3.8 to 4.0 ms |
-| The page's engine (WebAssembly), compressed | 1,337,029 bytes | 1,332,086 bytes |
-| The grammar | 3,325,685 bytes | 3,279,961 bytes |
+| The executable, without the grammar | 4,513,808 bytes | 4,509,712 bytes |
+| Its start (`meaning version`, the median of 20, three times) | 4.1 to 4.4 ms | 4.2 to 4.3 ms |
+| The page's engine (WebAssembly), compressed | 1,340,131 bytes | 1,337,029 bytes |
+| The grammar | 3,325,685 bytes | 3,325,685 bytes |
 
-`meaning serve` holds the whole program in the space. On the 10.7 MB, each question 6 times, in 3 processes, each release on the program
-it wrote:
+`meaning serve` holds the whole program in the space. On the 10.7 MB, each question 6 times, in 3 processes, both releases on the same
+program:
 
-| Question to `serve` | 8.3.0 | 8.2.0 |
+| Question to `serve` | 8.4.0 | 8.3.0 |
 |---|---:|---:|
-| the program read and put in the space, before the first answer | 5.1 to 5.3 s | 5.2 to 5.4 s |
-| `ask dog`, `ask bacteria`, `ask city`, `ask leadership` | 2 to 22 ms | 2 to 22 ms |
-| `path dog animal`, `path cat animal` | 0.4 to 3 ms | 0.4 to 0.7 ms |
-| `impact water`, `impact bacteria`, `impact smoking` | 0.4 to 3 ms | 0.3 to 3 ms |
-| `find ? cause cancer`, `find bacteria cause ?`, `find ? is toxic`, `find ? produces oil` | 0.3 to 9 ms | 0.3 to 9 ms |
-| `findings`, and `findings` again | 773 to 804 ms, then under 1 ms | 677 to 705 ms, then under 1 ms |
-| Peak memory | 379 to 389 MiB | 376 to 384 MiB |
+| the program read and put in the space, before the first answer | 4.1 to 4.8 s | 6.2 to 6.3 s |
+| `ask dog`, `ask bacteria`, `ask city`, `ask leadership` | 2 to 28 ms | 2 to 24 ms |
+| `path dog animal`, `path cat animal` | 0.5 to 0.8 ms | 0.5 to 0.9 ms |
+| `impact water`, `impact bacteria`, `impact smoking` | 0.4 to 3 ms | 0.4 to 5 ms |
+| `find ? cause cancer`, `find bacteria cause ?`, `find ? is toxic`, `find ? produces oil` | 0.3 to 10 ms | 0.3 to 10 ms |
+| `findings`, and `findings` again | 797 to 829 ms, then under 1 ms | 765 to 923 ms, then under 1 ms |
+| Peak memory | 280 to 299 MiB | 383 to 389 MiB |
+
+1,389 questions of every kind (852 to the 2 MB program, 537 to the 10.7 MB one) are answered the same by both, letter for letter.
 
 A question in a process of its own (`ask water`, `ask dog`, `ask leadership`, `path dog animal`, `impact water`, `find ? cause cancer`,
-`find ? is toxic`, `findings`) puts in only its part and takes 0.6 to 1.1 s and 120 to 134 MiB on that program (the median of 3 each;
-8.2.0 0.7 to 1.2 s and 117 to 135 MiB). So holding the program pays from about the eighth question on.
+`find ? is toxic`, `findings`) puts in only its part and takes 0.8 to 1.5 s and 120 to 130 MiB on that program (the median of 3 each;
+8.3.0 0.8 to 1.4 s and 120 to 135 MiB). So holding the program pays from about the fifth question on.
 
-In the page's engine (WebAssembly, one thread, under Node.js, one run) the first question to the 10.7 MB program took 7.4 s, at 422 MiB, and
-the next ones 0.6 to 26 ms, the first `findings` 0.5 s. A program made up to hold
+In the page's engine (WebAssembly, one thread, under Node.js, one run) the first question to the 10.7 MB program took 5.2 s, at 326 MiB, and
+the next ones 0.7 to 30 ms, the first `findings` 0.6 s; with 8.3.0 the first took 8.4 s, at 424 MiB. A program made up to hold
 524,288 facts, the most held whole, took 27 s and 728 MiB with 7.3.0; one of 550,832, asked part by part, 2.7 s for the first question and 12
 to 77 ms for the next.
 
 On a program of 1,800,156 facts 6.0.0 took 3.4 to 4.0 s for `ask` and `path` at 492 to 728 MiB; 7.0.0 and later are not measured there.
 
-- **Speed:** 95 to 115 KB/s on the 4 processors, 98 to 117 for 8.2.0 on the same day. At those rates 50 GB would
-  take five to six days. Not run beyond 11.8 MB: not verified. The page's engine (WebAssembly, one thread, under
-  Node.js) read 1,000,000 bytes in 30.2 s at 546 MiB (one run).
+- **Speed:** 56 to 93 KB/s on the 4 processors, the long documents the slowest, and 51 to 94 for 8.3.0 in turn with it. At those of web text
+  50 GB would take six to seven days. Not run beyond 11.8 MB: not verified. The page's engine
+  (WebAssembly, one thread, under Node.js) read 1,000,000 bytes in 35.4 s at 563 MiB, 8.3.0's in 34.9 s at 553 MiB (one run each).
 - **Long headings:** a table of contents of 231 words, nearly all capitalized, is one sentence no linkage links whole:
   reading it alone takes 8 s and 605 MiB (measured with 6.2.0).
 
@@ -329,10 +335,10 @@ checks of what is read, what follows and what is found, and reads back sentences
 WordNet. CI deploys and releases only after it passes, and the release carries its report (`quality-<version>.md`). It fails when a check
 fails or a number falls below `tests/quality/baseline.txt`.
 
-Release 8.3.0 on the three sets. 8.2.0's precision is counted with the facts judged for 8.3.0 listed, so that both are scored the same
+Release 8.4.0 on the three sets; it reads as 8.3.0 does, and scores the same. 8.2.0's precision is counted with the facts judged for 8.3.0 listed, so that both are scored the same
 way:
 
-| Set | Sentences | Precision 8.3.0 | Precision 8.2.0 | Recall 8.3.0 | Recall 8.2.0 |
+| Set | Sentences | Precision 8.4.0 | Precision 8.2.0 | Recall 8.4.0 | Recall 8.2.0 |
 |---|---:|---:|---:|---:|---:|
 | Held out | 150 | 69.3% (337 of 486) | 68.2% (331 of 485) | 71.5% (108 of 151) | 70.9% (107 of 151) |
 | In whole documents of 449 to 641 KB | 117 | 67.5% (204 of 302) | 67.4% (205 of 304) | 62.2% (46 of 74) | 62.2% (46 of 74) |
@@ -404,7 +410,7 @@ way:
 - **What the precisions say:** on the held-out set each fact read was judged against its sentence, but for a few that 6.7.0's
   last rules added and that count as wrong. On the development set a fact that no line lists counts as wrong, right or not,
   so the reader is better than that number.
-- **What is missed:** 44 of the 151 required facts. Of the 98 missed on the development set about a third are items of long
+- **What is missed:** 43 of the 151 required facts, and 90 of the 553 of the development set. Of the 98 that 8.2.0 missed there about a third are items of long
   lists, whose commas can be linked in many ways that cost as little, and about a third are read under a longer or a shorter name.
 
 ## Build and test
@@ -428,7 +434,7 @@ every pull request and on the deployed site.
 
 | Path | What it is |
 |---|---|
-| `src/engine/` | the engine, in Conforma: reader, program, ingest, file, store, the space (expand, world), compiled, query, main (the executable), lib (the page's library) |
+| `src/engine/` | the engine, in Conforma: reader, program, ingest, file, store, the space (expand, world, fixed), compiled, query, main (the executable), lib (the page's library) |
 | `src/bridge.*` | the C++ the engine calls through `extern`: the texts of a datasets-server answer |
 | `grammar/` | the English grammar: the link grammar's dictionary, what is amended in it, how it is compiled (`compile.conforma`), which word a phrase belongs to (`phrases.txt`, with WordNet's types, `types.conforma`), and the licenses |
 | `conforma/` | the Conforma compiler and runtime (submodule, pinned) |

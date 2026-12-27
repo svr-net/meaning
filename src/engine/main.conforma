@@ -31,7 +31,7 @@
 //                        number, a year or a stretch of them ("1800..1900"), or "?" for any: find ? causes cholera
 //     space [NAME] [--limit N]
 //                        the space a question about NAME runs in (every name, without one), as Conforma holds it: the
-//                        spheres, the links it keeps between them and its search graph's layers, at most N spheres (200)
+//                        spheres, and the links it keeps between them, at most N spheres (200)
 //     serve              questions on the standard input, one a line, their fields separated by tabs (ask NAME [LIMIT],
 //                        find SUBJECT KIND OBJECT [LIMIT], impact NAME [HOPS [LIMIT]], findings [LIMIT], path A B,
 //                        space [NAME [LIMIT]]), each answered and followed by a line ".": the program is read once for

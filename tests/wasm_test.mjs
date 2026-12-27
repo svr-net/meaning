@@ -13,7 +13,7 @@ const has = (what, text, part) => check(what, text.includes(part), JSON.stringif
 let threw = '';
 
 const meaning = await loadMeaning({ base: dir, persist: null });
-has('version', (await meaning.version()), 'meaning 8.3.0, program format 6, reading by the English link grammar');
+has('version', (await meaning.version()), 'meaning 8.4.0, program format 6, reading by the English link grammar');
 check('under Node, without WebGPU, the calls give values and gpu is false', meaning.gpu === false, String(meaning.gpu));
 const world = readFileSync('tests/texts/world.txt');
 const sha = createHash('sha1').update(world).digest('hex');
@@ -42,7 +42,7 @@ check('facts: no text', !(await meaning.facts('main')).includes('Remarkably'));
 has('ask: follows', (await meaning.ask('main', 'poodle')), 'poodle be animal');
 has('ask: is', (await meaning.ask('main', 'poodle')), 'is         dog');
 has('space: the spheres of a question', (await meaning.space('main', 'mammal')), '\tmammal\t');
-has('space: every name, and the layers', (await meaning.space('main')), '\nlayers\t');
+has('space: every name, and how many entries and edges the space holds', (await meaning.space('main')), '\nentries\t');
 has('path', (await meaning.path('main', 'Marie Curie', 'Europe')), 'Poland be located in Europe');
 has('impact', (await meaning.impact('main', 'Poland')), 'Warsaw');
 has('find: who', (await meaning.find('main', '?', 'is born in', 'Warsaw')), 'Marie Curie be born in Warsaw');

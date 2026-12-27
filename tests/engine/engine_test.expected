@@ -220,9 +220,10 @@ ok findings: dates a lifetime apart are two of one name
 ok findings: dates that differ
 ok path: the fewest facts between two names
 ok impact: what depends on a name
+ok space: the fixed part is what world.conforma says it is (else run src/engine/fixed_make.conforma)
 ok space: a sphere lies inside what holds it, by the space's links
 ok space: a name that holds nothing lies in the sphere of what holds it
-ok space: the search graph's layers, and every sphere given
+ok space: every sphere given, and how many entries and edges there are
 ok space: at most as many spheres as asked
 ok space: a name not in the program
 ok space: a group of many is no name's sphere
