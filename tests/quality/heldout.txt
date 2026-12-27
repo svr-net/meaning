@@ -924,6 +924,8 @@ This study increases our integrated understanding of sRNA evolution and its pote
 ~ integrated understanding -- of -- potential link | understanding -- of -- potential link
 ~ sRNA derivation -- from -- genome
 ~ association -- between -- sRNA expression | association -- between -- different sRNA expression
+~ genomic architecture -- such as -- srna derivation
+~ organismal complexity -- such as -- association
 
 == S143 3898846433
 He is a part-time doctor, medical writer, and novelist.

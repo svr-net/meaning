@@ -373,6 +373,9 @@ Theories include Drake's plate and jewels, Captain Kidd's bloodstained pirate go
 ~ ancient semi-legendary Acadian Treasure -- be linked to -- mystery
 ~ mystery -- of -- Rennes-le-Chateau
 ~ Glozel -- in -- France
+~ theory -- include -- lost treasure
+~ army payroll -- be left by -- French
+~ theory -- include -- bloodstained pirate gold
 
 == P054 3492905880
 Support Vector Machine is a powerful algorithm used, In high dimensional space Support Vector Machine are very effective, Can deal with any data type via altering the kernel.
@@ -698,6 +701,12 @@ Wageningue University is located in Wageningue, the Netherlands.
 == P111 6703869958
 Military usage includes attacking enemy surface ships (merchant and military), submarines, aircraft carrier protection, blockade running, ballistic missile submarines as part of a nuclear strike force, reconnaissance, conventional land attack (for example using a cruise missile), and covert insertion of special forces.
 ~ conventional land attack -- use -- cruise missile
+~ military usage -- include -- aircraft carrier protection
+~ military usage -- include -- ballistic missile submarine
+~ military usage -- include -- covert insertion
+~ military usage -- include -- reconnaissance
+~ military usage -- include -- blockade running
+~ military usage -- include -- conventional land attack
 
 == P112 6716997185
 PCOS has additional metabolic derangements, such as insulin resistance (IR), impaired glucose tolerance, and dyslipidemia.
@@ -787,6 +796,7 @@ SQL expertise are advantageous in a number of professions such as database devel
 + web developer member_of profession
 + tester member_of profession
 + data analyst member_of profession
+~ SQL expertise -- be advantageous in -- profession
 
 == P124 7052508069
 Oral contraceptives are the most common form of hormonal birth control in the United States, and while research shows that they are safe and effective, the pill can carry risks like any other prescription medication.
@@ -849,6 +859,11 @@ The author Mr. Madsen is the president of greatest civil drafting and drawing fi
 + conversation fluency member_of language skill | conversation fluency member_of skill
 ~ social problem member_of skill
 ~ strategy -- be used to teach -- skill
+~ skill -- such as -- social problem.-solving
+~ advanced language skill -- such as -- conversation fluency
+~ advanced language skill -- such as -- social problem.-solving
+~ strategy -- be used to teach -- advanced language skill
+~ advanced language skill -- such as -- sentence complexity
 
 == P135 7557887159
 Judges Brett Kavanaugh and Janice Rogers Brown wrote separate dissents from the court’s denial of rehearing.
@@ -960,6 +975,8 @@ Privacy leads to Security Privacy is the user right and security is the safeguar
 ~ NSA -- be -- intruder
 ~ hacker -- be -- intruder
 ~ privacy -- 's -- internet user
+~ private and confidential data -- be intact without -- access
+~ confidential data -- be intact without -- access
 
 == P153 8327873228
 Bronchodilators are drugs that help to keep the bronchi (tubes leading into the lungs) open to ease the patient's breathing.
@@ -1073,6 +1090,7 @@ They invented the bow and arrow. They traded and store food. 3: In Virginia ther
 
 == P170 9351909484
 The Islands are part of the Galapagos National Park and have a lot of restrictions to preserve the ecosystem.
+~ Islands -- be part of -- Galapagos National Park
 
 == P171 9362599181
 Now BMI is an international standard for measuring obesity and body fat.
@@ -1220,6 +1238,7 @@ We will submit our findings, such as species records, to online platforms like t
 Spikerushes grow from robust rhizomes that are a food source for a number of animals including Magpie Geese (Anseranas semipalmata) and it grows in waters up to 2 m deep.
 + Magpie Geese member_of animal | Magpie Goose member_of animal | magpie goose member_of animal
 ~ Magpie Geese -- be -- Anseranas semipalmata
+~ spikerush -- grow from -- robust rhizome
 
 == P196 10663839689
 Goat milk is used for making cheese, yogurt and ice cream, and can be fed to other animals.
@@ -1535,6 +1554,7 @@ Fitness devices like the Fitbit send data like steps taken, flights of stairs cl
 + Fitbit member_of fitness device | Fitbit is_a fitness device | Fitbit member_of device
 ~ step taken member_of data
 ~ heartrate member_of data
+~ data -- like -- step
 
 == R072 6947218401
 Indeed, philosophers who believe there are good reasons for distinguishing morally between Trolley and Bridge are unlikely to be convinced by the above debunking explanation, for the following reason.
@@ -1597,6 +1617,7 @@ Importantly, delivering these commitments builds trust between developed and dev
 ~ country -- need to solve -- problem
 ~ country -- need to -- work
 ~ developing country -- need to solve -- problem
+~ delivering commitments -- build -- trust
 
 == H004 310311420
 If they receive services from our Aged and Disability department they can also be put on our Client Heatwave Register so we can check in on them too.
@@ -1858,6 +1879,7 @@ TSH is produced by the pituitary gland and is part of the body's feedback system
 ~ amount -- of -- t3
 ~ amount -- of -- thyroid hormones t4
 ~ TSH -- be produced by -- gland
+~ T4 -- in -- blood
 
 == H048 493686200
 The California Missions Resource Center Store will closed until June 30.
@@ -1967,6 +1989,10 @@ You can find metric conversion tables for SI units, as well as English units, cu
 ~ unit -- as well as -- data
 ~ unit -- as well as -- english unit
 ~ unit -- as well as -- currency
+~ SI unit -- as well as -- data
+~ SI unit -- as well as -- currency
+~ SI unit -- as well as -- english unit
+~ metric conversion table -- for -- SI unit
 
 == H061 942151699
 The Samba dance is very different from other formal dance forms.
@@ -2071,6 +2097,7 @@ Cyberbullying is the name given to bullying by cellphone texting, email or throu
 ~ Internet chatroom member_of website
 ~ social networking member_of website
 ~ Cyberbullying -- be -- name
+~ name -- be given to bully by -- cellphone texting
 
 == H074 270890460
 Perhaps media practitioners need to develop an oath like the doctors’ Hippocratic Oath that determines the way we operate and ensures we are not used by anyone who would abuse media tools.
@@ -2109,6 +2136,7 @@ This was part of the freedom which burgesses and guild members enjoyed from othe
 ~ part -- of -- freedom
 ~ burgess -- enjoy from -- jurisdiction
 ~ guild member -- enjoy from -- jurisdiction
+~ jurisdiction -- of -- regality
 
 == H078 600941027
 New twigs are densely covered with brown hairs; old stems become reddish-brown to grey.
@@ -2206,6 +2234,10 @@ While there are numerous exceptions to every rule and every has its nuances, the
 == H091 1029683595
 If there is an overload of negative stimuli then the child is sure to have a negative attitude and low self esteem later in life.
 ~ overload -- of -- stimuli
+~ child -- be sure to have -- low self esteem
+~ low self esteem -- in -- life
+~ overload -- of -- negative stimuli
+~ child -- be sure to have -- negative attitude
 
 == H092 222095095
 She decided to unlock herself instead of putting other people at risk.
@@ -2598,6 +2630,9 @@ Malware as a Service (MaaS) uses the public cloud to help organizations guard ag
 ~ distributed denial -- of -- service
 ~ malware -- as -- Service
 ~ denial -- of -- service
+~ public cloud -- be used to help -- organization
+~ organization -- be helped to guard against -- common attack
+~ Malware as a Service -- use to help -- organization
 
 == N059 4871037289
 What is the fingering for middle C?

@@ -100,12 +100,14 @@ COPY --from=test-run /out/ /
 
 # The quality gate (tests/quality, see its README.md): the executable measured on three gold sets of FineWeb-Edu sentences, one
 # of them read in whole documents (precision and recall of the facts read), and on constructed checks (what is read, what
-# follows, what is found), as a report in Markdown (/quality.md). It fails when a number falls below tests/quality/baseline.txt
-# or a check fails, and every deploy and release waits for it (.github/workflows/pages.yml).
+# follows, what is found), and by the backtest, which writes sentences from facts with the nouns and verbs of WordNet and reads them
+# back; as a report in Markdown (/quality.md). It fails when a number falls below tests/quality/baseline.txt or a check fails,
+# and every deploy and release waits for it (.github/workflows/pages.yml).
 FROM engine-build AS quality-run
 COPY tests/quality/ tests/quality/
 COPY --from=fineweb / tests/fineweb/
-RUN mkdir -p /out && { node tests/quality/score.mjs build/meaning tests/quality tests/fineweb/larger.json > /out/quality.md; s=$?; cat /out/quality.md; [ $s -eq 0 ]; }
+COPY --from=grammar /wordnet/ /wordnet/
+RUN mkdir -p /out && { node tests/quality/score.mjs build/meaning tests/quality tests/fineweb/larger.json /wordnet > /out/quality.md; s=$?; cat /out/quality.md; [ $s -eq 0 ]; }
 FROM scratch AS quality
 COPY --from=quality-run /out/ /
 

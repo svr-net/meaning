@@ -1,12 +1,15 @@
 // The quality gate: the meaning executable measured against the gold sets and the checks of tests/quality, as a report in
 // Markdown on the standard output. It fails (exit 1) when a number falls below its baseline or a check fails, and every
 // release waits for it (.github/workflows/pages.yml).
-//   node tests/quality/score.mjs MEANING [DIR] [DOCUMENTS]          DIR is tests/quality by default
-//   node tests/quality/score.mjs MEANING DIR DOCUMENTS --baseline   prints the measured numbers in baseline.txt's form, and fails nothing
+//   node tests/quality/score.mjs MEANING [DIR] [DOCUMENTS] [WORDNET]          DIR is tests/quality by default
+//   node tests/quality/score.mjs MEANING DIR DOCUMENTS WORDNET --baseline     prints the measured numbers in baseline.txt's form, and fails nothing
 //
 // DOCUMENTS is the whole documents that documents.txt's sentences stand in, as the datasets server answers (larger.json of
 // `make fineweb-cache`). Each is read whole, and a sentence is given the facts read at a place in it. Without the file that
 // set is not measured, and the report says so; a release needs it (.github/workflows/pages.yml).
+//
+// WORDNET is the directory of WordNet's database files, whose nouns and verbs the backtest puts into sentences that state facts by how
+// they are made (backtest.mjs). Without it the backtest is not run, and the report says so; the Dockerfile's `quality` target gives it.
 //
 // Each sentence of a gold set is put alone into a store of its own (`meaning put`), and the facts it gave (`meaning facts
 // --fields`) are compared with the block's by the two names a fact joins and whether it is denied, not by its kind: the
@@ -20,12 +23,13 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { availableParallelism, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { backtest } from './backtest.mjs';
 
 const args = process.argv.slice(2);
 const writeBaseline = args.includes('--baseline');
-const [meaning, dirArg, documentsFile] = args.filter((a) => a !== '--baseline');
+const [meaning, dirArg, documentsFile, wordnet] = args.filter((a) => a !== '--baseline');
 if (!meaning) {
-  console.error('usage: node tests/quality/score.mjs MEANING [DIR] [DOCUMENTS] [--baseline]');
+  console.error('usage: node tests/quality/score.mjs MEANING [DIR] [DOCUMENTS] [WORDNET] [--baseline]');
   process.exit(2);
 }
 const dir = dirArg || 'tests/quality';
@@ -255,12 +259,19 @@ const version = run(['version']).trim();
 const documents = rowsOf(documentsFile).length > 0;
 const sets = [await score('fineweb'), await score('heldout'), ...(documents ? [await score('documents')] : [])];
 const checked = await checks('checks.txt');
+const back = wordnet ? backtest(meaning, wordnet) : null;
+const slug = (name) => name.toLowerCase().replace(/[^a-z]+/g, '-').replace(/^-|-$/g, '');
+const precisionOf = (rows) => rows.reduce((n, r) => n + r.right, 0) / rows.reduce((n, r) => n + r.read, 0);
 rmSync(work, { recursive: true, force: true });
 
 if (writeBaseline) {
   for (const s of sets) {
     console.log(`${s.name} precision ${floor3(s.precision).toFixed(3)}`);
     console.log(`${s.name} recall ${floor3(s.recall).toFixed(3)}`);
+  }
+  if (back) {
+    console.log(`backtest precision ${floor3(precisionOf(back.rows)).toFixed(3)}`);
+    for (const r of back.rows) console.log(`backtest ${slug(r.name)} ${floor3(r.found / r.required).toFixed(3)}`);
   }
   process.exit(0);
 }
@@ -272,6 +283,13 @@ for (const s of sets) {
     const key = `${s.name} ${what}`;
     if (!want.has(key)) throw new Error(`baseline.txt has no "${key}"`);
     gate.push({ key, value: floor3(s[what]), floor: want.get(key) });
+  }
+}
+if (back) {
+  const numbers = [['precision', precisionOf(back.rows)], ...back.rows.map((r) => [slug(r.name), r.found / r.required])];
+  for (const [what, value] of numbers) {
+    if (!want.has(`backtest ${what}`)) throw new Error(`baseline.txt has no "backtest ${what}"`);
+    gate.push({ key: `backtest ${what}`, value: floor3(value), floor: want.get(`backtest ${what}`) });
   }
 }
 const failedChecks = checked.filter((c) => c.fails.length > 0);
@@ -293,6 +311,20 @@ for (const g of gate) out.push(`| ${g.key} | ${g.value.toFixed(3)} | ${g.floor.t
 if (failedChecks.length) {
   out.push('', '## Checks that fail', '');
   for (const c of failedChecks) for (const f of c.fails) out.push(`- ${c.id}: ${f}`);
+}
+if (back) {
+  out.push('', '## Backtest: sentences written from facts, read back', '');
+  out.push(`${back.nouns} nouns and ${back.verbs} verbs of WordNet, each in every pattern it fits.`, '');
+  out.push('| Pattern | Sentence | Facts stated | Found | | Facts read | Stated | |', '|---|---|---:|---:|---:|---:|---:|---:|');
+  for (const r of back.rows) out.push(`| ${r.name} | ${r.shape} | ${r.required} | ${r.found} | ${pct(r.found / r.required)} | ${r.read} | ${r.right} | ${pct(r.right / (r.read || 1))} |`);
+  out.push('', `Words missed in most of the patterns they stand in, which the grammar does not know as they are used there (${back.words.length}): ${back.words.map((w) => w.word).join(', ')}.`);
+  out.push('', 'Sentences missed, some of each pattern:', '');
+  for (const r of back.rows) {
+    const step = Math.max(1, Math.floor(r.missed.length / 3));
+    for (const m of r.missed.filter((_, i) => i % step === 0).slice(0, 3)) out.push(`- ${r.name}: ${m.text} (not read: ${m.lost.join('; ')})`);
+  }
+} else {
+  out.push('', 'Backtest: not run, as this run was not given WordNet.');
 }
 const quote = (t) => t.replace(/\s+/g, ' ').slice(0, 160) + (t.length > 160 ? '…' : '');
 for (const s of sets) {

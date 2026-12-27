@@ -12,7 +12,7 @@ the page. It reads text by a link grammar: the Link Grammar project's English di
 `std:links`, with definitions of what goes with what; it learns nothing from text and counts nothing. The only C++ of its own splits a datasets-server answer into its
 texts (`src/bridge.cpp`, through Conforma's `extern`).
 
-Release 8.2.0, program format 6, built with Conforma 3.9.0. Every release passes the quality gate of `tests/quality` (below),
+Release 8.3.0, program format 6, built with Conforma 3.9.0. Every release passes the quality gate of `tests/quality` (below),
 and carries its report.
 
 ## How it works
@@ -41,7 +41,8 @@ and carries its report.
    for none, and an "it" that names nothing ("it rains", "it is clear that") for nothing. The reader takes a fact wherever the links join two names: a noun (a kind of thing, by its base form) or a proper noun (an individual, as
    written), with the words linked to it as parts of one name. Its kind is the grammar's: the link types between the two
    names and the base forms of the words on the way ("Paris is the capital of France": `S O M J`, "be capital of"; "Marie
-   Curie was born in Warsaw": `S P MV J`, "be born in"; "sports such as tennis": `M J`, "such as"). The engine holds no
+   Curie was born in Warsaw": `S P MV J`, "be born in"; "sports such as tennis": `M J`, "such as", and so "foods (e.g., bread)", "drugs, for example aspirin" and, of
+   some of them, "farmers, especially women"). The engine holds no
    list of relations: each kind is kept once, in the program, as the text gives it. A verb linked to "not", "no longer", "by
    no means" or "without" denies a fact, as "no" or "none of" before its subject does; a modal says it may hold, and so does
    "if", "whether", "unless" or "lest" before its clause ("he asked whether whales are fish": "whale may be fish"), of which

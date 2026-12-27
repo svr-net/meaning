@@ -58,9 +58,11 @@ definition it changes stands in the dictionary: the build stops when a dictionar
 |---|---|
 | A comma of a list of nouns costs nothing, a comma after an adjective a little | "fruits, honey, corn syrup and sugar" |
 | Two nouns with only a comma between are rather two names of one thing than a list | "sepsis, a response" |
-| A noun after a comma is one of a list before it is another name | "tea, coffee, milk and juice" |
+| A noun after a comma is one of a list before it is another name, a plural above all | "tea, coffee, milk and juice" |
 | A list may be as long as it is after a preposition, and "such as" and "including" take all of it | "crops, including almond, peach, and apple" |
-| "such as" and "including" hang from a noun, by a link of their own (`Mz`), and from a verb only after a comma | "many sports exist, including tennis" |
+| "such as" and "including" hang from a noun, by a link of their own (`Mz`), and from a verb rather after a comma | "many sports exist, including tennis", "changes can occur such as bone loss" |
+| "for example", "for instance", "e.g.", "especially", "particularly" and "notably" say what sorts there are, as "such as" does; the last three of some of a sort only | "foods (e.g., bread and cheese)", "farmers, especially women" |
+| A phrase before a list takes the list; what stands in it after its first may have a phrase, a participle or a clause of its own | "foods like bread, cheese, and milk are cheap", "bread, tiles made in Rome, and milk" |
 | "various other", "numerous other", "certain other" and "countless other" count a noun as "most other" does | "and various other islands" |
 | A name in a list may have another in brackets; between commas "or" gives another name | "insulin resistance (IR), …", "CMYK, or 4-color printing, is used" |
 | A colon after a noun says what sorts it has, as "such as" does, and holds its list by a link of its own (`ZL`) | "three things: flour, sugar and butter" |
@@ -78,7 +80,7 @@ definition it changes stands in the dictionary: the build stops when a dictionar
 | "and even" and "or rather" join what follows a preposition | "such as fever, chills and even a cough" |
 | "etc." ends a list as its last word | "butter, cheese, etc. are sold" |
 | A noun may stand without its determiner | "used for tennis elbow" |
-| The plural of a listed noun that the dictionary knows as a verb alone is a noun too; sciences and materials it lacks are listed ("mechanics", "statistics", "healthcare", …) | "plants, soils and livestock" |
+| Nouns it knows as verbs alone are listed; the plural of a listed noun that it knows as a verb alone is a noun too; sciences and materials it lacks are listed ("mechanics", "statistics", "healthcare", …) | "blood tests and brain scans", "plants, soils and livestock" |
 | A word it does not list is one thing when it ends in -is, and says what a thing is like when it is two words ending in -ing | "sepsis", "life-altering" |
 | "of" between two proper names makes them one name | "Journal of Medical Ethics" |
 | A word that may be a preposition is one before it is part of the verb | "the report calls on governments" |
@@ -99,7 +101,12 @@ definition it changes stands in the dictionary: the build stops when a dictionar
 | A participle between commas is one of a list before it says how something is done | "washed, dried in ovens, and shipped to Europe" |
 | Two things for each of two are rarer than two verbs with an object each | "teaching music and writing songs" |
 | A noun right after a verb is its object before it is a quality | "Smoke blocks light" |
-| Whom a sentence calls on is the last way to read a noun before a verb | "Enzymes digest food, copy DNA" tells no one to copy |
+| Whom a sentence calls on is the last way to read a noun before or after a verb, and what follows a comma is seldom told to anyone | "Enzymes digest food, copy DNA" tells no one to copy |
+| What a verb is said of is one kind of thing before it is two things: a noun before a noun is a part of its name; a person's name is seldom | "make glass bottles", "offer health services", but "gave Mary flowers" |
+| A list of three verbs costs more than one of three nouns | "They sell shoes, used cars, and frames" |
+| Verbs of its lists that always have an object have none before the preposition `phrases.txt` gives them | "they guard against attacks", "the oil morphs into gas", "they begged for bread" |
+| What measures or gathers is a noun by itself; "are" may follow what gathers many; tens and thousands are things too | "one breed", "the team are ready", "units, tens, hundreds and thousands" |
+| A name or an abbreviation stands before a noun nearly as easily as a noun does | "MRI and CAT scans" |
 | "down", "even", "home", "near" and "still" are seldom verbs | "problems, and even many cases" |
 | The nouns of its lists of persons are marked: a person (`.n-h`), a man (`.n-m`), a woman (`.n-f`), or a person or a thing (`.n-e`); the words among them that name no person ("computer", "carrier") are not, and persons it lists elsewhere are | "he" may be a guard, "it" no physicist |
 | A given name it says may be either's is a man's or a woman's where it is clearly one, and a place where it is that first | "Peter", "Anna", "in Paris" |

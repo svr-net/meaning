@@ -738,6 +738,8 @@ Offer ranges from jewelry engraving, trellis rings, diamond frame to emerald cut
 ~ elegant option -- for -- ring
 ~ option -- for -- ring
 ~ range -- from -- jewelry engraving
+~ range -- from -- trellis ring
+~ range -- from -- diamond frame
 
 == D113 dadc1e78d4a3:215740
 Find a stunning edit of inimitable top alternative engagement ring trends on the market.

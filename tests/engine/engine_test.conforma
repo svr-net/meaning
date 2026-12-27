@@ -786,6 +786,23 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   let sorts = try read_lines(g, "The country has roads, and features such as hills and lakes.");
   check("reader: \"such as\" says the sorts of the noun before it alone", contains(sorts, "feature | M J | such as | hill") &&
         contains(sorts, "feature | M J | such as | lake") && lacks(sorts, "road | M J | such as | hill"), str(sorts));
+  let shown = try read_lines(g, "Farmers need foods (e.g., bread and cheese). The law helps farmers, especially women. Shops sell tools, " +
+                                "for example hammers and saws. Doctors use drugs (for example, aspirin and insulin).");
+  check("reader: \"for example\" and \"e.g.\" say the sorts as \"such as\" does, \"especially\" some of them",
+        contains(shown, "food | M J | such as | bread") && contains(shown, "food | M J | such as | cheese") &&
+        contains(shown, "farmer | D MX J | such as | woman") && contains(shown, "tool | MX J | such as | hammer") &&
+        contains(shown, "tool | MX J | such as | saw") && contains(shown, "drug | MX J | such as | aspirin") &&
+        contains(shown, "drug | MX J | such as | insulin"), str(shown));
+  check("reader: brackets that open a text with \"for example\"", len(try read_lines(g, "(For example, bread and cheese).")) == 0,
+        str(try read_lines(g, "(For example, bread and cheese).")));
+  let own = try read_lines(g, "Shops sell bread, tiles made in Rome, and milk. Foods like bread, cheese, and milk are cheap.");
+  check("reader: an item of a list may have something of its own, and a phrase before a list takes all of it",
+        contains(own, "shop | S O | sell | bread") && contains(own, "shop | S O | sell | tile") &&
+        contains(own, "shop | S O | sell | milk") && contains(own, "food | M J | like | bread") &&
+        contains(own, "food | M J | like | cheese") && contains(own, "food | M J | like | milk"), str(own));
+  let arab = try read_lines(g, "In the north, Arab culture dominates. The shops sell French wine. The English units are old.");
+  check("reader: what is always written with a capital keeps it in a name", contains(arab, "Arab culture | S CO J | dominate in | north") &&
+        contains(arab, "shop | D S O | sell | French wine"), str(arab));
   let crops = try read_lines(g, "Farmers feared the storms, floods and drought, a danger to crops. Mercury, not the Moon, is a planet.");
   check("reader: one thing after a list is the last item's other name, and after \"not\" it is none",
         contains(crops, "drought | D MX | be | danger") && lacks(crops, "storm | MX | be | danger") &&

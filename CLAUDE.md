@@ -75,6 +75,13 @@
 - "include in testing larger fineweb documents" (settled as: the first six documents of sample-10BT of 100,000 tokens or more, 449 to
   641 KB each, are downloaded once and cached, never committed; the command's tests read them whole, and the quality gate measures 117
   random sentences where they stand in them, annotated before any reader was run on them; a release needs them)
+- "would it help to reverse engineer the correct behaviour and try to replicate", then "Start with the lists", then "is it posible to have
+  something like self-continues-backtest by reverse engineering from correct behaviour" (settled as: yes, for finding what the
+  definitions of English get wrong, not for changing them by itself, as nothing is learned from text; from a fact that is right and
+  missed one goes back to the links that would say it and to what the grammar costs more than they do, and a person writes the general
+  rule; and the backtest goes from facts to sentences and back: sentence patterns written by hand, whose facts are known by how they
+  are made, are filled with every common noun and verb of WordNet, read, and compared, in the quality gate of every release; lists of
+  things and lists of examples were done first)
 
 The specification these add up to, as confirmed with the owner:
 
