@@ -10,7 +10,6 @@
 #   empty    a noun that names nothing by itself, or a year, takes no phrase: the verb does
 #   how      the object says how the verb is done ("in this way"): the verb
 #   when     the object is a time after such a preposition ("in winter"), and the noun is not listed with it: the verb
-#   apart    a comma stands between: the verb
 #   noun     the noun is listed with the preposition ("access to"), or is made of a verb that takes it by itself ("reaction to",
 #            "suffering from"): the noun
 #   verb     the verb is listed with it, as it takes it beside an object ("add the tree to"): the verb. One that takes it by itself
@@ -119,7 +118,7 @@ noun for: disdain disregard disrespect drug emblem encouragement endorsement ent
 noun for: evidence excuse expense expertise explanation eye facility fee fight flair fondness food forecast formula forum
 noun for: foundation framework fuel fund funding future gift goal grant ground grounds groundwork guide guideline habitat
 noun for: hope hotspot hunger hunt impetus implication incentive indication infrastructure instruction insurance interface
-noun for: invoice job justification knack lesson license limit location logic longing love lust magnet market material meaning
+noun for: invoice job justification knack lesson license location logic longing love lust magnet market material meaning
 noun for: means measure mechanism medicine menu metaphor method milestone model money motivation motive name need niche
 noun for: nominee nostalgia notation objective obligation opportunity option order outlet outlook partner passion patent
 noun for: payment penalty permission permit petition place placeholder plan platform plea policy position possibility
@@ -154,7 +153,7 @@ noun from: retreat return revelation revenue runoff sample scene selection separ
 noun from: sound spillover statement story student subsidy suffering suggestion support survivor testimony threat transfer
 noun from: transition translation trash trauma vapor vapour view visit visitor volunteer warning waste water wave
 noun from: withdrawal word wound
-noun at: anger astonishment attempt chance clerk dismay fellow glance glimpse instructor job lecturer look outrage peek professor
+noun at: anger astonishment attempt chance clerk dismay fellow glance glimpse job lecturer look outrage peek professor
 noun at: researcher scientist shock shot stab stare student success surprise teacher
 noun about: agreement allegation anecdote announcement anxiety argument article assertion assumption awareness belief book
 noun about: clue comment complaint concern conclusion confusion controversy conversation curiosity data debate decision
@@ -183,18 +182,13 @@ noun toward,towards: shift step tendency trend
 noun by: article attack attempt book claim composition decision deposition drawing essay execution film import invasion
 noun by: invention music novel painting paper photo photograph play poem quote raid remark report review sculpture song
 noun by: speech statement story study translation use visit work writing
-noun between: agreement alliance association balance barrier battle bond border boundary break bridge chasm choice clash
+noun between: agreement alliance association balance barrier battle bond border boundary bridge chasm choice clash
 noun between: collaboration communication comparison competition compromise conflict confusion connection contact contrast
 noun between: conversation cooperation correlation correspondence dialogue difference discrepancy discrimination disparity
 noun between: distance distinction divide division encounter equality exchange friction friendship gap harmony hostility
 noun between: interaction interface interplay interval link linkage love marriage match mediator meeting merger negotiation
 noun between: overlap pact parallel partnership peace relation relationship resemblance rivalry separation similarity space
 noun between: struggle symmetry synergy tension tie transition treaty truce union variation war
-
-# nouns that take the preposition after an "of" ("the use of tools in schools"), beside those above and those made of a verb that takes
-# it after its object ("the addition of salt to water"); what is made of a verb takes "by" so ("the use of tools by birds")
-of in: application effectiveness efficacy function importance instructor involvement lecturer participation place professor
-of in: representation role significance use usage usefulness
 
 # verbs that take the preposition after their object
 verb to: acclimate accustom adapt add address adjust administer admit affix allocate allot anchor append apply appoint
@@ -274,7 +268,7 @@ when: after at before between by during for from in on over since throughout unt
 near: against at by from in on over
 
 # what a preposition goes with where nothing else tells
-mostly verb: because before after by despite during into onto since through throughout to toward towards until upon via while with
+mostly verb: because before after despite during into onto since through throughout to toward towards until upon via while with
 mostly noun: about along among amongst around between concerning from including like of on per regarding such than under within
 
 # the types: a WordNet noun and which of its senses, or words by themselves

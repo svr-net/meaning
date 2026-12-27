@@ -76,7 +76,7 @@ def definitions(s: String) -> Result<Definitions, String> {
     let said = words_of(cut[0]);
     let words = words_of(cut[1]);
     let what = said[0];
-    if (len(said) == 2 && list.contains(["itself", "noun", "verb", "how", "of"], what)) {
+    if (len(said) == 2 && list.contains(["itself", "noun", "verb", "how"], what)) {
       for p in split(said[1], ",") {
         if (!list.contains(d.prepositions, p)) {
           d.prepositions.append(p);
@@ -123,8 +123,8 @@ def definitions(s: String) -> Result<Definitions, String> {
       return Err("phrases.txt: " + line);
     }
   }
-  if (len(d.prepositions) > 16 || len(d.types) > 32) {
-    return Err("phrases.txt: more than 16 prepositions or 32 types");
+  if (len(d.prepositions) > 32 || len(d.types) > 32) {
+    return Err("phrases.txt: more than 32 prepositions or types");
   }
   return Ok(d);
 }
@@ -285,23 +285,6 @@ def Definitions.noun_takes(d: Definitions, w: WordNet, noun: String, p: String) 
   }
 }
 
-// Whether a noun takes a phrase with `p` after one with "of": "the use of tools in schools", "the addition of salt to water". It is
-// listed so, or takes the phrase by itself, or is made of a verb that takes it beside an object; and what is done is done by someone:
-// "the discovery of radium by the Curies".
-def Definitions.noun_takes_after(d: Definitions, w: WordNet, noun: String, p: String) -> Bool {
-  if (d.lists_it("of " + p, noun)) {
-    return true;
-  }
-  // "the increase of prices in Germany" may be of the prices there, and "the influence of forces from the side" is none from it
-  if (p == "in") {
-    return false;
-  }
-  return (p != "from" && d.noun_takes(w, noun, p)) || d.lists_it("itself " + p, noun) || match (get(w.made, noun)) {
-    Some(vs) => p == "by" || list.any(vs, fn(v: String) => d.lists_it("itself " + p, v) || d.lists_it("verb " + p, v)),
-    None => false,
-  };
-}
-
 // The types the definitions speak of, by their synset, and what they say of each: "in" of one that takes "in", "=tool" of a tool.
 def Definitions.told(d: Definitions, w: WordNet) -> Result<Map<Int, List<String>>, String> {
   var out: Map<Int, List<String>> = map();
@@ -422,21 +405,6 @@ def placed(w: WordNet, told: Map<Int, List<String>>) -> Map<Int, List<String>> w
   return out;
 }
 
-// What no thing in two words begins with, though WordNet lists it: "giving birth", "making love" say what is done.
-const DONE_TO: List<String> = ["getting", "giving", "having", "keeping", "killing", "making", "passing", "raising", "taking"];
-
-// The second words that are a part of the verb before them: "carrying out".
-const PARTS: List<String> = ["about", "across", "after", "ahead", "along", "apart", "around", "aside", "at", "away", "back", "behind", "by", "down", "for",
-                             "forth", "from", "in", "into", "of", "off", "on", "out", "over", "round", "through", "to", "together", "under", "up", "upon", "with"];
-
-// Whether WordNet lists two words, of which one is an -ing form, as the name of one thing: "drinking_water", "operating_system",
-// "air_conditioning". The dictionary may take the other for what is drunk, or for who conditions.
-def is_two(x: String) -> Bool {
-  let two = split(x, "_");
-  return len(two) == 2 && is_word(two[0]) && is_word(two[1]) && len(two[0]) > 2 && !list.contains(PARTS, two[1]) && !list.contains(DONE_TO, two[0]) &&
-         ((ends_with(two[0], "ing") && len(two[0]) > 5) || (ends_with(two[1], "ing") && len(two[1]) > 5));
-}
-
 // What every word that the dictionary lists says of a phrase beside it.
 def phrases(source: String, w: WordNet) -> Result<Phrases, String> with actor_io {
   var d = try definitions(source);
@@ -444,7 +412,7 @@ def phrases(source: String, w: WordNet) -> Result<Phrases, String> with actor_io
   let lies = placed(w, told);
   var words: Map<String, Bool> = map();
   for x in list.concat(keys(w.nouns), keys(w.verbs)) {
-    if (is_word(x) || is_two(x)) {
+    if (is_word(x)) {
       words[x] = true;
     }
   }
@@ -477,9 +445,6 @@ def phrases(source: String, w: WordNet) -> Result<Phrases, String> with actor_io
       if (d.noun_takes(w, x, p)) {
         noun = noun | 1 << i;
       }
-      if (is_noun && d.noun_takes_after(w, x, p)) {
-        noun = noun | 1 << (16 + i);
-      }
       if (d.lists_it("verb " + p, x)) {
         verb = verb | 1 << i;
       }
@@ -487,7 +452,7 @@ def phrases(source: String, w: WordNet) -> Result<Phrases, String> with actor_io
         how = how | 1 << i;
       }
     }
-    if ((is_noun || is_two(x)) && has(w.nouns, x)) {
+    if (is_noun && has(w.nouns, x)) {
       let senses = w.nouns[x];
       for k in 0 .. len(senses) {
         let t = w.nearest(senses[k], told);
@@ -524,8 +489,7 @@ def phrases(source: String, w: WordNet) -> Result<Phrases, String> with actor_io
         may = may | 1 << i;
       }
     }
-    // what is a name in two words is kept whatever it says, as that is what it says first of all
-    if ((noun | verb | near | how | types | may) == 0 && !is_two(x)) {
+    if ((noun | verb | near | how | types | may) == 0) {
       continue;
     }
     let one = Says(u32(noun), u32(verb), u32(near), u32(how), u32(types), u32(may));

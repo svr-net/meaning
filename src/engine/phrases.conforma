@@ -27,7 +27,6 @@ enum Side {
   Either,
   OfNoun,
   OfVerb,
-  OfFirst(Int),   // of a noun farther before it, that the nearest one hangs from: "the use" in "the use of tools in schools"
 }
 
 // A word beside a phrase: the base form of what it names, and of the verb it is a form of ("" for none), and whether it is a year,
@@ -37,22 +36,6 @@ struct Beside {
   verb: String,
   year: Bool,
   time: Bool,
-}
-
-// A noun farther before a phrase, that the one right before it hangs from (a list's items, or one), and the preposition it hangs by:
-// "of" in "the use of tools in schools", "to" in "damage to trees from storms".
-struct First {
-  nouns: List<Beside>,
-  by: String,
-}
-
-// What stands before a phrase and may hold it: the verbs it may be said of, the nouns right before it (a list's items, or one), and
-// those farther before, the nearest first. `apart`: a comma stands right before the phrase.
-struct Before {
-  verbs: List<Beside>,
-  nouns: List<Beside>,
-  firsts: List<First>,
-  apart: Bool,
 }
 
 // Whether the word that starts at `from` in `words`, ended by a space, comes before `w`: -1, after it: 1, or is it: 0.
@@ -67,8 +50,7 @@ def against(words: Bytes, from: Int, w: Bytes) -> Int {
   return match (k == len(w) || words[from + k] > w[k]) { true => 1, false => -1, };
 }
 
-// Which of the words that say something a word is; -1 for none.
-def Phrasing.which(t: Phrasing, word: String) -> Int {
+def Phrasing.says(t: Phrasing, word: String) -> Says {
   let w = bytes(word);
   var low = 0;
   var high = len(t.starts);
@@ -76,7 +58,7 @@ def Phrasing.which(t: Phrasing, word: String) -> Int {
     let mid = (low + high) / 2;
     let o = against(t.phrases.words, t.starts[mid], w);
     if (o == 0) {
-      return mid;
+      return t.phrases.says[int(t.phrases.of[mid])];
     }
     if (o < 0) {
       low = mid + 1;
@@ -84,17 +66,7 @@ def Phrasing.which(t: Phrasing, word: String) -> Int {
       high = mid;
     }
   }
-  return -1;
-}
-
-def Phrasing.says(t: Phrasing, word: String) -> Says {
-  let i = t.which(word);
-  return match (i < 0) { true => Says(u32(0), u32(0), u32(0), u32(0), u32(0), u32(0)), false => t.phrases.says[int(t.phrases.of[i])], };
-}
-
-// Whether two words name one thing: "drinking water".
-def Phrasing.is_two(t: Phrasing, first: String, second: String) -> Bool {
-  return t.which(first + "_" + second) >= 0;
+  return Says(u32(0), u32(0), u32(0), u32(0), u32(0), u32(0));
 }
 
 def Phrasing.is(t: Phrasing, word: String, type: Int) -> Bool {
@@ -107,62 +79,12 @@ def Phrasing.takes(t: Phrasing, n: Beside, bit: Int) -> Bool {
   return (int(t.says(n.name).noun) & bit) != 0 || (n.verb != "" && ((int(verb.noun) | int(verb.verb)) & bit) != 0);
 }
 
-// The first of the nouns farther before a phrase that takes it over the nouns between; -1 for none.
-def Phrasing.takes_over(t: Phrasing, firsts: List<First>, preposition: String, bit: Int) -> Int {
-  for i in 0 .. len(firsts) {
-    // "a rise in prices in Spain", but not "assistance to children in Spain"
-    let by = firsts[i].by;
-    let itself = by != "of" && (preposition != "in" || (by == "in" && i == 0));
-    if (list.any(firsts[i].nouns, fn(n: Beside) => (int(t.says(n.name).noun) >> 16 & bit) != 0 || (itself && (int(t.says(n.name).noun) & bit) != 0))) {
-      return i;
-    }
-  }
-  return -1;
-}
-
-// Whether a noun is of one of these types.
-def Phrasing.is_one(t: Phrasing, n: Beside, types: List<String>) -> Bool {
-  let of = int(t.says(n.name).types);
-  for i in 0 .. len(t.phrases.types) {
-    if ((of >> i & 1) == 1 && list.contains(types, t.phrases.types[i])) {
-      return true;
-    }
-  }
-  return false;
-}
-
-// The first of them that is something done, which has a time, where the nouns right before the phrase name nothing that has one.
-def Phrasing.done(t: Phrasing, before: Before) -> Int {
-  let doing = ["kind-event", "kind-process", "kind-activity", "kind-act"];
-  if (list.any(before.nouns, fn(n: Beside) => t.is_one(n, doing) || t.is_one(n, ["kind-state", "time"]))) {
-    return -1;
-  }
-  for i in 0 .. len(before.firsts) {
-    if (list.any(before.firsts[i].nouns, fn(n: Beside) => t.is_one(n, doing))) {
-      return i;
-    }
-  }
-  return -1;
-}
-
-// Whether one of the words before a phrase and one of those in it are of the two types that a definition puts together.
-def Phrasing.pairs(t: Phrasing, x: Pair, words: List<Beside>, objects: List<Beside>) -> Bool {
-  return list.any(objects, fn(o: Beside) => (int(t.says(o.name).may) >> x.object & 1) == 1) &&
-         list.any(words, fn(b: Beside) => t.is(match (x.noun) { true => b.name, false => b.verb, }, x.of));
-}
-
-// Which side the phrase of `preposition` belongs to, between what stands before it, by what the preposition holds.
-def Phrasing.side(t: Phrasing, preposition: String, before: Before, objects: List<Beside>) -> Side {
+// Which side the phrase of `preposition` belongs to, between what hangs before it: the verbs it may be said of, the nouns (each a
+// list's items, or one), and what the preposition holds.
+def Phrasing.side(t: Phrasing, preposition: String, verbs: List<Beside>, nouns: List<Beside>, objects: List<Beside>) -> Side {
   let p = t.phrases;
-  let verbs = before.verbs;
-  let nouns = before.nouns;
   if (len(objects) == 0) {
     return Either;
-  }
-  // several words that are one preposition say how things are done or why ("due to", "along with"), but "such as" what they are
-  let words = split(preposition, " ");
-  if (len(words) > 1) {
-    return match (list.contains(p.of_noun, words[0])) { true => OfNoun, false => OfVerb, };
   }
   // the preposition's bit: none for one no word is listed with
   let bit = match (list.index_of(p.prepositions, preposition)) { Some(i) => 1 << i, None => 0, };
@@ -172,33 +94,26 @@ def Phrasing.side(t: Phrasing, preposition: String, before: Before, objects: Lis
   if ((int(t.says(objects[0].name).how) & bit) != 0) {
     return OfVerb;
   }
-  // what a comma parts from the nouns is said of the verb: "makes them ideal for use in kitchens, for this reason"
-  if (before.apart) {
-    return OfVerb;
-  }
   let listed = list.any(nouns, fn(n: Beside) => t.takes(n, bit));
   let time = unwrap_or(list.index_of(p.types, "time"), 63);
   if (!listed && list.contains(p.when, preposition) && list.all(objects, fn(o: Beside) => o.year || o.time || t.is(o.name, time))) {
-    // without a verb, of what was done: "the discovery of radium in 1898"
-    let done = match (len(verbs) == 0) { true => t.done(before), false => -1, };
-    return match (done >= 0) { true => OfFirst(done), false => OfVerb, };
-  }
-  // by how much, and not by whom: "cut the use of water by 10%"
-  if (preposition == "by" && whole_of(slice(objects[0].name, 0, 1)) >= 0) {
     return OfVerb;
   }
-  if (listed || list.any(p.pairs, fn(x: Pair) => x.noun && x.preposition == preposition && t.pairs(x, nouns, objects))) {
+  if (listed) {
     return OfNoun;
   }
   if (list.any(verbs, fn(v: Beside) => (int(t.says(v.verb).verb) & bit) != 0)) {
     return OfVerb;
   }
-  let first = t.takes_over(before.firsts, preposition, bit);
-  if (first >= 0) {
-    return OfFirst(first);
-  }
-  if (list.any(p.pairs, fn(x: Pair) => !x.noun && x.preposition == preposition && t.pairs(x, verbs, objects))) {
-    return OfVerb;
+  for x in p.pairs {
+    if (x.preposition == preposition && list.any(objects, fn(o: Beside) => (int(t.says(o.name).may) >> x.object & 1) == 1)) {
+      if (x.noun && list.any(nouns, fn(n: Beside) => t.is(n.name, x.of))) {
+        return OfNoun;
+      }
+      if (!x.noun && list.any(verbs, fn(v: Beside) => t.is(v.verb, x.of))) {
+        return OfVerb;
+      }
+    }
   }
   if (list.contains(p.near, preposition) && list.any(nouns, fn(n: Beside) => (int(t.says(n.name).near) & bit) != 0)) {
     return OfNoun;

@@ -97,6 +97,9 @@
   three in ten required facts are missed. That's where I'd work next." (settled as: the reader was changed by what 160 fresh web sentences and
   some 12,500 more showed it reads wrongly, each change a general rule of English written by hand and none for one sentence; the held-out
   sentences were looked at only when it was finished, and are the number to trust)
+- "Fix what's still misread", then "I do not want any hard coded rules written and specifically not out of conforma." (the rules of
+  English that had been written by hand for the first were taken out again, unreleased, and no more are to be written; what becomes of
+  those that releases up to 8.5.0 have is not settled)
 
 The specification these add up to, as confirmed with the owner:
 
