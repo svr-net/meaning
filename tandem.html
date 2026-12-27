@@ -153,10 +153,10 @@ const Q=[
  d:draw(ball(150,145,138,'kinds of thing')+ball(150,160,100,'mammal',1)+ball(150,175,62,'dog')+ball(440,145,105,'kinds of link')+ball(440,160,62,'be')+tie(178,175,434,170)+edge(150,205,205,147)+dot(150,205,'poodle',19)+dot(440,170,'be',24),'Poodle lies in dog, dog in mammal, mammal in kinds of thing; the edge from poodle to dog is labelled be'),
  n:'“Dog” lies in “mammal”, so what a poodle is follows without being stored.',
  o:'poodle (kind)\n  stated\n    poodle be dog\n  follows\n    poodle be mammal, by way of dog\n  is         dog'},
-{t:'path poodle mammal',p:'Walks from both ends until they meet, each time from the end with fewer names to go on from. Here “poodle” gets there alone.',
- u:'the names reached last',a:'edges_of',h:'Gives the edges of each name reached',g:'2 edges, in two steps',
+{t:'path poodle mammal',p:'Asks for the whole way in one piece, a pattern: any number of edges, either way, that each say a fact.',
+ u:'the two names and what may lie between',a:'match',h:'Looks from both ends at once for the shortest way',g:'2 edges, in one answer',
  d:draw(ball(150,145,138,'kinds of thing')+ball(150,160,100,'mammal',1)+ball(150,175,62,'dog',1)+ball(440,145,105,'kinds of link')+ball(440,160,62,'be')+tie(180,198,434,173)+tie(203,106,434,167)+edge(150,205,210,190)+edge(190,128,216,85)+dot(150,205,'poodle',19)+dot(440,170,'be',24),'Edges from poodle to the sphere dog and from dog to the sphere mammal, both labelled be'),
- n:'The walk goes along the edges, the facts, and not from sphere to sphere.',
+ n:'The way goes along the edges, the facts, and not from sphere to sphere.',
  o:'poodle be dog\ndog be mammal'}];
 const own=[
 ['Text','Streams the source in bounded memory; short forms and brackets.','Splits sentences into words and links them with the Link Grammar project\'s English dictionary, compiled ahead of time.'],

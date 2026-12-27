@@ -108,7 +108,9 @@ and carries its report.
    end it leaves out: "production of oil" goes from the production to the oil, "production by farmers" from the farmers to the
    production, "toxicity of mercury" from the mercury. So the index
    routes a question from any side: by who, by the wording, the doing or the stem, by a link type or a suffix, by to whom, by all that lies
-   in any of these, or by a stretch of figures or years (`edges_within`, `edges_of`, `under`).
+   in any of these, or by a stretch of figures or years (`edges_within`, `edges_of`, `under`). `path A B` is one question of the
+   edges, a pattern (`match`): any number of them, either way, but none that says how a word is made, and by way of no figure or
+   date. A fact of names that are told apart by text (below) has one edge more, between the names themselves, for that question.
 7. **Hold it all in the space, or expand what is asked.** The space is not stored in the file. The page and `meaning serve`, which
    answer many questions, hold the program in it whole for as long as its file stays as it is (a pinned Conforma actor, `Held`,
    `src/engine/held.conforma`): the first question reads the file and puts every name, wording, figure, date and fact in, and

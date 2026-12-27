@@ -513,6 +513,54 @@ def Picks.naming(k: Picks, ids: List<Int>) -> List<Int> {
   return k.by_name.of(ids);
 }
 
+// The facts on every shortest way between a name of `from` and one of `to`, with others of the names on the way, in the program's
+// order (none: there is no way): a step at a time from both, each time from the side that reached fewer names last, all the facts
+// that name one of those; of the step that joins the two sides, the facts that do.
+def Picks.between(k: Picks, c: Compiled, from: List<Int>, to: List<Int>) -> List<Int> {
+  var last = [from, to];
+  var reached: List<Map<Int, Bool>> = [map(), map()];
+  for i in 0 .. 2 {
+    for n in last[i] {
+      reached[i][n] = true;
+    }
+  }
+  var out: List<Int> = [];
+  while (len(last[0]) > 0 && len(last[1]) > 0) {
+    let i = match (len(last[0]) <= len(last[1])) { true => 0, false => 1, };
+    var facts: List<Int> = [];
+    var joining: List<Int> = [];
+    var next: List<Int> = [];
+    for f in k.naming(last[i]) {
+      let g = c.facts[f];
+      match (g.o) {
+        Ent(o) => {
+          if (o != g.s) {
+            facts.append(f);
+            let ends: List<Int> = [g.s, o];
+            for n in ends {
+              if (has(reached[1 - i], n)) {
+                joining.append(f);
+              } else if (!has(reached[i], n)) {
+                reached[i][n] = true;
+                next.append(n);
+              }
+            }
+          }
+        }
+        _ => {}   // a figure or a date joins no two names
+      }
+    }
+    if (len(joining) > 0) {
+      out = concat(out, joining);
+      sort(inout out);
+      return dedup(out);
+    }
+    out = concat(out, facts);
+    last[i] = next;
+  }
+  return [];
+}
+
 // The facts that say one of the doings `said` picks, in the words of their kinds or by a noun made of one of `stems` (Made.key), the
 // same way.
 def Picks.saying(k: Picks, p: Program, c: Compiled, said: Fn(Doing) -> Bool, stems: List<String>) -> List<Int> {
