@@ -156,6 +156,64 @@ def joined_before(line: String) -> String {
   return line;
 }
 
+// What stands between two texts of `x` the first time, without the space around it; "" for none.
+def between(x: String, from: String, to: String) -> String {
+  match (find_text(x, from)) {
+    Some(i) => {
+      let rest = slice(x, i + len(from), len(x));
+      return match (find_text(rest, to)) { Some(j) => trim(slice(rest, 0, j)), None => "", };
+    }
+    None => {
+      return "";
+    }
+  }
+}
+
+// The definitions of the verbs with their plain form joined as the others are. The dictionary lets "buys and sells" share what comes
+// after them, by a link of its own, and "buy and sell" only at a cost at which the first is said to be done to nothing.
+def plain(dict: String) -> String {
+  let defs = split(dict, ";\n");
+  var shared: Map<String, Bool> = map();
+  for x in defs {
+    if (find_text(x, "<verb-and-sp-t>") != None) {
+      shared[between(x, "<verb-and-sp-i-> & ([", "]0.2 or ")] = true;
+    }
+  }
+  var out: List<String> = [];
+  for x in defs {
+    let does = between(x, "(<verb-and-pl-> & ((", ") or ())) or");
+    let after = "(([" + does + "]0.1 or [()]) & <verb-and-pl+>)";
+    if (does != "" && has(shared, does) && find_text(x, after) != None) {
+      out.append(replace(replace(x, "(<verb-and-pl-> & ((" + does + ") or ()))", "(<verb-and-pl-i-> & ([" + does + "]0.1 or [()]0.4))"),
+                         after, "((" + does + ") & <verb-and-pl-i+>) or\n  <verb-and-pl-t>"));
+    } else {
+      out.append(x);
+    }
+  }
+  return join(out, ";\n");
+}
+
+// The definitions of the verbs with the time each form tells in the links that join two of them: "makes" (s), "made" (d).
+def timed(dict: String) -> String {
+  var out: List<String> = [];
+  for x in split(dict, ";\n") {
+    let past = len(split(x, "<verb-sp>")) + len(split(x, "<verb-sp,pp>")) > 2;
+    let time = match (past) { true => "d", false => match (find_text(x, "<verb-s>")) { Some(i) => "s", None => "", }, };
+    out.append(match (time) {
+      "" => x,
+      // the verbs that need no object have the first names alone
+      "s" => replace(replace(replace(x, "<verb-and-sp-", "<verb-and-ss-"), "<verb-and-s->", "<verb-and-ss-i->"), "<verb-and-s+>", "<verb-and-ss-i+>"),
+      _ => replace(x, "<verb-and-sp-", "<verb-and-sd-"),
+    });
+  }
+  return join(out, ";\n");
+}
+
+// Two verbs joined that share a subject (`x`: how, as the link's name says it), both of one time before they are of two.
+def of_a_time(x: String) -> String {
+  return "((hVJl" + x + "d- & hVJr" + x + "d+) or (hVJl" + x + "s- & hVJr" + x + "s+) or [hVJl" + x + "- & hVJr" + x + "+]0.25)";
+}
+
 // The English dictionary (4.0.dict) amended: what its definitions leave open or cost the wrong way about, each with a
 // sentence that shows it.
 def amended(dict: String) -> Result<String, String> {
@@ -337,10 +395,47 @@ def amended(dict: String) -> Result<String, String> {
   s = try written(s, "<verb-pv>:\n", "<verb-pv>:\n  ({@E-} & dVGrvi- & <mv-coord>) or ({@E-} & <mv-coord> & dVGlvi+) or\n", 1);
   s = try written(s, "<verb-pvk>:\n", "<verb-pvk>:\n  ({@E-} & dVGrvi- & {K+} & <mv-coord>) or ({@E-} & {K+} & <mv-coord> & dVGlvi+) or\n", 1);
   s = try written(s, "<verb-pv-b>: {@E-} & (", "<verb-pv-b>: {@E-} & (dVGrvi- or ", 1);
+  s = try written(s, "<verb-s-pv-b>: {@E-} & ((Pvf- & <verb-wall>) or Mv-);", "<verb-s-pv-b>: {@E-} & ((Pvf- & <verb-wall>) or Mv- or dVGrvi-);", 1);
+  // The participles that may have something of their own after them ("was made president", "was considered new") join as the first of two
+  // as well: "was considered and rejected", "was made in Spain and sold in France"
+  for v in ["(<verb-pv-b> &", "(<verb-s-pv-b> &"] {
+    s = replace(s, v, "({@E-} & <mv-coord> & dVGlvi+) or " + v);
+  }
+  s = try written(s, "<verb-s-pv>: {@E-} & ((Pvf- & <verb-wall>) or Mv-) & <mv-coord>;",
+                  "<verb-s-pv>: ({@E-} & ((Pvf- & <verb-wall>) or Mv- or dVGrvi-) & <mv-coord>) or ({@E-} & <mv-coord> & dVGlvi+);", 1);
   s = try written(s, "and.v-fill:\n  ((hVJlg- & hVJrg+) & (Pg- or Mg- or ({Xd-} & VJrg-))) & <vc-fill>;\n", "", 1);
   s = try written_in(s, "\n<verb-conjunction>:\n", ";", "  ((hVJlg- & hVJrg+) & (J-)) or\n",
                      "  ([{Xd-} & hVGlgi- & hVGrgi+]-0.7 & (<verb-g-head> or dVGrgi-)) or\n  ({Xd-} & hVGlgt- & hVGrgt+ & ((<verb-g-head> & (O+ or B-)) or dVGrgt-)) or\n" +
                      "  ({Xd-} & hVGlvi- & hVGrvi+ & (<verb-v-head> or dVGrvi-)) or\n", 1);
+  // Two joined verbs are of one time: "The company made books and sold them" is no company made that books and sold
+  s = timed(plain(s));
+  // A joined verb that may do something to a thing seldom has none: "The skin was removed and examined in a laboratory" says what
+  // was done to the skin twice, and not that the skin examined
+  s = replace(s, "]0.2 or ())", "]0.2 or [()]0.4)");
+  var of_time = "<verb-and-pl-i->: {@E-} & dVJrpi-;\n<verb-and-pl-i+>: {@E-} & dVJlpi+;\n" +
+    "<verb-and-pl-t>: ({@E-} & dVJrpt-) or ({@E-} & dVJlpt+);\n";
+  for t in ["s", "d"] {
+    let n = match (t) { "s" => "s", _ => "*", };
+    of_time += "<verb-and-s" + t + "-i->: {@E-} & {Ift-} & dVJr" + n + "i" + t + "-;\n<verb-and-s" + t + "-i+>: {@E-} & dVJl" + n + "i" + t + "+;\n" +
+      "<verb-and-s" + t + "-t>: ({@E-} & dVJr" + n + "t" + t + "-) or ({@E-} & dVJl" + n + "t" + t + "+);\n";
+  }
+  s = try written(s, "\n<verb-conjunction>:\n", "\n" + of_time + "\n<verb-conjunction>:\n", 1);
+  // Of the verbs that need nothing after them, "be" and those before another verb none shares an object: "was aware of its use and made
+  // the first" is not aware the first
+  for two in [["<verb-and-s->: {@E-} & dVJrs-;", "<verb-and-s->: {@E-} & dVJrsi-;"], ["<verb-and-s+>: {@E-} & dVJls+;", "<verb-and-s+>: {@E-} & dVJlsi+;"],
+              ["<verb-and-pl->: {@E-} & dVJrp-;", "<verb-and-pl->: {@E-} & dVJrpi-;"], ["<verb-and-pl+>: {@E-} & dVJlp+;", "<verb-and-pl+>: {@E-} & dVJlpi+;"],
+              ["<verb-and-sp->: {@E-} & dVJr-;", "<verb-and-sp->: {@E-} & dVJr*i-;"], ["<verb-and-sp+>: {@E-} & dVJl+;", "<verb-and-sp+>: {@E-} & dVJl*i+;"]] {
+    s = try written(s, two[0], two[1], 1);
+  }
+  // What two joined verbs do something to comes before how and where they do it, and "that" or "who" may be who does it: "birds that
+  // eat and spread seeds in the forest"
+  for n in ["s", "p"] {
+    s = try written_in(s, "\n<verb-conjunction>:\n", ";", "    ((({@MV+} & S" + n + "- & <verb-wall>) or\n    ([I-]0.2 & {@MV+} & <verb-wall>)) &\n      (O+ or (B- & {B+}))))",
+                       "    ((O+ & {@MV+} & S" + n + "- & <verb-wall>) or\n    (O+ & {@MV+} & RS- & B" + n + "-) or\n    (O+ & [I-]0.2 & {@MV+} & <verb-wall>) or\n" +
+                       "    ({@MV+} & S" + n + "- & <verb-wall> & B- & {B+}) or\n    ([I-]0.2 & {@MV+} & <verb-wall> & B- & {B+})))", 1);
+  }
+  s = try written_in(s, "\n<verb-conjunction>:\n", ";", "hVJlsi- & hVJrsi+", of_a_time("si"), 1);
+  s = try written_in(s, "\n<verb-conjunction>:\n", ";", "hVJlst- & hVJrst+", of_a_time("st"), 1);
   // A list of verbs ends in "and" or "or", as a list of nouns does, and then costs as little: "The oceans absorb heat, store carbon
   // and drive the weather". Each comma holds the verb before it and, by a link of its own (VL), the comma or the "and" after
   // it; the last takes the place of a verb in "A and B". Two verbs with a comma alone between them seldom share an object.
@@ -424,6 +519,14 @@ def amended(dict: String) -> Result<String, String> {
   // "About" before a number says how near it is: "brought up about 300 hits"
   s = try written(s, "<prep-main-a>)\n  or EN+\n  or EW+\n  or EZ+\n  or [MVp- & B-]", "<prep-main-a>)\n  or [EN+]-0.05\n  or EW+\n  or EZ+\n  or [MVp- & B-]", 1);
   // "But" joins two phrases before it is one: "points not to articles but to abstracts"
+  // After "is", "to" says what is to be done before it says where: "its function is to supply water"
+  s = try written_in(s, "\n<vc-be-no-obj>:\n", ";", "    or <to-verb>\n", "    or [<to-verb> & {<verb-wall>}]0.7\n", 1);
+  let where = try part(s, "\n<prep-main-b>:\n", ";");
+  s = try written(s, "\nto.r:\n", replace(replace(where, "<prep-main-b>:", "<prep-main-to>:"), "({EA-} & Pp-)", "[{EA-} & Pp-]1.2") +
+                  "\n\nto.r:\n", 1);
+  s = try written(s, "  or ({JQ+} & ([J+] or Mgp+) & <prep-main-a>)\n  or <locative>\n  or [MVp- & B-]1.1",
+                  "  or ({JQ+} & ([J+] or Mgp+) & (<prep-main-to> or (<subcl-verb> & (Mj- or (Xd- & Xc+ & MX*j-))) or (Wj- & Qp+) or <fronted>))\n" +
+                  "  or <locative>\n  or [MVp- & B-]1.1", 1);
   s = try written(s, "or ((MVp+ or <to-verb>) & <prep-main-a>);", "or [(MVp+ or <to-verb>) & <prep-main-a>]0.7;", 1);
   s = try written_in(s, "\nbut.j-m and.j-m ", ";", "({Xd-} & hMJlp- & {EBb+} & hMJrp+ & <post-nom-p>)", "({Xd-} & hMJlp- & {EBy-} & {EBb+} & hMJrp+ & <post-nom-p>)", 1);
   // "John Brown, MD, director of the fund": the degree is no part of what comes after it
@@ -453,15 +556,13 @@ def amended(dict: String) -> Result<String, String> {
   s = s + replace(replace(to_do, "<noun-to>:", "<noun-seldom-to>:"), "<noun-rel-uto>", "{{Jd-} & D*u-} & {@M+} & {([<ton-verb>] or (R+ & Bs+)) & {[[@M+]]}} & {@MXs+}") + "\n";
   s = try written(s, "<NOUN-TO-WORDS>.n:\n  <noun-to>;", "<NOUN-TO-WORDS>.n:\n  <noun-seldom-to>;", 1);
   s = try written(s, "/en/words/words.n.3.y: <noun-to>;", "/en/words/words.n.3.y: <noun-seldom-to>;\n" + join(TAKE_TO, ".n-u ") + ".n-u: <noun-to>;", 1);
-  // Two verbs that share an object have none of their own: "to detect and monitor insecticide resistance"
-  s = try written(s, "<verb-and-pl->: {@E-} & dVJrp-;\n<verb-and-pl+>: {@E-} & dVJlp+;",
-                  "<verb-and-pl->: {@E-} & dVJrpi-;\n<verb-and-pl+>: {@E-} & dVJlpi+;\n<verb-and-pl-t>: ({@E-} & dVJrpt-) or [{@E-} & {@MV+} & dVJlpt+];", 1);
-  s = replace(s, " & <verb-and-pl+>)", " & <verb-and-pl+>) or <verb-and-pl-t>");
   // Whom a sentence calls on is the last way to read a noun before a verb: "Enzymes digest food, copy DNA" tells no one to copy
   s = try written(s, "{Xd- & (EI- or S**i-)} & Wi-;", "{Xd- & (EI- or [S**i-])} & Wi-;", 1);
   s = try written(s, "({(Xd- & (EI- or S**i-)) or", "({(Xd- & (EI- or [S**i-])) or", 1);
   // "No" says none of what stands right after it before it answers a question: "No company sells cars", but "No, it does not"
   s = try written(s, "  ({Xc+ & {Xd-}} & dCO+);\n\n% EB-: \"Would they", "  (((Xc+ & {Xd-}) or [()]0.1) & dCO+);\n\n% EB-: \"Would they", 1);
+  // Words the dictionary lists only in phrases ("Church Slavonic", "Upper Sorbian") are names by themselves too: "the Catholic Church"
+  s = s + "\n" + join(ALSO_NAMES, " ") + ": <CAPITALIZED-WORDS>;\n";
   return Ok(s);
 }
 
@@ -513,6 +614,11 @@ const LIKE_THINGS: List<String> = [
   "specialised", "specialized", "spent", "sought", "vanished", "vaulted", "whispered", "withered"];
 
 // Those that say it with an adverb.
+const ALSO_NAMES: List<String> = [
+  "Carib", "Cayman", "Church", "Coast", "Cricket", "Crimean", "Khmer", "Lower", "Magna", "Old", "Sichuan", "Slavonic", "Tongo", "Upper",
+  "Virgin",
+];
+
 const LIKE_WITH_ADVERB: List<String> = ["found", "heard", "made", "read", "seen", "told"];
 
 const CHANGING: List<String> = [
@@ -725,7 +831,7 @@ def amended_words(name: String, words: String) -> String {
     let named = starts_with(name, "words-medical.v") && len(w) > 0 && slice(w, 0, 1) != lower(slice(w, 0, 1));
     // a word that is a part of the verb before it is no quality of the noun after it: "break down waste", "throw out ash"
     let part = starts_with(name, "words.adj.") && list.contains(["down.a", "in.a", "on.a", "out.a", "up.a"], w);
-    if (!named && !part && !seldom(name, w) && w != "can.n" && w != "including.v" && w != "including.g" && w != "include.n" && w != "includes.n") {
+    if (!named && !part && !seldom(name, w) && w != "can.n" && w != "including.v" && w != "including.g" && w != "include.n" && w != "includes.n" && w != "set.n-u" && w != "offset.n-u") {
       out.append(marked(w, starts_with(name, "entities.prof") || starts_with(name, "entities.people")));
     }
   }
@@ -842,11 +948,11 @@ def compile(args: List<String>) -> Result<Unit, String> with io, actor_io {
   }
   let plural = plurals(files, language);
   files[language + "/4.0.dict"] = files[language + "/4.0.dict"] + "\n" + plural + ":\n  [<generic-plural-id>]0.5;\n";
+  let net = wordnet(try whole(args[2] + "/data.noun"), try whole(args[2] + "/index.noun"), try whole(args[2] + "/data.verb"),
+                    try whole(args[2] + "/index.verb"));
   let links = try links_compile(files, language);
   try links_load(language, links);
   try links_space(language);
-  let net = wordnet(try whole(args[2] + "/data.noun"), try whole(args[2] + "/index.noun"), try whole(args[2] + "/data.verb"),
-                    try whole(args[2] + "/index.verb"));
   let told = try phrases(text(try whole(args[3])), net);
   let file = written_grammar(links, try links_reader(language), told);
   let out = try create(args[4]);

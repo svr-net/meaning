@@ -283,6 +283,40 @@ def hung(links: List<Link>) -> List<Link> {
   return kept;
 }
 
+// The links of a sentence, with a phrase after the last of two joined verbs said of that verb alone where the first has what comes
+// after it for itself: "was known as Aotea and stood on the river" was not known on the river, but "was built and opened in 1950" is
+// said of both. The dictionary hangs it from the "and".
+def of_last(links: List<Link>) -> List<Link> {
+  var out = links;
+  for i in 0 .. len(links) {
+    let c = links[i].left;
+    if (!starts_with(links[i].label, "MV")) {
+      continue;
+    }
+    var first = -1;
+    var last = -1;
+    for l in links {
+      if (l.right == c && (starts_with(l.label, "VJl") || starts_with(l.label, "VGl"))) {
+        first = l.left;
+      }
+      if (l.left == c && (starts_with(l.label, "VJr") || starts_with(l.label, "VGr"))) {
+        last = l.right;
+      }
+    }
+    if (first < 0 || last < 0 || last > links[i].right || !list.any(links, fn(l: Link) => l.left == first && l.right < c)) {
+      continue;
+    }
+    // "and was built in 1950": built in 1950
+    for l in links {
+      if (l.left == last && l.right < links[i].right && list.contains(["P", "PP", "I"], link_type(l.label))) {
+        last = l.right;
+      }
+    }
+    out[i].left = last;
+  }
+  return out;
+}
+
 // The letters a link's label begins with: its type.
 def link_type(label: String) -> String {
   let b = bytes(label);
@@ -291,6 +325,78 @@ def link_type(label: String) -> String {
     n += 1;
   }
   return slice(label, 0, n);
+}
+
+// The links with two words that name one thing (Phrasing.is_two) joined as one name does, where the dictionary took the first for
+// what is done to the second, "the cost of drinking water", or the second for what the first does, "air conditioning systems": what
+// was linked to the first goes to the last. What someone does stays: "people drinking water", "he is drinking water".
+def two_worded(told: Phrasing, links: List<Link>, words: List<LinkedWord>) -> List<Link> {
+  var out = links;
+  for i in 0 .. len(links) {
+    let g = links[i].left;
+    let h = links[i].right;
+    if (h != g + 1 || g < 1 || link_type(links[i].label) != "O" || !ends_with(words[g].form, "ing") || is_capital(words[h].form)) {
+      continue;
+    }
+    var by = -1;
+    var several = false;
+    for k in 0 .. len(out) {
+      if (out[k].right == g && link_type(out[k].label) != "W") {
+        several = several || by >= 0;
+        by = k;
+      }
+    }
+    if (several) {
+      continue;
+    }
+    let one = told.is_two(lower(words[g].form), singular(words[h].form));
+    let from = match (by < 0) { true => "", false => out[by].label, };
+    var first = g;
+    let n = g - 1;
+    let w = lower(words[n].form);
+    let listed = starts_with(from, "Mg") && out[by].left == g - 2 && list.contains(["and", "or"], lower(words[g - 2].form)) && told.is_two(w, words[g].form);
+    if (listed || (starts_with(from, "Mg") && !starts_with(from, "Mgp") && out[by].left == n)) {
+      // "air conditioning systems", "heating and air conditioning systems", "Linux operating systems"
+      let own = list.any(out, fn(l: Link) => l.right == n && list.contains(["D", "DD", "DG", "YS", "YP"], link_type(l.label)));
+      if (told.is_two(w, words[g].form) || (one && singular(w) == w && !is_person(told, words[n]) && (!own || is_of_kind(w)))) {
+        first = n;
+        out[by].left = n;
+      }
+    } else if (one && (by < 0 || starts_with(from, "Mgp") || (starts_with(from, "Pg*b") && list.contains(["are", "were"], lower(words[out[by].left].form)) && is_plural_noun(words[h].form)))) {
+      // "drinking water is scarce", "the cost of drinking water", "these are breeding grounds"
+      first = -1;
+    }
+    if (first == g) {
+      continue;
+    }
+    for k in 0 .. len(out) {
+      let u = link_type(out[k].label);
+      if (k == i || out[k].left == h) {
+        continue;
+      }
+      if (first < 0) {
+        if (k == by) {
+          out[k].label = match (starts_with(from, "P")) { true => "O", false => "J", };
+          out[k].right = h;
+        } else if (out[k].left == g) {
+          out[k].left = h;
+          out[k].label = match (u) { "MV" => "Mp", _ => out[k].label, };
+        } else if (out[k].right == g) {
+          out[k].right = h;
+        }
+      } else if (k == by) {
+        out[k].right = h;
+        out[k].label = "AN";
+      } else if (out[k].left == g || out[k].left == first) {
+        out[k].left = h;
+        out[k].label = match (u) { "MV" => "Mp", _ => out[k].label, };
+      } else if (out[k].right == first && !list.contains(["A", "AN"], u)) {
+        out[k].right = h;
+      }
+    }
+    out[i].label = "AN";
+  }
+  return out;
 }
 
 // The links with two things made a list (SJ) that the dictionary joins another way: two proper names it takes for one, "visited
@@ -377,6 +483,11 @@ def is_counted(w: LinkedWord) -> Bool {
          list.any(w.entries, fn(e: String) => ends_with(e, ".n"));
 }
 
+// Whether the dictionary lists it as what is not counted: "water".
+def is_mass_noun(w: LinkedWord) -> Bool {
+  return list.any(w.entries, fn(e: String) => ends_with(e, ".n-u"));
+}
+
 def is_quality(w: LinkedWord) -> Bool {
   return list.any(w.entries, fn(e: String) => class_of(w.form, e) == ADJ);
 }
@@ -389,7 +500,8 @@ def is_of_kind(w: String) -> Bool {
 // The links of a sentence, with a list before a compound noun in one form: "cough and cold medicine" and "durability and water
 // resistance" are linked as a list of a first word and the last, which has the second before it, or as a list of the first two before
 // the last. Either becomes the first, and what the first word shares the last of (Phrasing.shares) is linked to it (HD): "cough
-// medicine".
+// medicine". Where the last word has a compound for its kind, all of that is shared by what is counted: "middle and high school
+// students" are of the middle school (HN), "water and solid waste management" is of the water.
 def headed(told: Phrasing, links: List<Link>, words: List<LinkedWord>) -> List<Link> {
   var out = links;
   for j in 2 .. len(words) - 2 {
@@ -397,7 +509,12 @@ def headed(told: Phrasing, links: List<Link>, words: List<LinkedWord>) -> List<L
       continue;
     }
     let middle = j + 1;
-    let head = j + 2;
+    let kind = j + 2;
+    var head = kind;
+    if (j + 3 < len(words) && list.any(out, fn(l: Link) => l.left == middle && l.right == kind && link_type(l.label) == "A") &&
+        list.any(out, fn(l: Link) => l.left == kind && l.right == j + 3 && link_type(l.label) == "AN")) {
+      head = j + 3;
+    }
     // the two forms: "and" holds the last word as an item, or as what the list says the kind of
     var item = false;
     var joined = false;
@@ -411,14 +528,14 @@ def headed(told: Phrasing, links: List<Link>, words: List<LinkedWord>) -> List<L
       if (u == "AN" && l.left == j && l.right == head) {
         joined = true;
       }
-      if (l.left == middle && l.right == head && (u == "AN" || u == "A")) {
+      if (l.left == middle && l.right == kind && (u == "AN" || u == "A")) {
         by = u;
       }
       if (u == "SJ" && l.right == j && starts_with(l.label, "SJl") && !list.contains(before, l.left)) {
         before.append(l.left);
       }
     }
-    if (!(joined || (item && by != "")) || len(before) != 1) {
+    if (!(joined || (item && by != "")) || len(before) != 1 || (joined && head != kind)) {
       continue;
     }
     // what stands before the "and": one word, or those of a list with commas
@@ -440,6 +557,7 @@ def headed(told: Phrasing, links: List<Link>, words: List<LinkedWord>) -> List<L
     let firsts = list.keep(before, fn(x: Int) => words[x].form != ",");
     let several = len(firsts) > 1;
     var shares = true;
+    var whole = head != kind;
     for x in firsts {
       let w = lower(words[x].form);
       var determined = false;
@@ -459,10 +577,13 @@ def headed(told: Phrasing, links: List<Link>, words: List<LinkedWord>) -> List<L
       let as = Listed(is_counted(words[x]) && !determined, own, several);
       let m = singular(lower(words[middle].form));
       let h = singular(lower(words[head].form));
-      if (by == "A") {
+      whole = whole && !is_mass_noun(words[x]);
+      if (is_quality(words[x]) && !noun_class(w) && !own && !determined) {
+        // a quality is no item by itself: "respiratory or heart failure"
+      } else if (by == "A") {
         // before a quality only what is one thing, or a quality as well: "plant and microbial species", "primary and secondary goods"
-        shares = shares && noun && !own && !said && ((is_quality(words[x]) && (!determined || is_of_kind(m))) || (as.bare && (is_of_kind(m) || told.alike(w, m) > 0))) &&
-                 told.shares(w, m, h, Listed(true, false, several));
+        shares = shares && noun && !own && !said && ((is_quality(words[x]) && (!determined || is_of_kind(m))) || (as.bare && (whole || is_of_kind(m) || told.alike(w, m) > 0))) &&
+                 (whole || told.shares(w, m, h, Listed(true, false, several)));
       } else {
         shares = shares && noun && told.shares(w, m, h, as);
       }
@@ -493,6 +614,11 @@ def headed(told: Phrasing, links: List<Link>, words: List<LinkedWord>) -> List<L
         to.right = head;
         to.label = "HD";
         out.append(to);
+        if (whole) {
+          to.right = kind;
+          to.label = "HN";
+          out.append(to);
+        }
       }
     }
   }
@@ -557,7 +683,7 @@ def titled(told: Phrasing, read: Linkage) -> Linkage {
 def Sent.of(told: Phrasing, read: Linkage, means: Map<Int, Who>) -> Sent {
   // the two ways to write an apostrophe are one: "dog’s", "aren’t"
   var s = read;
-  s.links = headed(told, paired(hung(read.links), read.words), read.words);
+  s.links = headed(told, paired(two_worded(told, hung(of_last(read.links)), read.words), read.words), read.words);
   s = titled(told, s);
   for i in 0 .. len(s.words) {
     s.words[i].form = replace(s.words[i].form, "’", "'");
@@ -625,6 +751,12 @@ def Sent.of(told: Phrasing, read: Linkage, means: Map<Int, Who>) -> Sent {
       if ((up[l] == "S" && starts_with(sub[l], "p")) || (up[l] == "SJ" && starts_with(sub[l], "lp"))) {
         can[1] = NOUN;
       }
+    }
+  }
+  // a quality that shares the noun after its list names what that does: "respiratory or heart failure"
+  for i in 0 .. len(s.links) {
+    if (up[i] == "HD" && (can[s.links[i].left] & (NOUN | PROPER)) == 0) {
+      can[s.links[i].left] = can[s.links[i].left] | NOUN;
     }
   }
   // a word the dictionary does not list is a noun where it is linked as one, whatever its form was taken for: "has lupus"
@@ -1485,6 +1617,11 @@ def Sent.name(t: Sent, i: Int) -> End {
   let head = t.head(i);
   if (head != i) {
     ps.append(head);
+    for l in t.rights[i] {
+      if (t.up[l] == "HN") {
+        ps.append(t.s.links[l].right);
+      }
+    }
   }
   list.sort(inout ps);
   let proper = (t.can[i] & NOUN) == 0;
@@ -4134,10 +4271,12 @@ def one_reading(told: Phrasing, read: Linkage, links: List<Link>, means: Map<Int
   return Sent.of(told, one, means);
 }
 
-// The words before a phrase that it hangs from in two ways, and what it holds: "with", between "ate" and "cake", with "fork".
+// The words before a phrase that it hangs from, -1 for none, and what it holds: "with", between "ate" and "cake", with "fork"; and the
+// nouns farther before, the nearest first, that the noun hangs from: "in", after "drugs", which is of "the use".
 struct Hangs {
   verb: Int,
   noun: Int,
+  firsts: List<Int>,
   objects: List<Int>,
 }
 
@@ -4147,7 +4286,7 @@ def Sent.of_noun(t: Sent, l: Int) -> Bool {
 }
 
 def Sent.hangs(t: Sent, w: Int) -> Hangs {
-  var out = Hangs(-1, -1, []);
+  var out = Hangs(-1, -1, [], []);
   for l in t.lefts[w] {
     let x = t.s.links[l].left;
     if (t.up[l] == "MV") {
@@ -4156,7 +4295,12 @@ def Sent.hangs(t: Sent, w: Int) -> Hangs {
       out.noun = max(out.noun, x);
     }
   }
-  if (out.verb < 0 || out.noun < 0) {
+  if (out.noun < 0 && out.verb >= 0 && t.held_by(out.verb) >= 0 && (t.can[out.verb] & ING) != 0) {
+    // "the effects of smoking on health"
+    out.noun = out.verb;
+    out.verb = -1;
+  }
+  if (out.noun < 0) {
     return out;
   }
   for l in t.rights[w] {
@@ -4164,7 +4308,48 @@ def Sent.hangs(t: Sent, w: Int) -> Hangs {
       out.objects.append(t.s.links[l].right);
     }
   }
+  var x = out.noun;
+  while (x >= 0 && len(out.firsts) < 4) {
+    let p = t.held_by(x);
+    x = -1;
+    if (p >= 0) {
+      for l in t.lefts[p] {
+        if (t.of_noun(l)) {
+          x = t.s.links[l].left;
+        }
+      }
+    }
+    if (x >= 0) {
+      out.firsts.append(x);
+    }
+  }
   return out;
+}
+
+// The preposition that holds a noun or an -ing form, or the list it is in; -1 for none.
+def Sent.held_by(t: Sent, i: Int) -> Int {
+  var x = i;
+  for deep in 0 .. 3 {
+    var joins = -1;
+    for l in t.lefts[x] {
+      if (t.up[l] == "J" || (t.up[l] == "M" && starts_with(t.sub[l], "gp"))) {
+        return t.s.links[l].left;
+      }
+      if (t.up[l] == "SJ" && starts_with(t.sub[l], "r")) {
+        joins = t.s.links[l].left;
+      }
+    }
+    for l in t.rights[x] {
+      if (t.up[l] == "SJ" && starts_with(t.sub[l], "l")) {
+        joins = t.s.links[l].right;
+      }
+    }
+    if (joins < 0) {
+      return -1;
+    }
+    x = joins;
+  }
+  return -1;
 }
 
 // What `i` says beside a phrase, or each item of the list it joins.
@@ -4198,8 +4383,9 @@ def Sent.beside(t: Sent, i: Int, deep: Int, inout out: List<Beside>) {
   out.append(Beside(singular(w), verb, len(w) == 4 && n >= 1000 && n < 2100, (t.can[i] & MONTH) != 0));
 }
 
-// The phrases of a sentence that hang from a verb and from the noun after it in every one of its readings (`ways`), each left with
-// the one it belongs to where the words tell (phrases.conforma). "Is the capital of France" says it of both: "be" keeps both.
+// The phrases of a sentence that hang from a verb and from the noun after it, or from a noun that hangs from another, in every one of
+// its readings (`ways`), each left with the one it belongs to where the words tell (phrases.conforma). "Is the capital of France" says
+// it of both: "be" keeps both.
 def settle(told: Phrasing, inout ways: List<Sent>) {
   if (len(ways) == 0 || len(told.starts) == 0) {
     return;
@@ -4210,25 +4396,84 @@ def settle(told: Phrasing, inout ways: List<Sent>) {
     }
     let t = ways[0];
     let h = t.hangs(w);
-    if (verb_base(lower(t.form(h.verb))) == "be") {
+    let two = list.all(ways, fn(t: Sent) => t.hangs(w).verb >= 0) && verb_base(lower(t.form(h.verb))) != "be";
+    if (!two && len(h.firsts) == 0) {
       continue;
     }
-    var verbs: List<Beside> = [];
-    var nouns: List<Beside> = [];
+    var before = Before([], [], [], t.set_apart(w));
     var objects: List<Beside> = [];
-    t.beside(h.verb, 0, inout verbs);
-    t.beside(h.noun, 0, inout nouns);
+    if (two) {
+      t.beside(h.verb, 0, inout before.verbs);
+    }
+    t.beside(h.noun, 0, inout before.nouns);
+    var after = h.noun;
+    for x in h.firsts {
+      var first = First([], lower(t.form(t.held_by(after))));
+      t.beside(x, 0, inout first.nouns);
+      before.firsts.append(first);
+      after = x;
+    }
     for o in h.objects {
       t.beside(o, 0, inout objects);
     }
-    let side = told.side(lower(t.form(w)), verbs, nouns, objects);
-    if (side == Either) {
-      continue;
-    }
-    for i in 0 .. len(ways) {
-      ways[i].unlink(w, side == OfNoun);
+    match (told.side(t.prep_words(w), before, objects)) {
+      Either => {}
+      OfFirst(k) => {
+        if (list.all(ways, fn(t: Sent) => list.contains(t.hangs(w).firsts, h.firsts[k]))) {
+          for i in 0 .. len(ways) {
+            ways[i].hang_from(w, h.firsts[k]);
+          }
+        }
+      }
+      OfNoun => {
+        if (two) {
+          for i in 0 .. len(ways) {
+            ways[i].unlink(w, true);
+          }
+        }
+      }
+      OfVerb => {
+        if (two) {
+          for i in 0 .. len(ways) {
+            ways[i].unlink(w, false);
+          }
+        }
+      }
     }
   }
+}
+
+// Whether a comma that opens what follows stands right before a word, and not one that closes what is before it: "in kitchens and
+// bathrooms, for this reason", but not "Philip, the king, over the land".
+def Sent.set_apart(t: Sent, w: Int) -> Bool {
+  if (w == 0 || t.form(w - 1) != ",") {
+    return false;
+  }
+  return !list.any(t.lefts[w - 1], fn(l: Int) => t.up[l] == "X" && !list.any(t.lefts[t.s.links[l].left], fn(k: Int) => t.up[k] == "SJ"));
+}
+
+// The phrase of `w` hung from a noun farther before it alone.
+def Sent.hang_from(inout t: Sent, w: Int, noun: Int) {
+  var kept: List<Int> = [];
+  var moved = false;
+  for l in t.lefts[w] {
+    if (t.up[l] != "MV" && !t.of_noun(l)) {
+      kept.append(l);
+      continue;
+    }
+    let x = t.s.links[l].left;
+    t.rights[x] = list.keep(t.rights[x], fn(k: Int) => k != l);
+    if (!moved) {
+      moved = true;
+      t.s.links[l].left = noun;
+      t.s.links[l].label = "Mp";
+      t.up[l] = "M";
+      t.sub[l] = "p";
+      t.rights[noun].append(l);
+      kept.append(l);
+    }
+  }
+  t.lefts[w] = kept;
 }
 
 // The phrase of `w` taken from its verb, or from its noun.
