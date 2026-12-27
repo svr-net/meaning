@@ -38,6 +38,7 @@ export const PATTERNS = [
   ['an item with a participle', 'Farmers need {as}, {bs} made in Rome, and {cs}.', '+farmer/{a} +farmer/{b} +farmer/{c} +{b}/Rome'],
   ['of', 'The {a} of the {b} is in Rome.', '+{a}/{b} +{a}/Rome'],
   ['a noun before a noun', 'Farmers make glass {as}.', '+farmer/glass {a}'],
+  ['an adverb and a participle', 'Farmers need newly made {as}.', '+farmer/newly made {a}'],
   ['a verb', 'Farmers {v} the {a}.', '+farmer/{a}'],
   ['a verb and a list', 'Farmers {v} {as}, {bs}, and {cs}.', '+farmer/{a} +farmer/{b} +farmer/{c}'],
   ['a list of verbs', 'Farmers buy {as}, {v} {bs}, and sell {cs}.', '+farmer/{a} +farmer/{b} +farmer/{c}'],

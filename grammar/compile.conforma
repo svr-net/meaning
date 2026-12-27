@@ -373,8 +373,15 @@ def amended(dict: String) -> Result<String, String> {
   s = try written_in(s, "\n<vc-opt-ditrans-costly>:\n", ";", "[O*n+]} & {VJd+}", "[O*n+]0.15} & {VJd+}", 1);
   s = try written_in(s, "\n<vc-think>:\n", ";", "{O*n+ or Pa**j+}", "{[O*n+]0.15 or Pa**j+}", 1);
   s = try written_in(s, "\n<given-names>:\n", ";", "    or AN+\n", "    or [AN+]0.3\n", 1);
+  // Who said it comes after a comma, a full stop or a quotation: "They need newly discovered drugs" is nothing drugs discovered
+  s = try written_in(s, "\n<vc-paraph-inv>:\n", ";", "    ((Xc+ or Xp+ or <paraph-null>) & CP-)\n", "    ((Xc+ or Xp+ or <paraph-null>) & [CP-]0.5)\n", 1);
+  // What a participle with an adverb before a noun says is what the thing is like: "Farmers need highly trained workers" is no farmers'
+  // need that trained workers
+  s = try written(s, "  (({@E-} or {@EA-} or {@AN-}) & ([A+]0.5 or Pa-))\n", "  (({@E-} or {@EA-} or {@AN-}) & ([A+]0.5 or Pa-))\n  or ((@E- or @EA-) & [A+]0.09)\n", 1);
   // A participle says what a thing is like, of these verbs too: "specialized tools", "charged particles"
   s = s + "\n" + join(LIKE_THINGS, ".a ") + ".a: <verb-adj>;\n";
+  // and with an adverb these: "a widely read book", "newly found methods"
+  s = s + "\n" + join(LIKE_WITH_ADVERB, ".a ") + ".a: (@E- or @EA-) & [A+]0.09;\n";
   // So are some that say how a thing is changing: "paid increasing attention to it", "the underlying cause"
   s = s + "\n" + join(CHANGING, ".a ") + ".a: {@E- or @EA-} & [A+]0.1;\n";
   // "The cause of the fire" is no misspelt "because of the fire"
@@ -504,6 +511,9 @@ const LIKE_THINGS: List<String> = [
   "crested", "decayed", "deceased", "departed", "discontented", "disliked", "evaporated", "expired", "flowered", "fossilized",
   "fragmented", "graduated", "granted", "grooved", "hated", "lapsed", "loved", "matured", "peaked", "risen", "rusted", "shouted", "soured",
   "specialised", "specialized", "spent", "sought", "vanished", "vaulted", "whispered", "withered"];
+
+// Those that say it with an adverb.
+const LIKE_WITH_ADVERB: List<String> = ["found", "heard", "made", "read", "seen", "told"];
 
 const CHANGING: List<String> = [
   "changing", "declining", "decreasing", "emerging", "existing", "growing", "increasing", "prevailing", "recurring", "remaining",

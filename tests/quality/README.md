@@ -52,6 +52,8 @@ package as the grammar does.
     Release 8.5.0's reader, written on this set and on other web sentences, was judged the same way against 8.4.0's: the sentences state 53
     of the 101 facts that only it gave and 19 of the 154 that only 8.4.0's gave, and all 72 are listed. Three required facts got one more form
     of a name: "highly specialized dental treatment" beside "dental treatment" (P040, two facts) and "John Jernigan MD" (W158).
+    Its last two rules, on a participle with an adverb and on who said what, were written after that, as P040 had lost its facts; what they
+    added was not judged and counts as wrong where no line lists it.
 - **`heldout.txt`, the held-out set:** 150 sentences of FineWeb-Edu, 149 drawn for release 6.2.0 and S150 for release 6.8.0,
   in place of S071.
   - Random sentences of random documents of the first 10 GiB; none was left out for what it says. 84 of them state a fact

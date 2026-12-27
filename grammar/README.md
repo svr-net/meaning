@@ -118,6 +118,8 @@ definition it changes stands in the dictionary: the build stops when a dictionar
 | "help" has what it helps do after it before it has a thing | "helps fund transplants" |
 | Two verbs that share an object have none of their own | "to detect and monitor resistance" |
 | A participle of these verbs says what a thing is like too, and so do "increasing", "underlying" and others that say how a thing is changing or lies | "specialized tools", "increasing attention" |
+| A participle with an adverb, before a noun, says what the thing is like before it is a verb | "Farmers need highly trained workers", "newly made houses" |
+| Who said it comes after a comma, a full stop or a quotation | "They need newly discovered drugs": the drugs discovered nothing |
 | An activity with nothing after it has the kind of it before it | "flash flooding", but "athletes training for a race" |
 | "will" and "can" before a verb are its verb's | "the veterinarian will use a wash" names no "will use" |
 | Few nouns of what is not counted say what there is to be done; those that do are listed | "the ability to read", but "uses data to make predictions" |

@@ -1228,3 +1228,12 @@ The villagers spent the day selling their goods and offering food.
 $ facts
 + villager spend offer food
 + goods 's villager
+
+== an-adverb-and-a-participle-before-a-noun
+Farmers need highly trained workers. Clinics offer highly specialized treatments including therapy. The company has recently published papers.
+$ facts
++ farmer need highly trained worker
++ highly specialized treatment include therapy
+- Farmers need train
+- farmer train
++ company publish paper

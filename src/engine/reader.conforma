@@ -1350,6 +1350,12 @@ def Sent.is_part(t: Sent, i: Int, y: Int) -> Bool {
          (adjective_class(w) || t.determined(i) || list.any(t.lefts[i], fn(l: Int) => t.up[l] == "DD"));
 }
 
+// Whether word i is a participle that stands before a noun and says what it is like, listed as one or not: an adverb is part of the
+// name with it, "highly specialized treatment", where "usually harmless" says of the statement how often it holds.
+def Sent.says_like(t: Sent, i: Int) -> Bool {
+  return participle_form(t.form(i)) && list.any(t.rights[i], fn(l: Int) => t.up[l] == "A");
+}
+
 // The words of a name: the word and those joined to it as parts (G and idioms: a proper name's; AN, A: a noun's or an
 // adjective's before it; NM: a number after it; MG and JG: "University of Rome").
 def Sent.parts(t: Sent, i: Int, inout out: List<Int>) {
@@ -1367,7 +1373,7 @@ def Sent.parts(t: Sent, i: Int, inout out: List<Int>) {
     let k = t.s.links[l].left;
     // two adjectives joined, "organic and inorganic material", and no particle of a verb, "make up terrestrial gaits"
     if (u == "AJ" || u == "G" || (u == "GN" && t.is_part(k, i)) || u == "AN" ||
-        ((u == "EA" || (u == "E" && (t.can[i] & PAST) != 0)) && ends_with(lower(t.form(k)), "ly") && lower(t.form(k)) != "only") || (u == "A" && !is_which(lower(t.form(k))) && !t.is_particle(k)) ||
+        ((u == "EA" || (u == "E" && ((t.can[i] & PAST) != 0 || t.says_like(i)))) && ends_with(lower(t.form(k)), "ly") && lower(t.form(k)) != "only") || (u == "A" && !is_which(lower(t.form(k))) && !t.is_particle(k)) ||
         starts_with(u, "_I")) {
       t.parts(k, inout out);
     }

@@ -265,6 +265,12 @@ def without_not(w: String) -> String {
   return match (w) { "cannot" => "can", _ => w, };
 }
 
+// Whether a word that says what a thing is like can be a participle by its form: "trained", "known".
+def participle_form(form: String) -> Bool {
+  let w = lower(form);
+  return ends_with(w, "ed") || has(TABLE, w);
+}
+
 // A verb's base form.
 def verb_base(form: String) -> String {
   let w = without_not(form);

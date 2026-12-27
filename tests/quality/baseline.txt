@@ -1,5 +1,5 @@
 fineweb precision 0.592
-fineweb recall 0.815
+fineweb recall 0.818
 heldout precision 0.708
 heldout recall 0.741
 documents precision 0.691
@@ -24,6 +24,7 @@ backtest an-item-with-a-phrase 0.954
 backtest an-item-with-a-participle 0.947
 backtest of 0.943
 backtest a-noun-before-a-noun 0.983
+backtest an-adverb-and-a-participle 0.971
 backtest a-verb 0.954
 backtest a-verb-and-a-list 0.890
 backtest a-list-of-verbs 0.943
