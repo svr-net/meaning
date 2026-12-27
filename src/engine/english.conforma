@@ -87,15 +87,25 @@ def singular(w: String) -> String {
   if (n > 4 && ends_with(w, "ies") && noun_class(slice(w, 0, n - 3) + "y")) {
     return slice(w, 0, n - 3) + "y";
   }
+  if (n > 2 && ends_with(w, "s") && !ends_with(w, "ss") && noun_class(slice(w, 0, n - 1))) {
+    return slice(w, 0, n - 1);
+  }
   if (n > 3 && ends_with(w, "es") && noun_class(slice(w, 0, n - 2)) &&
       (ends_with(w, "ses") || ends_with(w, "xes") || ends_with(w, "zes") || ends_with(w, "ches") || ends_with(w, "shes") ||
        ends_with(w, "oes"))) {
     return slice(w, 0, n - 2);
   }
-  if (n > 2 && ends_with(w, "s") && !ends_with(w, "ss") && noun_class(slice(w, 0, n - 1))) {
-    return slice(w, 0, n - 1);
+  // a word the dictionary does not list: "robustnesses", "suffixes", and -y where the ending is one of those it makes, "thermometries"
+  if (n > 5 && !listed(w)) {
+    if (ends_with(w, "sses") || ends_with(w, "xes") || ends_with(w, "ches") || ends_with(w, "shes")) {
+      return slice(w, 0, n - 2);
+    }
+    if (list.any(["ities", "eties", "ogies", "phies", "cies", "aries", "ories", "eries", "omies", "tries", "alies", "ladies", "berries"],
+                 fn(e: String) => ends_with(w, e))) {
+      return slice(w, 0, n - 3) + "y";
+    }
   }
-  // a word the dictionary does not list: its -s taken off, but not of -ss, -us, -is
+  // else its -s taken off, but not of -ss, -us, -is
   if (n > 3 && !listed(w) && ends_with(w, "s") && !ends_with(w, "ss") && !ends_with(w, "us") && !ends_with(w, "is")) {
     return slice(w, 0, n - 1);
   }

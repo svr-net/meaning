@@ -5,6 +5,52 @@ report. These are kept as they were written with each release: the texts, sizes 
 
 ## Time, memory and size
 
+Release 8.2.0, the native executable, 4 processors, `ingest --rows`, with nothing else running:
+
+| Text | Read and written | Peak memory | Program bytes | Of the text | Facts kept | Names | Let go |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 2,021,245 bytes of FineWeb-Edu | 18.1 to 22.8 s (4 runs) | 597 MiB | 584,093 | 1/3.5 | 50,731 | 29,009 | 0 |
+| 3,068,571 bytes: 6 documents of 449 to 641 KB | 66.2 s (1 run) | 765 MiB | 787,318 | 1/3.9 | 72,936 | 37,791 | 0 |
+| 10,700,241 bytes of FineWeb-Edu | 114.0 s (1 run) | 807 MiB | 2,902,917 | 1/3.7 | 269,590 | 123,406 | 0 |
+
+In turn on the same machine, slow that day as it is shared, 8.1.0 read the 2 MB in 18.4 to 20.5 s (3 runs) and the 10.7 MB in 108.9 s, at 597
+and 832 MiB: telling which word a phrase belongs to takes no time that shows. The program holds 24,983 facts fewer of the 10.7 MB (8.5%): those of the other word.
+
+| | 8.2.0 | 8.1.0 |
+|---|---:|---:|
+| The executable, without the grammar | 4,497,424 bytes | 4,452,368 bytes |
+| Its start (`meaning version`, the median of 20, three times) | 4.2 to 4.3 ms | 4.6 to 4.7 ms |
+| The page's engine (WebAssembly), compressed | 1,332,086 bytes | 1,317,381 bytes |
+| The grammar | 3,279,961 bytes | 3,192,533 bytes |
+
+`meaning serve` holds the whole program in the space. On the 10.7 MB, each question 6 times, in 3 processes, each release on the program
+it wrote:
+
+| Question to `serve` | 8.2.0 | 8.1.0 |
+|---|---:|---:|
+| the program read and put in the space, before the first answer | 5.7 to 6.1 s | 6.1 to 6.4 s |
+| `ask dog`, `ask bacteria`, `ask city`, `ask leadership` | 2 to 24 ms | 3 to 37 ms |
+| `path dog animal`, `path cat animal` | 0.4 to 0.9 ms | 0.4 to 1.3 ms |
+| `impact water`, `impact bacteria`, `impact smoking` | 0.3 to 4 ms | 0.4 to 3 ms |
+| `find ? cause cancer`, `find bacteria cause ?`, `find ? is toxic`, `find ? produces oil` | 0.4 to 12 ms | 0.5 to 11 ms |
+| `findings`, and `findings` again | 771 to 881 ms, then under 1 ms | 811 to 1,008 ms, then under 1 ms |
+| Peak memory | 381 to 387 MiB | 398 to 416 MiB |
+
+A question in a process of its own (`ask water`, `ask dog`, `ask leadership`, `path dog animal`, `impact water`, `find ? cause cancer`,
+`find ? is toxic`, `findings`) puts in only its part and takes 0.7 to 1.3 s and 117 to 135 MiB on that program (the median of 3 each;
+8.1.0 0.8 to 1.3 s and 129 to 144 MiB). So holding the program pays from about the eighth question on.
+
+In the page's engine (WebAssembly, one thread, under Node.js) the first question to the 2 MB program took 1.8 and 2.0 s and to the 10.7 MB
+one 9.4 s (one run), at 195 to 214 and 413 to 415 MiB, and the next ones 0.3 to 37 ms, the first `findings` 0.8 s. A program made up to hold
+524,288 facts, the most held whole, took 27 s and 728 MiB with 7.3.0; one of 550,832, asked part by part, 2.7 s for the first question and 12
+to 77 ms for the next.
+
+On a program of 1,800,156 facts 6.0.0 took 3.4 to 4.0 s for `ask` and `path` at 492 to 728 MiB; 7.0.0 and later are not measured there.
+
+- **Speed:** 89 to 112 KB/s on the 4 processors, 98 to 110 for 8.1.0 on the same day and 119 to 126 on another. At those rates 50 GB would
+  take about six days. Not run beyond 11.8 MB: not verified. The page's engine (WebAssembly, one thread, under
+  Node.js) read 1,000,000 bytes in 34.0 s at 533 MiB, 8.1.0 just before it in 33.1 s at 538 MiB (another run of 8.2.0 took 44.4 s).
+
 Release 8.1.0, the native executable, 4 processors, `ingest --rows`, with nothing else running:
 
 | Text | Read and written | Peak memory | Program bytes | Of the text | Facts kept | Names | Let go |
@@ -700,6 +746,14 @@ gives a Promise (`meaning.gpu` is `true`), and the page awaits each. In Chromium
 gave the CPU's answer character for character. Not verified: a hardware GPU, and the time against the CPU.
 
 ## Quality
+
+Release 8.2.0 on the three sets:
+
+| Set | Sentences | Precision 8.2.0 | Precision 8.1.0 | Recall 8.2.0 | Recall 8.1.0 |
+|---|---:|---:|---:|---:|---:|
+| Held out | 150 | 68.2% (331 of 485) | 64.0% (350 of 547) | 70.9% (107 of 151) | 71.5% (108 of 151) |
+| In whole documents of 449 to 641 KB | 117 | 67.4% (205 of 304) | 66.6% (213 of 320) | 62.2% (46 of 74) | 62.2% (46 of 74) |
+| Development | 580 | 51.8% (1,158 of 2,234) | 49.5% (1,197 of 2,417) | 82.3% (455 of 553) | 82.3% (455 of 553) |
 
 Release 8.1.0 on the two sets; it reads as 8.0.0 does, and scores the same:
 

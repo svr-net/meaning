@@ -970,3 +970,78 @@ The nurse found a bottle in the hospital.
 $ facts
 + bottle in hospital
 + some nurse find in hospital
+
+== examples-in-every-form
+Farmers need foods (e.g., bread and cheese). Athletes, especially golfers, need rest. Shops sell tools, for example hammers and saws. Doctors use drugs (for example, aspirin and insulin).
+$ facts
++ food such as bread
++ food such as cheese
++ athlete such as golfer
++ tool such as hammer
++ tool such as saw
++ drug such as aspirin
++ drug such as insulin
+
+== a-phrase-takes-the-list-after-it
+Foods like bread, cheese, and milk are cheap.
+$ facts
++ food like bread
++ food like cheese
++ food like milk
+
+== an-item-with-something-of-its-own
+Shops sell bread, tiles made in Rome, and milk. Farmers need carts, horses from Spain, and ropes.
+$ facts
++ shop sell bread
++ shop sell tile
++ shop sell milk
++ tile be made in Rome
++ farmer need cart
++ farmer need horse
++ farmer need rope
++ horse from Spain
+- tile be made in milk
+- horse from rope
+
+== not-before-an-item-denies-it-alone
+Farmers need bread, not cheese. Bakers sell cakes but not pies.
+$ facts
++ farmer need bread
++ farmer not need cheese
++ baker sell cake
++ baker not sell pie
+
+== a-sort-after-the-verb
+Other changes can occur such as bone loss.
+$ facts
++ change such as bone loss
+
+== a-verb-that-needs-no-object
+Walls guard against attacks. The rule applies to farmers.
+$ facts
++ wall guard against attack
+
+== a-noun-before-a-noun-is-no-gift
+Factories make glass bottles. Agencies offer health services. Farmers gave Mary flowers.
+$ facts
++ factory make glass bottle
++ agency offer health service
++ farmer give flower
+- factory make glass |
+- factory make bottle
+
+== a-number-of-things-are-the-things
+The number of edges and faces changes the shape.
+$ facts
+- edge of
+- face of
+
+== especially-is-not-of-all
+The law helps farmers, especially women. Mammals, for example dogs, need food.
+$ facts
++ some farmer such as woman
++ mammal such as dog
+$ ask woman
+- is         farmer
+$ ask dog
++ is         mammal

@@ -591,8 +591,14 @@ def Sent.is_sorts(t: Sent, i: Int) -> Bool {
     }
     return false;
   }
-  return w == "including" || (w == "as" && i > 0 && lower(t.form(i - 1)) == "such");
+  return w == "including" || t.prep_words(i) == "such as";
 }
+
+// Whether a word that says what sorts there are says it as "such as" does: "for example", and "especially", of the sorts most of all.
+const AS_SUCH: List<String> = ["for example", "for instance", "e.g.", "eg.", "eg", "especially", "particularly", "notably"];
+
+// Those of them that say of whom or what it holds most of all, which need not be all of its kind.
+const MOST_OF_ALL: List<String> = ["especially", "particularly", "notably"];
 
 // Whether a word is a noun in its plural form, or joins a list that holds one.
 def Sent.is_plural(t: Sent, i: Int) -> Bool {
@@ -1148,8 +1154,13 @@ def says_something(e: End) -> Bool {
   return match (e) { Name(n, _) => has_letter(n), Nothing => false, _ => true, };
 }
 
+// Whether a word says what a thing is like and is written with a capital wherever it stands: "Arab culture", "English units".
+def Sent.is_proper_adjective(t: Sent, i: Int) -> Bool {
+  return is_capital(t.form(i)) && list.any(t.s.words[i].entries, fn(e: String) => class_of(t.form(i), e) == ADJ && is_capital(e));
+}
+
 // A name as the reader gives it: a proper name as written, one individual; a noun by its base form with its parts in lower
-// case, a kind of thing.
+// case but for what is always written with a capital, a kind of thing.
 def Sent.name(t: Sent, i: Int) -> End {
   if (has(t.means, i)) {
     return Name(t.means[i].name, t.means[i].kind);
@@ -1165,7 +1176,7 @@ def Sent.name(t: Sent, i: Int) -> End {
   var out: List<String> = [];
   for k in ps {
     let w = t.form(k);
-    if (proper || (k != i && (t.can[k] & PROPER) != 0 && (t.can[k] & NOUN) == 0)) {
+    if (proper || (k != i && (((t.can[k] & PROPER) != 0 && (t.can[k] & NOUN) == 0) || t.is_proper_adjective(k)))) {
       out.append(w);
     } else if (k == i) {
       out.append(match (t.is_mass(k)) { true => lower(w), false => singular(lower(w)), });
@@ -1589,8 +1600,13 @@ def Sent.is_not_but(t: Sent, i: Int) -> Bool {
   return list.any(t.lefts[i], fn(l: Int) => t.up[l] == "EB" && starts_with(t.sub[l], "y") && t.says_not(t.s.links[l].left));
 }
 
-// Whether a word is denied: linked to "not", "never" or their like, or an item of a list "nor" joins, or what stands between
-// "not" and "but".
+// Whether "not" stands between what joins a list and its item `i`: "bread, not cheese", "bread and not cheese".
+def Sent.not_joined(t: Sent, joiner: Int, i: Int) -> Bool {
+  return list.any(t.rights[joiner], fn(l: Int) => t.up[l] == "EB" && t.s.links[l].right < i && t.says_not(t.s.links[l].right));
+}
+
+// Whether a word is denied: linked to "not", "never" or their like, or an item of a list "nor" joins or "not" stands right before, or
+// what stands between "not" and "but".
 def Sent.denied(t: Sent, i: Int) -> Bool {
   if (is_not(lower(t.form(i)))) {
     return true;
@@ -1602,7 +1618,7 @@ def Sent.denied(t: Sent, i: Int) -> Bool {
   }
   for l in t.lefts[i] {
     let u = t.up[l];
-    if (list.contains(["SJ", "VJ", "AJ"], u) && starts_with(t.sub[l], "r") && t.is_nor(t.s.links[l].left, 0)) {
+    if (list.contains(["SJ", "VJ", "AJ"], u) && starts_with(t.sub[l], "r") && (t.is_nor(t.s.links[l].left, 0) || t.not_joined(t.s.links[l].left, i))) {
       return true;
     }
     if ((u == "E" || u == "EB" || u == "N" || u == "D") && t.says_not(t.s.links[l].left)) {
@@ -1876,7 +1892,8 @@ def Sent.prep_words(t: Sent, w: Int) -> String {
   if (lower(t.form(w)) == "including" || t.form(w) == ":") {
     return "include";
   }
-  return t.whole_word(w);
+  let words = t.whole_word(w);
+  return match (list.contains(AS_SUCH, words)) { true => "such as", false => words, };
 }
 
 // A word with the words of the dictionary's idiom it ends: "because of", "not all"; else the word alone.
@@ -1951,7 +1968,8 @@ def Sent.prep(t: Sent, xs: List<Int>, w: Int, p: Pred, deep: Int, inout out: Lis
       let all = match (t.is_sorts(w)) { true => t.items(y), false => t.places(y), };
       for z in all {
         for x in xs {
-          let some = r.words == ["such as"] && !t.is_sort_of(z, x);
+          // "farmers, especially women": not every woman is a farmer
+          let some = r.words == ["such as"] && (list.contains(MOST_OF_ALL, lower(t.form(w))) || !t.is_sort_of(z, x));
           t.tell(x, match (some) { true => r.of_these(), false => r, }, z, t.denied(z), inout out);
         }
       }
@@ -2720,10 +2738,29 @@ def Sent.found(t: Sent) -> List<Read> {
           }
         }
       }
+      if (u == "MX" && ends_with(s, "tn")) {
+        // X, namely Y; X, that is, Y
+        for k in t.rights[w] {
+          if (t.up[k] == "O") {
+            for y in t.items(t.s.links[k].right) {
+              for x in xs {
+                if (t.is_name(y)) {
+                  t.say_same(x, y, inout out);
+                }
+              }
+            }
+          }
+        }
+        continue;
+      }
       if (u == "OF" || (u == "MG" && !t.is_whole(l)) || (u == "M" && !starts_with(s, "v") && !starts_with(s, "g")) ||
           (u == "MX" && !t.is_name(w) && !t.is_top(w) && (t.can[w] & (VERB | MONTH)) == 0)) {
         // Y of X, Y such as X; not what hangs from a participle between them
         if (u != "MG" && t.holder(w) != v && t.is_participle(t.holder(w))) {
+          continue;
+        }
+        // "the number of edges and faces" is of them already: it says nothing of an edge and a face
+        if (is_quantity(lower(t.form(v))) && w == v + 1 && lower(t.form(w)) == "of") {
           continue;
         }
         let many = match (t.is_sorts(w)) { true => t.of_many(v, 0), false => v, };
@@ -2797,9 +2834,9 @@ def Sent.plural_before(t: Sent, v: Int, end: Int) -> Int {
       near = max(near, y);
     }
   }
-  for l in t.lefts[v] {
+  for l in t.finite(v) {
     let y = t.s.links[l].left;
-    if (near < 0 && t.up[l] == "S" && t.is_plural(y)) {
+    if (near < 0 && t.is_plural(y)) {
       near = y;
     }
   }
@@ -3437,9 +3474,17 @@ def stands_alone(words: List<String>) -> Bool {
   return false;
 }
 
-// Whether what begins with a word hangs from what is before it: "(in 1923)", "(such as bread)".
-def hangs(w: String) -> Bool {
-  return list.contains(["such", "including", "e.g", "i.e", "eg", "ie", "like", "which", "who", "whose", "that", "where", "when", "of", "in", "on",
+// Whether what a bracket holds hangs from what is before it: "(in 1923)", "(such as bread)", "(for example, bread)", but not where "for
+// example" begins a sentence of its own, "(for example, bread is cheap)".
+def hangs(words: List<String>) -> Bool {
+  let w = words[0];
+  if (w == "for" && len(words) > 1 && list.contains(["example", "instance"], words[1])) {
+    return !list.any(words, fn(x: String) => is_modal(x) || verb_base(x) == "be" || verb_base(x) == "have");
+  }
+  if (len(words) > 2 && list.contains(["e g", "i e"], w + " " + words[1])) {
+    return true;
+  }
+  return list.contains(["such", "including", "eg", "ie", "like", "which", "who", "whose", "that", "where", "when", "of", "in", "on",
                         "at", "by", "for", "from", "with", "to", "under", "after", "before", "during", "between", "through", "as", "or", "and"], w);
 }
 
@@ -3482,7 +3527,7 @@ def levels(s: String) -> Levels {
       }
       if (end > 0 && !more && (alone < 0 || other_dash(b, alone) != i)) {
         let words = lower_words(b, spans(b, i + dash, end));
-        if (len(words) > 1 && hangs(words[0]) && !(words[0] == "for" && words[1] == "example")) {
+        if (len(words) > 1 && hangs(words)) {
           for j in 0 .. dash {
             b[i + j] = 32;
             b[end + j] = 32;
@@ -3507,7 +3552,11 @@ def levels(s: String) -> Levels {
       }
       if (end < n && b[end] == 41) {
         let words = lower_words(b, spans(b, i + 1, end));
-        if (len(words) > 1 && hangs(words[0]) && !(words[0] == "for" && words[1] == "example")) {
+        if (len(words) > 1 && hangs(words)) {
+          // "foods (for example, bread)" is read as with a comma before it
+          if (words[0] == "for" && list.contains(["example", "instance"], words[1]) && i > 0 && b[i - 1] == 32) {
+            b[i - 1] = 44;
+          }
           b[i] = 32;
           b[end] = 32;
         } else if (stands_alone(words)) {

@@ -6,8 +6,12 @@ on every pull request and every push. Deploy waits for it, and the release attac
 
 ```
 make quality     # docker build --target quality, with the whole documents: build/quality/quality.md; fails when the gate does
-node tests/quality/score.mjs build/meaning tests/quality .cache/fineweb/larger.json --baseline   # the numbers, in baseline.txt's form
+node tests/quality/score.mjs build/meaning tests/quality .cache/fineweb/larger.json WORDNET --baseline   # the numbers, in baseline.txt's form
+node tests/quality/backtest.mjs build/meaning WORDNET --missed 20   # the backtest alone, with 20 missed sentences of each pattern
 ```
+
+WORDNET is a directory with WordNet's `index.noun`, `index.verb`, `data.noun` and `data.verb`; the Dockerfile takes them from the same
+package as the grammar does.
 
 ## What is measured
 
@@ -39,6 +43,8 @@ node tests/quality/score.mjs build/meaning tests/quality .cache/fineweb/larger.j
     rules added after that were judged knowing whose they were: 16 are listed.
     Release 7.6.0's reader, which reads lists of actions and pronouns, was judged the same way against 7.5.0's: the sentences state 66 of
     the 108 facts that only it gave and 5 of the 28 that only 7.5.0's gave, and all 71 are listed.
+    Release 8.3.0's reader, which reads lists of examples and of things with something of their own, was judged the same way against
+    8.2.0's: the sentences state 29 of the 77 facts that only it gave and 6 of the 64 that only 8.2.0's gave, and all 35 are listed.
 - **`heldout.txt`, the held-out set:** 150 sentences of FineWeb-Edu, 149 drawn for release 6.2.0 and S150 for release 6.8.0,
   in place of S071.
   - Random sentences of random documents of the first 10 GiB; none was left out for what it says. 84 of them state a fact
@@ -61,6 +67,8 @@ node tests/quality/score.mjs build/meaning tests/quality .cache/fineweb/larger.j
     62 fewer. Its recall is one fact lower, 107 of 151, and so is the baseline: in S097, "Repentance means turning from sin to the
     finished work of Christ by faith", "from sin" is told to be of "turning", which is no name, where 8.1.0 gave "repentance mean from
     sin" too. That was seen after the reader was finished, and nothing was changed for it.
+  - When release 8.3.0's reader was finished, the 11 facts that only it gave and the 14 that only 8.2.0's gave were judged, without the
+    reader's name: the sentences state 2 of the 11 and none of the 14, and the 2 are listed.
   - It is never used to change the reader. When it is, its sentences are moved to the development set and new held-out
     sentences are drawn and annotated first.
 - **`documents.txt`, sentences in whole documents:** 117 random sentences of the first six documents of sample-10BT of 100,000
@@ -78,6 +86,8 @@ node tests/quality/score.mjs build/meaning tests/quality .cache/fineweb/larger.j
     the text says it stands for); without them 43 of the 74 would be found, not 46.
   - No reader was changed by its sentences. One of its documents showed, by being read alone and in one file, that a long line
     could be cut after "Ms."; that is mended in 8.2.0 and changed no fact of the 117 sentences.
+  - Of the 5 facts that only 8.3.0's reader gave and the 4 that only 8.2.0's gave the sentences state 2 of the 5, which are listed: D112
+    offers what ranges "from trellis rings" as it does "from jewelry engraving", which was listed before.
   - The documents are not in the repository: `make fineweb-cache` downloads them (3 MB, `.cache/fineweb/larger.json`), and the
     set names each by its text's SHA-1. Without them the report says that this set was not measured; the CI job fails.
 - **`checks.txt`, constructed checks:** short texts, or several texts each a row of one file, and the commands run on them (`facts`,
@@ -86,6 +96,19 @@ node tests/quality/score.mjs build/meaning tests/quality .cache/fineweb/larger.j
   - what follows from what is read, by one text, and what only two would give (derived);
   - what is found against itself (findings).
   Every check must pass.
+- **`backtest.mjs`, from facts to sentences and back:** a sentence pattern written by hand states known facts by how it is made:
+  "Farmers need foods such as {as}, {bs}, and {cs}." says that three things are foods. Every pattern is filled with every common noun of
+  WordNet that fits (8,180) or every transitive verb (2,501), all are read, and the facts read are compared with the facts the pattern
+  states.
+  - A noun or a verb is one that WordNet's texts use (a tag count above 0); a noun has no capital in it and a regular plural; a verb is
+    one that WordNet says something does to something.
+  - It needs nobody's judgment and covers each word in each place, so it finds what gold sets of some hundred sentences cannot:
+    the words the grammar knows wrongly, and the kinds of sentence it cannot read. The report lists the words missed in most patterns, and
+    some missed sentences of each.
+  - It says nothing of how good the reader is on real text, whose sentences are longer and mixed: the gold sets measure that.
+  - It changes nothing by itself. A person reads what is missed and writes a general rule for it in `grammar/compile.conforma`.
+  - The patterns' numbers have floors in `baseline.txt` as the sets' have: the share of the stated facts found for each pattern, and the
+    share of all facts read that are stated.
 - **`baseline.txt`:** the numbers a release may not fall below. Raise them when a release does better. Lower one only in a
   pull request that says which sentences got worse and why.
 
