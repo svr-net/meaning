@@ -155,6 +155,7 @@ When the European Space Agency’s (ESA) Philae lander plopped onto a comet late
 + Philae lander -- plop onto -- comet | Philae -- plop onto -- comet | lander -- plop onto -- comet
 ~ Philae lander -- 's -- European Space Agency | lander -- 's -- European Space Agency | Philae -- 's -- European Space Agency
 ~ European Space Agency’s Philae lander -- plop onto -- comet
+~ European Space Agency’s -- be -- ESA
 
 == S020 724527151
 The virus remains hard to catch with most human infections linked to contact with infected poultry, but scientists fear it could mutate and spread rapidly among people, potentially sparking a pandemic,” reads a statement from the AP.
@@ -272,6 +273,7 @@ Berkeley George, Canbe, existence, Logic (modal see Modality), Nomenclature (see
 
 == S037 663779874
 glumes and lower lemma herbaceous; glumes 5-7-veined, awned just below apex, shorter than spikelet,
+~ glume -- be awned below -- apex
 
 == S038 9569059549
 Many people use the word “depression” when speaking about these feelings.
@@ -510,6 +512,7 @@ Between the 17th and 19th centuries, the capital operated an extensive system of
 ~ use -- of -- route
 ~ toll gate -- be responsible for impose upon -- traveller
 ~ capital -- operate between -- 19th century
+~ traveller -- wish to make -- use
 
 == S073 2474318285
 I also couldn’t grab the photo directly.
@@ -733,6 +736,7 @@ Exif was prepared by the Technical Standardization Committee on AV & IT Storage 
 
 == S104 3057679267
 - Impassionate about the job
+~ Impassionate -- about -- job
 
 == S105 1945102255
 Therefore one could carry more cows on the same land and wean heavier calves with a smaller amount of feed to the calves.
@@ -854,6 +858,8 @@ The depression was over and prosperity had returned.
 == S127 7679185908
 It is 183 kilometres (114 mi) long at longest, 83 kilometres (52 mi) wide at widest, has 1,000 kilometres (620 mi) of coastline, more than 200 beaches, and is very mountainous, with Monte Cinto as the highest peak at 2,706 metres (8,878 ft) and around 120 other summits of more than 2,000 metres (6,600 ft).
 ~ Monte Cinto -- be -- highest peak | Monte Cinto -- as -- highest peak | Monte Cinto -- as -- peak
+~ summit -- of -- metre
+~ highest peak -- at -- metre
 
 == S128 5899573055
 Each of these studies can be made by creating grids of values that can be imported into a spreadsheet and
@@ -877,6 +883,7 @@ During the process of churning, the mount Meru started sinking.
 ~ process -- of -- churning
 ~ Meru -- be -- mount
 ~ Meru -- start -- sinking
+~ Meru -- start sink during -- process
 
 == S132 6222897147
 Woodworking has undergone a significant transformation over the years thanks to CNC technology.
@@ -934,6 +941,7 @@ In this paper, the authors have developed a queuing model for the ATM networks i
 ~ voice -- be -- traffic
 ~ data -- be -- traffic
 ~ video -- be -- traffic
+~ traffic -- be considered in -- ATM network
 
 == S139 6896555315
 Instructors may choose to use the interactive version in class before detailing the protocol for DNA extraction.
@@ -955,6 +963,7 @@ By way of some explanation Jordan Noone, USC Viterbi alumni, former lead of the 
 ~ CTO -- of -- Relativity
 ~ Relativity -- be -- 3d printing-powered space exploration technology startup
 ~ co-founder -- of -- Relativity
+~ Jordan Noone -- be -- USC Viterbi alumnus
 
 == S141 4925344809
 A predominant religion in Shanghai is Mahayana Buddhism, and Taoism is also followed by many Shanghai residents.
@@ -1036,3 +1045,7 @@ Even Firdausī's (940–1020) celebrated Shāhnāma (Book of Kings), the nationa
 ~ Firdausī -- die -- 1020
 ~ celebrated Shāhnāma -- be -- book
 ~ Shāhnāma -- be -- book
+~ Even Firdausī -- be born -- 940
+~ Even Firdausī -- die -- 1020
+~ book -- of -- Kings
+~ verse -- be -- couplet

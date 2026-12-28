@@ -35,6 +35,8 @@ Despite the changeable weather, the Irish are great sports enthusiasts.
 == D005 e59b31367b86:123297
 The International Women's Club formed in 1982.
 + International Women's Club -- form in -- 1982
+~ Club -- form in -- 1982
+~ Club -- 's -- International Women
 
 == D006 e59b31367b86:136676
 Mild winds and fog are common and winds of gale proportion may occur, especially at night, from November to May.
@@ -163,6 +165,8 @@ The mechanism of every kind of machinery that works by itself is arranged and ke
 ~ mechanism -- of -- universe
 ~ proof -- of -- fact
 ~ mechanism -- be kept -- going
+~ arranged and kept going -- by -- law
+~ mechanism -- be -- arranged and kept going
 
 == D022 70c793ba6815:108480
 Hur in Aragic means the beauties of the Heaven, its real meaning is he expression of heavenly beauty.
@@ -436,6 +440,7 @@ In the Nyae Nyae area of Namibia, Ju|’hoan hunters use larvae of Diamphidia ni
 ~ Ju|’hoan hunter -- use in -- Nyae Nyae area
 ~ hunter -- use in -- Nyae Nyae area
 ~ ju| hoan hunter -- use in -- Nyae Nyae area
+~ Ju| hoan hunter -- use -- larva
 
 == D061 ebbc2952d67e:32602
 The sealed strongboxes are taken by armed guard to the railway station.
@@ -793,6 +798,8 @@ In AIDS era these NTM have gained much importance but the conventional methods o
 ~ conventional method -- of -- identification
 ~ non-tuberculous mycobacteria -- gain in -- AIDS era
 ~ conventional method -- not be -- very specific
+~ non-tuberculous mycobacterium -- gain -- importance
+~ non-tuberculous mycobacterium -- gain in -- AIDS era
 
 == D117 dadc1e78d4a3:467488
 However, Americas courts never let us down when we need comic relief, and free speech cases are no exceptionThis week, California''s Second District Court of Appeal ruled on a particularly perplexing constitutional quandary.
