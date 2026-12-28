@@ -144,7 +144,7 @@
   this order: files kept once under their SHA-256 with sorted runs and their merging as streams, which sections need; a WebAssembly library
   that comes with its workers, its calls as promises and its kept files, so that `meaning.js` only names them; JSON read as a stream, so
   that no C++ is left here; and patterns over the links of a sentence, compiled as those over a space are, in place of the walks written out
-  in `reader.conforma`. Linking the words, five sixths of the time of reading, is Conforma's already, so that is where speed is to be won)
+  in `reader.conforma`. Linking the words, four fifths of the time of reading, is Conforma's already, so that is where speed is to be won)
 
 The specification these add up to, as confirmed with the owner:
 

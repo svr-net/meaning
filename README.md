@@ -316,8 +316,8 @@ A question in a process of its own (`ask water`, `ask dog`, `ask leadership`, `p
 8.5.0 0.6 to 0.9 s and 119 to 129 MiB: 9.0.0 loads the words file first, as the engine holds no word forms). So holding the program pays
 from about the fifth question on.
 
-In the page's engine (WebAssembly, one thread, under Node.js, one run) the first question to the 10.7 MB program took 5.2 s with 8.4.0, at
-326 MiB, and the next ones 0.7 to 30 ms, the first `findings` 0.6 s. A program made up to hold
+In the page's engine (WebAssembly, one thread, under Node.js, two runs) the first question to the 10.7 MB program takes 5.9 s, at 368 and
+390 MiB, and the next ones 3 to 24 ms, the first `findings` 0.3 s. A program made up to hold
 524,288 facts, the most held whole, took 27 s and 728 MiB with 7.3.0; one of 550,832, asked part by part, 2.7 s for the first question and 12
 to 77 ms for the next.
 
