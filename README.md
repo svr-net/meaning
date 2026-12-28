@@ -319,13 +319,15 @@ earlier on the same day (two runs each of the first text, one of the others):
 
 The facts are those of 9.0.0. A few that a text says twice are now placed where it says them first; 9.0.0 placed them at the second.
 
-**Memory does not grow with the text.** @@MEMORY@@
+**Memory does not grow with the text.** It holds the part that is not yet a section, and what the readers of the four threads work with.
+With sections of 40,000 facts the same 62.3 MB kept 240 to 394 MiB in use in each of six minutes, by the average of the minute, as much in the fifth as in
+the first; the process had some 500 MiB and at most 862. With sections of the usual size it has up to a section's 524,288 facts more.
 
 | | 10.0.0 | 9.0.0 |
 |---|---:|---:|
 | The executable, without the grammar | 5,054,640 bytes | 4,649,008 bytes |
 | Its start (`meaning version`, the median of 20, three times) | 3.4 to 3.5 ms | 3.0 to 4.3 ms |
-| The page's engine (WebAssembly), compressed | @@WASM@@ bytes | 1,402,378 bytes |
+| The page's engine (WebAssembly), compressed | 1,562,186 bytes | 1,402,378 bytes |
 | The grammar | 1,257,124 bytes | the same |
 | Its words | 539,043 bytes | the same |
 
@@ -364,12 +366,13 @@ After the twelve `serve` held 349 to 362 MiB. The three sections are not enough 
 sections of 40,000 facts, 32 of them listed by two indexes, takes 1/3.2 of the text, as a name is held once in each section that says something
 of it; the same questions took 0.05 to 1.3 s and at most 282 MiB. How long a question takes on thousands of sections: not verified.
 
-In the page's engine (WebAssembly, one thread, under Node.js, two runs) the first question to the 10.7 MB program takes @@NODE2@@.
+In the page's engine (WebAssembly, one thread, under Node.js, two runs) the first question to the 10.7 MB program takes 5.5 s, at 386 and
+392 MiB, and the next ones 3 to 19 ms, the first `findings` 0.2 s (9.0.0 5.9 s, at 368 and 390 MiB).
 
 - **Speed:** 104 to 187 KB/s on the 4 processors, the long documents the slowest; 159 KB/s over the 62.3 MB. At that rate 50 GB would take 3.6
   days on such a machine, and 50 TB ten years: a text of that size is read in parts by many machines, and their branches joined by `merge`,
-  which takes over the sections as they are. Not run beyond 62.3 MB: not verified. The page's engine (WebAssembly) read 1,000,000 bytes in @@NODE1@@ on
-  one thread under Node.js. In a browser it reads on up to 4 threads more, and the page stays usable: over 300 KB its longest pause was 28 ms (9.0.0).
+  which takes over the sections as they are. Not run beyond 62.3 MB: not verified. The page's engine (WebAssembly) read 1,000,000 bytes in 20.8 and
+  21.0 s at 224 and 229 MiB on   one thread under Node.js. In a browser it reads on up to 4 threads more, and the page stays usable: over 300 KB its longest pause was 28 ms (9.0.0).
 - **Long headings:** a table of contents of 231 words, nearly all capitalized, is one sentence no linkage links whole:
   reading it alone takes 8 s and 605 MiB (measured with 6.2.0).
 
