@@ -385,6 +385,7 @@ In a browser (Chromium, 4 processors, the page and its engine in workers), 10.1.
 | after a reload, the first question to them | 0.5 s | 0.9 s |
 | after a reload, the first question to the program of the 10.7 MB | 5.8 and 6.0 s | 6.2 and 6.4 s |
 | after a reload, `ask photosynthesis` of the 62.3 MB in sections | 2.1 and 2.2 s | 2.0 and 2.1 s |
+| the engine, compressed (meaning-core.wasm, meaning-core.js) | 1,560,680 and 29,861 bytes | 1,562,186 and 25,791 bytes |
 | `meaning.js` | 162 lines | 278 lines |
 
 - **Speed:** 104 to 187 KB/s on the 4 processors, the long documents the slowest; 159 KB/s over the 62.3 MB. At that rate 50 GB would take 3.6
