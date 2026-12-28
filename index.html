@@ -113,7 +113,7 @@ Norway produces oil. Bolivia is a producer of lithium. The production of wheat b
 <pre id="out" class="out" aria-live="polite"></pre></div>
 <div class="held"><h2>In the branch</h2>
 <div class="few"><button id="facts">Facts</button><button id="entities">Names</button><button id="sources">Sources</button><button id="info">Info</button><button id="verify">Verify</button><button id="export">Export the program</button><label class="btn">Import a program<input id="import-in" type="file" hidden></label></div>
-<p class="sub" style="margin-top:8px">Branches stay in this browser between visits: the program files and the grammar that read them, never the text.</p></div>
+<p class="sub" style="margin-top:8px">Branches stay in this browser between visits: the program files, the grammar that read them and its words, never the text.</p></div>
 </div></section>
 
 <section class="band" id="space"><div class="in">
@@ -128,7 +128,7 @@ Norway produces oil. Bolivia is a producer of lithium. The production of wheat b
 <h2>How it works</h2>
 <div class="steps">
 <div><b>Stream</b><p>A source is read 64 KiB at a time and cut into parts at sentence ends, read on every thread. The facts held in memory are capped, however long the source.</p></div>
-<div><b>Read</b><p>Conforma links the words of each sentence by the Link Grammar project's English dictionary, fixed definitions written by people: nothing is learned from the text or counted in it. Of the cheapest linkages those with the shortest links hold, and a fact is what all of them say. A phrase that could belong to the verb or to the noun before it goes to the one it fits: "ate the cake with a fork" to the eating, "ate the cake with cherries" to the cake. Its kind is the links and base forms on the way between two names: "was born in" is <code>be born in</code>. What a list shares is said of each of it. "It", "they", "he" or "she" is read as the one name it can stand for, in its sentence or the one before; when two fit alike, as none. What is denied, only possible or said of only some is marked. Once a text says what a short form stands for, it stands for that to the text's end.</p></div>
+<div><b>Read</b><p>Conforma links the words of each sentence by its grammar of English: fixed definitions and templates, which the words of WordNet and first names fill from a file of their own. Nothing is learned from the text or counted in it. Of the cheapest linkages those with the shortest links hold, and a fact is what all of them say. A phrase that could belong to the verb or to the noun before it goes to the one it fits: "ate the cake with a fork" to the eating, "ate the cake with cherries" to the cake. Its kind is the links and base forms on the way between two names: "was born in" is <code>be born in</code>. What a list shares is said of each of it. "It", "they", "he" or "she" is read as the one name it can stand for, in its sentence or the one before; when two fit alike, as none. What is denied, only possible or said of only some is marked. Once a text says what a short form stands for, it stands for that to the text's end.</p></div>
 <div><b>Keep</b><p>A program holds names, the facts between them, and where each text that says one says it first: the source's SHA-1 and the byte offset of the sentence. A fact a text says again is the fact already held.</p></div>
 <div><b>Write</b><p>One file per branch in Conforma's binary format, with no limit on its size: it is as small as its facts make it.</p></div>
 <div><b>Ask</b><p>The first question puts the whole program in the space, where it stays. Names, kinds of link, suffixes, figures and dates are its entries, and every fact is an edge, found from any side. A program of more than 524,288 facts is asked part by part, with the same answers.</p></div>
@@ -140,7 +140,7 @@ Norway produces oil. Bolivia is a producer of lithium. The production of wheat b
 <div><h3>One thing said in many ways</h3>
 <p>"Bacteria cause cholera" and "cholera is caused by bacteria" say one thing: <code>ask</code> gives them on one line, and <code>findings</code> sets "cholera is not caused by bacteria" against them. All that one stem says lies in one sphere, nouns made of it too: <code>find ? is toxic</code> finds "lead is toxic to children" and "the toxicity of mercury", told apart by how the noun is made (<code>toxicity = toxic + -ity</code>). Nothing follows from a suffix.</p></div>
 <div id="file"><h3>The file</h3>
-<p>The store holds one <code>&lt;branch&gt;.meaning</code> per branch and each grammar that read a source, once, as <code>&lt;SHA-256&gt;.grammar</code>, so that the source can be read again the same way. A program file holds names and kinds of fact, never the text. It is written beside the old one and renamed over it, and each version names the digest of the one before.</p>
+<p>The store holds one <code>&lt;branch&gt;.meaning</code> per branch and each grammar that read a source, once, as <code>&lt;SHA-256&gt;.grammar</code>, with the words it goes with, <code>&lt;SHA-256&gt;.words</code>, so that the source can be read again the same way. A program file holds names and kinds of fact, never the text. It is written beside the old one and renamed over it, and each version names the digest of the one before.</p>
 <p class="sub">Each record has a CRC-32, and the columns are compressed with DEFLATE. A file that fails a check is refused whole.</p></div>
 </div>
 <h3>What the file holds, record by record</h3>
@@ -151,24 +151,24 @@ Norway produces oil. Bolivia is a producer of lithium. The production of wheat b
 <h2>Measured</h2>
 <div class="two">
 <div><h3>Time, memory and size</h3>
-<p>Release 8.5.0, the native build on 4 processors, on FineWeb-Edu (sample-10BT from its first document).</p>
+<p>Release 9.0.0, the native build on 4 processors, on FineWeb-Edu (sample-10BT from its first document).</p>
 <div class="tw"><table><thead><tr><th>Text</th><th class="n">2,021,245 bytes</th><th class="n">10,700,241 bytes</th></tr></thead><tbody>
-<tr><td>Read and written in</td><td class="n">14.9 to 15.4 s</td><td class="n">99 s</td></tr>
-<tr><td>Peak memory</td><td class="n">644 MiB</td><td class="n">810 MiB</td></tr>
-<tr><td>Program file</td><td class="n">578,796 bytes</td><td class="n">2,882,099 bytes</td></tr>
-<tr><td>Of the text</td><td class="n">1/3.5</td><td class="n">1/3.7</td></tr>
-<tr><td>Facts</td><td class="n">49,687</td><td class="n">265,230</td></tr>
-<tr><td>Names</td><td class="n">29,106</td><td class="n">124,337</td></tr>
+<tr><td>Read and written in</td><td class="n">12 to 16 s</td><td class="n">68 s</td></tr>
+<tr><td>Peak memory</td><td class="n">378 to 405 MiB</td><td class="n">748 MiB</td></tr>
+<tr><td>Program file</td><td class="n">620,492 bytes</td><td class="n">3,083,142 bytes</td></tr>
+<tr><td>Of the text</td><td class="n">1/3.3</td><td class="n">1/3.5</td></tr>
+<tr><td>Facts</td><td class="n">53,515</td><td class="n">283,622</td></tr>
+<tr><td>Names</td><td class="n">30,848</td><td class="n">131,309</td></tr>
 </tbody></table></div>
-<p class="sub">At these rates 50 GB would take four to seven days; it has not been run. <code>meaning serve</code> puts the 10.7 MB program in the space in 3.8 to 3.9 s, holds it in 284 to 302 MiB, and answers in 0.3 to 20 ms, the first <code>findings</code> in 0.8 s; a command that answers one question takes 0.6 to 1.0 s. The executable is 4.6 MB. This page's engine runs on one thread: it read 1,000,000 bytes in 30 to 35 s, and holds at most 1,048,576 facts.</p></div>
+<p class="sub">At these rates 50 GB would take three to five days; it has not been run. <code>meaning serve</code> puts the 10.7 MB program in the space in 3.2 s, holds it in 348 to 369 MiB, and answers in 0.3 to 16 ms, the first <code>findings</code> in 0.2 s; a command that answers one question takes 0.8 to 1.0 s. The executable is 4.6 MB; the grammar and its words, 1.8 MB, are kept once for all texts. This page reads with up to 5 threads and can be used meanwhile; one thread read 1,000,000 bytes in 21 to 23 s. It holds at most 1,048,576 facts.</p></div>
 <div><h3>Quality</h3>
-<p>Every release passes a gate: three sets of FineWeb-Edu sentences annotated with the facts they state, 178 checks of what must and must not follow, and sentences written from known facts with 10,681 common nouns and verbs, of which 96% are read back.</p>
+<p>Every release passes a gate: three sets of FineWeb-Edu sentences annotated with the facts they state, 182 checks of what must and must not follow, and sentences written from known facts with 10,681 common nouns and verbs, of which 99% are read back.</p>
 <div class="tw"><table><thead><tr><th>Set</th><th class="n">Sentences</th><th class="n">Precision</th><th class="n">Recall</th></tr></thead><tbody>
-<tr><td>Held out: drawn at random, never used to make a fix</td><td class="n">150</td><td class="n">70.8% (340 of 480)</td><td class="n">74.2% (112 of 151)</td></tr>
-<tr><td>In whole documents of 449 to 641 KB, drawn at random</td><td class="n">117</td><td class="n">69.1% (208 of 301)</td><td class="n">63.5% (47 of 74)</td></tr>
-<tr><td>Development: its gold lists only some of the facts</td><td class="n">740</td><td class="n">59.2% (1,584 of 2,674)</td><td class="n">81.9% (596 of 728)</td></tr>
+<tr><td>Held out: drawn at random, never used to make a fix</td><td class="n">150</td><td class="n">78.3% (397 of 507)</td><td class="n">80.1% (121 of 151)</td></tr>
+<tr><td>In whole documents of 449 to 641 KB, drawn at random</td><td class="n">117</td><td class="n">67.0% (234 of 349)</td><td class="n">67.6% (50 of 74)</td></tr>
+<tr><td>Development: the sentences the grammar was tried on</td><td class="n">740</td><td class="n">80.3% (2,252 of 2,804)</td><td class="n">83.8% (610 of 728)</td></tr>
 </tbody></table></div>
-<p class="sub">So of ordinary sentences nearly three facts in four are found, in long documents six in ten, and three facts read in ten are wrong. Of what <b>Ask</b> gives as what a thing is, 40 of 45 answers drawn at random were right (6.9.0). What follows in turn is taken from one text at a time, as a word can mean another thing in the next: of 50 such answers drawn at random 24 were right. Of 50 that hold only if a word means the same in two texts 8 were, so they are told apart, that word in brackets.</p></div>
+<p class="sub">So of ordinary sentences four facts in five are found and one read in five is wrong; in long documents two in three are found and one read in three is wrong. Language models judged the facts read, and no person has checked them. Of what <b>Ask</b> gives as what a thing is, 40 of 45 answers drawn at random were right (6.9.0). What follows in turn is taken from one text at a time, as a word can mean another thing in the next: of 50 such answers drawn at random 24 were right. Of 50 that hold only if a word means the same in two texts 8 were, so they are told apart, that word in brackets.</p></div>
 </div>
 </div></section>
 
@@ -181,9 +181,14 @@ const $ = id => document.getElementById(id);
 const out = $('out');
 const show = (text, title) => { out.textContent = (title ? title + '\n' : '') + text; };
 // `failed`: where an error is told, beside what was pressed: under the buttons of Try it, or of the space
+// Several things may go on at once, as the engine reads in workers of its own: the status names them all. fn(says): says(text)
+// changes what it says of itself.
+const doing = [];
+const status = () => { $('status').textContent = doing.map(d => d.what).join(', '); };
 const busy = async (what, fn, failed = text => show(text, 'error')) => {
-  $('status').textContent = what;
-  try { await fn(); } catch (e) { failed(String(e.message || e)); } finally { $('status').textContent = ''; }
+  const one = { what };
+  doing.push(one); status();
+  try { await fn(text => { one.what = text; status(); }); } catch (e) { failed(String(e.message || e)); } finally { doing.splice(doing.indexOf(one), 1); status(); }
 };
 const buttons = [...document.querySelectorAll('button')];
 for (const b of buttons) b.disabled = true;   // nothing answers before the engine is loaded
@@ -204,21 +209,23 @@ async function listBranches() {
 await listBranches();
 $('status').textContent = '';
 
-$('put').onclick = () => busy('reading', async () => { show(await meaning.put(branch(), $('text').value), 'put'); await listBranches(); });
-$('file-in').onchange = e => busy('reading', async () => {
-  const f = e.target.files[0];
-  const mib = n => (n / 1048576).toFixed(0) + ' MiB';
-  const progress = fed => { $('status').textContent = 'reading ' + f.name + ': ' + mib(fed) + ' of ' + mib(f.size); };
-  if (f) show(await meaning.put(branch(), f, { rows: /\.jsonl?$/i.test(f.name), progress }), 'put ' + f.name);
+// A source read into the branch. Questions go on meanwhile, answered from the branch as it was: what was read is told above the
+// answer to one asked since.
+const takeIn = (name, source, options = {}) => busy('reading', async says => {
+  const into = branch(), before = out.textContent, mib = n => (n / 1048576).toFixed(1) + ' MiB';
+  const progress = fed => says(`reading ${name || 'the text'}: ${mib(fed)}` + (options.size ? ' of ' + mib(options.size) : ''));
+  const line = await meaning.put(into, await source(), { rows: options.rows, progress });
+  show(line + (out.textContent === before ? '' : '\n\n' + out.textContent), 'put ' + (name || 'into ' + into));
   await listBranches();
-});
+}, why => show(why, 'error'));
+$('put').onclick = () => takeIn('', () => $('text').value);
+$('file-in').onchange = e => { const f = e.target.files[0]; if (f) takeIn(f.name, () => f, { rows: /\.jsonl?$/i.test(f.name), size: f.size }); };
 for (const [id, file] of [['fw-rows', 'rows.json'], ['fw-large', 'large.json']]) {
-  $(id).onclick = () => busy('streaming ' + file, async () => {
+  $(id).onclick = () => takeIn(file, async () => {
     const r = await fetch('./fineweb/' + file);
     if (!r.ok || Number(r.headers.get('content-length') || 100) < 100) throw new Error('this build has no FineWeb-Edu sample');
-    show(await meaning.put(branch(), r.body, { rows: true }), 'put ' + file);
-    await listBranches();
-  });
+    return r.body;
+  }, { rows: true });
 }
 // The kinds of question: what each takes, what it says, and how it is asked. One is chosen at a time, and asked at once.
 const field = id => $(id).value.trim();
@@ -470,16 +477,13 @@ function pick(n) {
 }
 // What a button of this section does is told beside it: that it is drawing, what was drawn, or why nothing was.
 const told = (text, fn) => { $('space-note').textContent = text; return busy('drawing', fn, why => { $('space-note').textContent = why; }); };
-const drawing = async (from, name = '') => {
-  if (!(await meaning.branches()).includes(from)) {
-    $('space-note').textContent = `Branch ${from} has nothing in it yet, so there is nothing to draw. Put a text or a file into it under Try it, or start with the text that is there: `;
-    const go = Object.assign(document.createElement('button'), { textContent: 'Put that text and draw it' });
-    go.onclick = () => told('Reading the text...', async () => { show(await meaning.put(from, $('text').value), 'put'); await listBranches(); drawSpace(await meaning.space(from, '', most()), from); });
-    $('space-note').append(go);
-    return;
-  }
-  await told(`Drawing ${name || 'branch ' + from}... A large branch can take a minute or more.`, async () => drawSpace(await meaning.space(from, name, most()), from, name));
-};
+const drawing = (from, name = '') => told(`Drawing ${name || 'branch ' + from}... A large branch can take a minute or more.`, async () => {
+  if ((await meaning.branches()).includes(from)) return drawSpace(await meaning.space(from, name, most()), from, name);
+  $('space-note').textContent = `Branch ${from} has nothing in it yet, so there is nothing to draw. Put a text or a file into it under Try it, or start with the text that is there: `;
+  const go = Object.assign(document.createElement('button'), { textContent: 'Put that text and draw it' });
+  go.onclick = () => told('Reading the text...', async () => { show(await meaning.put(from, $('text').value), 'put'); await listBranches(); drawSpace(await meaning.space(from, '', most()), from); });
+  $('space-note').append(go);
+});
 let across = innerWidth;
 addEventListener('resize', () => { if (drawn && innerWidth !== across) { across = innerWidth; paint(); } });   // turned, or a window made wider
 const drawExample = async () => {

@@ -1,14 +1,72 @@
-// The forms of English words: the base form of a noun or a verb as the text writes it, and the closed classes of words the
-// reader asks for (the verbs that help others, the words that deny, those that name nothing). Whether a base form is a noun
-// or a verb is looked up in the dictionary of the link grammar loaded (std:links); what a word is in a sentence, and what
-// it is joined to, is the linkage's to say (reader.conforma).
+// The words the reader and the questions go by, and what a word is made of. The words themselves are data, grammar/words.txt, with what
+// each list stands for; the build makes the tables of words.conforma of them (grammar/words.conforma), and the code here names a table
+// and no word. Which words there are, and what each is a form of, is asked of the words the grammar goes with (en.words, loaded from
+// beside it or from the store: know_words): "women" is "woman" with the ending for many. A word they do not have is read by the rules of
+// the endings. What a word is in a sentence, and what it is joined to, is the linkage's to say (reader.conforma).
 
 import "std:links";
 import "std:list" as list;
 import "std:text";
+import "grammar.conforma";
+import "words.conforma";
 
 // The link grammar the words are looked up in, loaded once under this name (load_grammar).
 const G = "en";
+
+// What questions need of a grammar file and the words file it names: its link grammar, for the endings, and the stems.
+def know_words(grammar: Bytes, words: Bytes) -> Result<Unit, String> with io {
+  let links = try links_of(grammar);
+  try links_load(G, links.data);
+  let stems = try stems_of(words);
+  return links_load_words(G, stems.data);
+}
+
+// The stems a word is a form of by any of these endings, itself where a form is the stem ("cut").
+def stems_by(w: String, endings: List<String>) -> List<String> {
+  var out: List<String> = [];
+  match (links_forms(G, w)) {
+    Ok(fs) => {
+      for f in fs {
+        if (list.contains(endings, f.ending) && !list.contains(out, f.stem)) {
+          out.append(f.stem);
+        }
+      }
+    }
+    Err(_) => {}
+  }
+  return out;
+}
+
+// Whether a word is one of the verbs the grammar was given.
+def is_known_verb(w: String) -> Bool {
+  return match (links_forms_by(G, w, W_ENDING_PAST)) { Ok(fs) => len(fs) > 0, Err(_) => false, };
+}
+
+// Whether a word is in a list of words.txt: is_in(w, L_NOT).
+def is_in(w: String, which: Int) -> Bool {
+  return match (get(LISTS, w)) { Some(lists) => (lists >> which & u128(1)) == u128(1), None => false, };
+}
+
+// What a rule of endings makes of a word, "" where it does not fit: ["?Cy", "ied"] puts "ied" in the place of a "y" that has a letter and
+// one that is no vowel before it.
+def changed(w: String, rule: List<String>) -> String {
+  let left = bytes(rule[0]);
+  var k = 0;
+  while (k < len(left) && (left[k] == 63 || left[k] == 67)) {
+    k += 1;
+  }
+  let ending = slice(rule[0], k, len(left));
+  let n = len(w) - len(ending);
+  if (n < k || n < 1 || !ends_with(w, ending)) {
+    return "";
+  }
+  for i in 0 .. k {
+    if (left[i] == 67 && list.contains(R_VOWEL, slice(w, n - k + i, n - k + i + 1))) {
+      return "";
+    }
+  }
+  return slice(w, 0, n) + rule[1];
+}
 
 // Whether the dictionary lists a word as a common noun.
 def noun_class(w: String) -> Bool {
@@ -25,16 +83,6 @@ def noun_class(w: String) -> Bool {
   return false;
 }
 
-// Whether it lists it as an adjective.
-def adjective_class(w: String) -> Bool {
-  match (links_entries(G, w)) {
-    Ok(es) => {
-      return list.contains(es, w + ".a");
-    }
-    Err(_) => {}
-  }
-  return false;
-}
 
 // Whether it lists it as a verb.
 def verb_class(w: String) -> Bool {
@@ -63,302 +111,240 @@ def listed(w: String) -> Bool {
   }
 }
 
-// A noun's base form, by the rules of English plurals and the dictionary: "poodles" is "poodle", "species" itself.
+// Whether it lists it as a noun for one of its kind, or for what is not counted.
+def is_one(w: String) -> Bool {
+  match (links_entries(G, w)) {
+    Ok(es) => {
+      return list.any(es, fn(e: String) => e == w + ".n" || starts_with(e, w + ".n-"));
+    }
+    Err(_) => {
+      return false;
+    }
+  }
+}
+
+// A noun's base form, by the forms that are no rule's, the rules of endings and the dictionary: "feet" is "foot", "poodles" is "poodle",
+// "species" itself.
 def singular(w: String) -> String {
-  if (w == "children") {
-    return "child";
-  }
-  if (w == "people") {
-    return "person";
-  }
-  if (w == "men") {
-    return "man";
-  }
-  if (w == "women") {
-    return "woman";
-  }
-  if (w == "feet") {
-    return "foot";
-  }
-  if (w == "teeth") {
-    return "tooth";
-  }
-  if (w == "mice") {
-    return "mouse";
-  }
-  if (list.contains(["faeces", "feces", "series", "species", "subspecies"], w)) {
+  if (is_in(w, L_ONE_AND_MANY)) {
     return w;
   }
-  let n = len(w);
-  if (n > 4 && ends_with(w, "ves")) {
-    if (list.contains(["knives", "lives", "wives", "midwives"], w)) {
-      return slice(w, 0, n - 3) + "fe";
+  match (get(T_ONE_OF, w)) {
+    Some(one) => {
+      return one;
     }
-    if (list.contains(["calves", "elves", "halves", "leaves", "loaves", "scarves", "shelves", "thieves", "wolves"], w)) {
-      return slice(w, 0, n - 3) + "f";
-    }
+    None => {}
   }
-  if (n > 4 && ends_with(w, "ies") && noun_class(slice(w, 0, n - 3) + "y")) {
-    return slice(w, 0, n - 3) + "y";
-  }
-  if (n > 2 && ends_with(w, "s") && !ends_with(w, "ss") && noun_class(slice(w, 0, n - 1))) {
-    return slice(w, 0, n - 1);
-  }
-  if (n > 3 && ends_with(w, "es") && noun_class(slice(w, 0, n - 2)) &&
-      (ends_with(w, "ses") || ends_with(w, "xes") || ends_with(w, "zes") || ends_with(w, "ches") || ends_with(w, "shes") ||
-       ends_with(w, "oes"))) {
-    return slice(w, 0, n - 2);
-  }
-  // a word the dictionary does not list: "robustnesses", "suffixes", and -y where the ending is one of those it makes, "thermometries"
-  if (n > 5 && !listed(w)) {
-    if (ends_with(w, "sses") || ends_with(w, "xes") || ends_with(w, "ches") || ends_with(w, "shes")) {
-      return slice(w, 0, n - 2);
-    }
-    if (list.any(["ities", "eties", "ogies", "phies", "cies", "aries", "ories", "eries", "omies", "tries", "alies", "ladies", "berries"],
-                 fn(e: String) => ends_with(w, e))) {
-      return slice(w, 0, n - 3) + "y";
+  // the noun the rules make of it, unless the words have it as the many of others: "bases" is of "base", "feet" of "foot"
+  let of = list.keep(stems_by(w, [W_ENDING_MANY]), fn(one: String) => one != w);
+  for rule in C_ONE_OF_MANY {
+    let one = changed(w, rule);
+    if (one != "" && is_one(one)) {
+      return match (len(of) == 0 || one == w || list.contains(of, one)) { true => one, false => of[0], };
     }
   }
-  // else its -s taken off, but not of -ss, -us, -is, nor of a field's name, "robotics"
-  if (n > 3 && !listed(w) && ends_with(w, "s") && !list.any(["ss", "us", "is", "ics"], fn(e: String) => ends_with(w, e))) {
-    return slice(w, 0, n - 1);
+  if (len(of) > 0 && !is_one(w)) {
+    return of[0];
+  }
+  // a word the dictionary does not list: "robustnesses", "thermometries"
+  if (!listed(w)) {
+    for rule in C_ONE_OF_UNKNOWN {
+      let one = changed(w, rule);
+      if (one != "") {
+        return one;
+      }
+    }
   }
   return w;
 }
 
-// Whether a verb writes its last consonant twice before -ed and -ing: one of one syllable that ends in one vowel and one
-// consonant ("stop", "plan"; not "rain", "help", "show"), and one that is stressed on such a last syllable ("permit").
-def doubles(base: String) -> Bool {
-  let vowels = ["a", "e", "i", "o", "u"];
-  let n = len(base);
-  if (n < 3 || list.contains(["w", "x", "y"], slice(base, n - 1, n))) {
-    return false;
+// What a name may be called for one of what it is asked by for many ("bacteria": "bacterium"; "blood vessels": "blood vessel"), by its last
+// word's own form or by the rules: which of them it is, the program's names tell.
+def ones_of(name: String) -> List<String> {
+  let words = split(lower(name), " ");
+  let w = words[len(words) - 1];
+  let before = slice(lower(name), 0, len(name) - len(w));
+  var out: List<String> = [];
+  for one in list.concat(match (get(T_ONE_OF, w)) { Some(one) => [one], None => [], }, stems_by(w, [W_ENDING_MANY])) {
+    out.append(before + one);
   }
-  var count = 0;
-  for i in 0 .. n {
-    if (list.contains(vowels, slice(base, i, i + 1)) && !(i > 0 && slice(base, i - 1, i + 1) == "qu")) {
-      count += 1;
-    }
-  }
-  let short = list.contains(vowels, slice(base, n - 2, n - 1)) && !list.contains(vowels, slice(base, n - 1, n));
-  return short && (count == 1 || list.contains(["abhor", "acquit", "admit", "annul", "begin", "commit", "compel", "concur", "confer",
-    "control", "defer", "deter", "dispel", "emit", "equip", "excel", "expel", "forget", "impel", "incur", "infer", "kidnap", "occur",
-    "omit", "patrol", "permit", "prefer", "program", "propel", "rebel", "recur", "refer", "regret", "remit", "repel", "rerun",
-    "submit", "transfer", "transmit", "unplug", "unwrap"], base));
-}
-
-// A regular verb's base form, by the rules of English endings and the dictionary: "invented" is "invent"; "hoped" is "hope", for
-// "hop" would write its -p twice.
-def base_verb(w: String) -> String {
-  let n = len(w);
-  var tries: List<String> = [];
-  if (ends_with(w, "ied") && n > 4) {
-    tries.append(slice(w, 0, n - 3) + "y");
-  }
-  // "agreed" is "agree", and "need" is a verb by itself
-  if (ends_with(w, "eed") && n > 3) {
-    let stem = slice(w, 0, n - 1);
-    if (w != "seed" && verb_class(stem)) {
-      return stem;
-    }
-    if (verb_class(w)) {
-      return w;
-    }
-  }
-  if (ends_with(w, "ed") && n > 3) {
-    let stem = slice(w, 0, n - 2);
-    tries = list.concat(tries, match (doubles(stem)) { true => [stem + "e", stem], false => [stem, stem + "e"], });
-    if (n > 4 && slice(w, n - 3, n - 2) == slice(w, n - 4, n - 3)) {
-      tries.append(slice(w, 0, n - 3));
-    }
-  }
-  if (ends_with(w, "ing") && n > 4) {
-    let stem = slice(w, 0, n - 3);
-    tries = list.concat(tries, match (doubles(stem)) { true => [stem + "e", stem], false => [stem, stem + "e"], });
-    if (n > 5 && slice(w, n - 4, n - 3) == slice(w, n - 5, n - 4)) {
-      tries.append(slice(w, 0, n - 4));
-    }
-  }
-  if (ends_with(w, "ies") && n > 4) {
-    tries.append(slice(w, 0, n - 3) + "y");
-  }
-  // "-es" is the ending after a hiss or an "o" alone, "passes", "goes": "hopes" is "hope", for "hop" would have "hops"
-  if (ends_with(w, "es") && n > 3) {
-    let stem = slice(w, 0, n - 2);
-    let hisses = list.any(["s", "x", "z", "ch", "sh", "o"], fn(e: String) => ends_with(stem, e));
-    tries = list.concat(tries, match (hisses) { true => [stem, stem + "e"], false => [stem + "e", stem], });
-  } else if (ends_with(w, "s") && n > 2) {
-    tries.append(slice(w, 0, n - 1));
-  }
-  // the past form of another verb only when there is no other: "ranging" is of "range", not of "rang", and "founding" of "found"
-  var past = "";
-  for t in tries {
-    if (verb_class(t)) {
-      if (!has(TABLE, t) || TABLE[t] == t) {
-        return t;
-      }
-      past = match (past == "") { true => t, false => past, };
-    }
-  }
-  return match (past == "") { true => w, false => past, };
-}
-
-// The irregular verbs of English: each past form and participle, and its base form ("born" stays as it is, so that a birth
-// keeps its word).
-const TABLE: Map<String, String> = [
-  "am": "be", "is": "be", "are": "be", "was": "be", "were": "be", "been": "be", "being": "be", "'m": "be", "'re": "be",
-  "'s": "be", "ain't": "be", "isn't": "be", "aren't": "be", "has": "have", "had": "have", "having": "have", "'ve": "have",
-  "does": "do", "did": "do", "done": "do", "doing": "do", "ca": "can", "wo": "will", "'ll": "will", "'d": "would",
-  "arose": "arise", "arisen": "arise", "awoke": "awake", "awoken": "awake", "bore": "bear", "born": "born", "borne": "bear",
-  "beat": "beat", "beaten": "beat", "became": "become", "begun": "begin", "began": "begin", "bent": "bend", "bet": "bet",
-  "bid": "bid", "bit": "bite", "bitten": "bite", "bled": "bleed", "blew": "blow", "blown": "blow", "broke": "break",
-  "broken": "break", "bred": "breed", "brought": "bring", "built": "build", "burnt": "burn", "burst": "burst",
-  "bought": "buy", "caught": "catch", "chose": "choose", "chosen": "choose", "clung": "cling", "came": "come", "cost": "cost",
-  "crept": "creep", "cut": "cut", "dealt": "deal", "dug": "dig", "drew": "draw", "drawn": "draw", "dreamt": "dream",
-  "drank": "drink", "drunk": "drink", "drove": "drive", "driven": "drive", "ate": "eat", "eaten": "eat", "fell": "fall",
-  "fallen": "fall", "fed": "feed", "felt": "feel", "fought": "fight", "found": "find", "fled": "flee", "flung": "fling",
-  "flew": "fly", "flown": "fly", "forbade": "forbid", "forbidden": "forbid", "forgot": "forget", "forgotten": "forget",
-  "forgave": "forgive", "forgiven": "forgive", "froze": "freeze", "frozen": "freeze", "got": "get", "gotten": "get",
-  "gave": "give", "given": "give", "went": "go", "gone": "go", "grew": "grow", "grown": "grow", "hung": "hang",
-  "heard": "hear", "hid": "hide", "hidden": "hide", "hit": "hit", "held": "hold", "hurt": "hurt", "kept": "keep",
-  "knelt": "kneel", "knew": "know", "known": "know", "laid": "lay", "led": "lead", "leapt": "leap", "learnt": "learn",
-  "left": "leave", "lent": "lend", "let": "let", "lain": "lie", "lit": "light", "lost": "lose", "made": "make",
-  "meant": "mean", "met": "meet", "mistook": "mistake", "mistaken": "mistake", "overcame": "overcome", "paid": "pay",
-  "put": "put", "quit": "quit", "read": "read", "rid": "rid", "rode": "ride", "ridden": "ride", "rang": "ring",
-  "rung": "ring", "rose": "rise", "risen": "rise", "ran": "run", "said": "say", "saw": "see", "seen": "see", "sought": "seek",
-  "sold": "sell", "sent": "send", "set": "set", "sewn": "sew", "shook": "shake", "shaken": "shake", "shed": "shed",
-  "shone": "shine", "shot": "shoot", "shown": "show", "shrank": "shrink", "shrunk": "shrink", "shut": "shut", "sang": "sing",
-  "sung": "sing", "sank": "sink", "sunk": "sink", "sat": "sit", "slept": "sleep", "slid": "slide", "slung": "sling",
-  "spoke": "speak", "spoken": "speak", "sped": "speed", "spent": "spend", "spun": "spin", "spat": "spit", "split": "split",
-  "spread": "spread", "sprang": "spring", "sprung": "spring", "stood": "stand", "stole": "steal", "stolen": "steal",
-  "stuck": "stick", "stung": "sting", "stank": "stink", "struck": "strike", "strove": "strive", "striven": "strive",
-  "swore": "swear", "sworn": "swear", "swept": "sweep", "swam": "swim", "swum": "swim", "swung": "swing", "took": "take",
-  "taken": "take", "taught": "teach", "tore": "tear", "torn": "tear", "told": "tell", "thought": "think", "threw": "throw",
-  "thrown": "throw", "thrust": "thrust", "trod": "tread", "trodden": "tread", "understood": "understand",
-  "undertook": "undertake", "undertaken": "undertake", "underwent": "undergo", "undergone": "undergo", "upset": "upset",
-  "woke": "wake", "woken": "wake", "wore": "wear", "worn": "wear", "wove": "weave", "woven": "weave", "wept": "weep",
-  "won": "win", "withdrew": "withdraw", "withdrawn": "withdraw", "wrote": "write", "written": "write", "overtook": "overtake",
-  "overtaken": "overtake", "foresaw": "foresee", "foreseen": "foresee", "outgrew": "outgrow", "outgrown": "outgrow",
-  "rebuilt": "rebuild", "retold": "retell", "rewrote": "rewrite", "rewritten": "rewrite",
-  "run": "run", "cast": "cast", "forecast": "forecast", "broadcast": "broadcast", "offset": "offset", "beset": "beset",
-  "overcome": "overcome", "reset": "reset", "input": "input", "slit": "slit", "knit": "knit", "wed": "wed", "wet": "wet",
-  "overrun": "overrun", "overran": "overrun", "proven": "prove", "swollen": "swell", "sown": "sow", "mown": "mow",
-  "hewn": "hew", "spilt": "spill", "spoilt": "spoil", "spelt": "spell", "bound": "bind", "misled": "mislead",
-  "upheld": "uphold", "withheld": "withhold", "withstood": "withstand", "foretold": "foretell", "foregone": "forego",
-  "forgone": "forgo", "undone": "undo", "undid": "undo", "redone": "redo", "redid": "redo", "outdone": "outdo",
-  "overdone": "overdo", "overthrown": "overthrow", "overthrew": "overthrow", "overseen": "oversee", "oversaw": "oversee",
-  "overheard": "overhear", "overridden": "override", "overrode": "override", "misunderstood": "misunderstand",
-  "mislaid": "mislay", "misspelt": "misspell", "unwound": "unwind", "resold": "resell", "remade": "remake",
-  "repaid": "repay", "rethought": "rethink", "underlain": "underlie", "underwritten": "underwrite",
-  "underwrote": "underwrite", "inlaid": "inlay", "interwoven": "interweave", "partook": "partake", "partaken": "partake",
-  "slain": "slay", "slew": "slay", "smitten": "smite", "smote": "smite", "sawn": "saw", "shorn": "shear", "shod": "shoe",
-  "strewn": "strew", "strung": "string", "stricken": "strike", "wrung": "wring", "wrought": "wreak", "beheld": "behold",
-  "befallen": "befall", "befell": "befall", "begotten": "beget", "bade": "bid", "bidden": "bid", "clad": "clothe",
-  "dwelt": "dwell", "outran": "outrun", "outsold": "outsell"
-];
-
-// A verb without the "not" written into it: "does" of "doesn't".
-def without_not(w: String) -> String {
-  if (ends_with(w, "n't") && len(w) > 3) {
-    return slice(w, 0, len(w) - 3);
-  }
-  return match (w) { "cannot" => "can", _ => w, };
-}
-
-// Whether a word that says what a thing is like can be a participle by its form: "trained", "known".
-def participle_form(form: String) -> Bool {
-  let w = lower(form);
-  return ends_with(w, "ed") || has(TABLE, w);
-}
-
-// A verb's base form.
-def verb_base(form: String) -> String {
-  let w = without_not(form);
-  if (has(TABLE, w)) {
-    return TABLE[w];
-  }
-  return base_verb(w);
-}
-
-const PARTICIPLES: Map<String, String> = [
-  "let": "let", "make": "made", "tell": "told", "teach": "taught", "have": "made", "lead": "led", "see": "seen", "hear": "heard",
-  "feel": "felt", "get": "got", "bid": "bidden", "forbid": "forbidden", "find": "found", "send": "sent", "bring": "brought",
-  "leave": "left", "choose": "chosen", "show": "shown", "take": "taken", "set": "set", "put": "put", "drive": "driven",
-];
-
-// The participle of a verb that bids, lets or helps someone do something, from its base: "tell" -> "told", "permit" ->
-// "permitted", "require" -> "required"; whoever is had to do something is made to.
-def participle(base: String) -> String {
-  match (get(PARTICIPLES, base)) {
-    Some(w) => {
-      return w;
-    }
-    None => {}
-  }
-  return regular(base);
-}
-
-// The forms a question may give a verb in, as the verb's base: "causes" -> "cause" or "caus", "treated" -> "treat" or "treate"; a
-// form that is no verb's stands for nothing, so it does no harm.
-def asked_verbs(form: String) -> List<String> {
-  let w = without_not(lower(form));
-  if (has(TABLE, w)) {
-    return list.dedup([TABLE[w], w]);
-  }
-  var out = [w];
-  let n = len(w);
-  if (ends_with(w, "ies") && n > 4) {
-    out.append(slice(w, 0, n - 3) + "y");
-  } else if (ends_with(w, "s") && !ends_with(w, "ss") && n > 2) {
-    out.append(slice(w, 0, n - 1));
-    if (ends_with(w, "es")) {
-      out.append(slice(w, 0, n - 2));
-    }
-  } else if (ends_with(w, "ed") && n > 3) {
-    // "hoped" is of "hope", whose past it is, and not of "hop"
-    for base in [slice(w, 0, n - 1), slice(w, 0, n - 2)] {
-      if (regular(base) == w) {
-        out.append(base);
-      }
+  for rule in C_ONE_OF_MANY {
+    let one = changed(w, rule);
+    if (one != "") {
+      out.append(before + one);
     }
   }
   return out;
 }
 
-// The past form a regular verb has: "caused", "carried", "stopped", "visited".
-def regular(base: String) -> String {
-  let n = len(base);
-  if (ends_with(base, "e")) {
-    return base + "d";
+// A verb's base form. `past` and `doing`: whether the word may be a past form or a participle, and an "-ing" form, which how it is linked
+// tells: "found" is of "find", but the "found" of "they found cities" is itself.
+def verb_told(form: String, past: Bool, doing: Bool) -> String {
+  let w = without_not(form);
+  match (get(T_OF_HELPERS, w)) {
+    Some(of) => {
+      return of;
+    }
+    None => {}
   }
-  if (n > 2 && ends_with(base, "y") && !list.contains(["a", "e", "o", "u"], slice(base, n - 2, n - 1))) {
-    return slice(base, 0, n - 1) + "ied";
+  if (past) {
+    match (verb_of_past(w)) {
+      Some(of) => {
+        return of;
+      }
+      None => {}
+    }
   }
-  return match (doubles(base)) { true => base + slice(base, n - 1, n) + "ed", false => base + "ed", };
+  // "stopping", "quizzes": a form that the rules make no verb of, or another
+  let of = stems_by(w, [W_ENDING_DOING, W_ENDING_ONE]);
+  if (len(of) > 0 && !list.contains(of, by_rules(w, match (ends_with(w, W_MANY_ENDING)) { true => C_VERB_OF_ONE, false => C_VERB_OF_DOING, }))) {
+    return of[0];
+  }
+  for tried in [Endings(past, C_VERB_OF_PAST), Endings(doing, C_VERB_OF_DOING), Endings(true, C_VERB_OF_ONE)] {
+    if (tried.may) {
+      for rule in tried.rules {
+        let of = changed(w, rule);
+        if (of != "" && is_base(of)) {
+          return of;
+        }
+      }
+    }
+  }
+  return w;
 }
 
-// One form for a verb and for its participle, so that "cause" and "caused", "make" and "made" are seen to be one verb where no
-// dictionary is at hand to say which words are verbs, as when a question is asked: the past form it would have were it regular
-// ("caused", "maked"). `done`: the word stands where a participle does ("caused" in "is caused by"); "" when it is none.
+// Whether a word is listed as a verb's base form: "range", and not "rang".
+def is_base(w: String) -> Bool {
+  return match (links_entries(G, w)) { Ok(es) => list.any(es, fn(e: String) => ends_with(e, ".v")), Err(_) => false, };
+}
+
+// The verb whose past or participle a word is: of several, one it is no regular form of ("found" is of "find"), else the one the rules make
+// of it ("hoped" is of "hope").
+def verb_of_past(w: String) -> Option<String> {
+  let of = stems_by(w, [W_ENDING_PAST, W_ENDING_DONE]);
+  if (len(of) == 0) {
+    return None;
+  }
+  for verb in of {
+    if (verb != w && regular(verb) != w) {
+      return Some(verb);
+    }
+  }
+  let by = by_rules(w, C_VERB_OF_PAST);
+  return Some(match (list.contains(of, by)) { true => by, false => of[0], });
+}
+
+// The first verb that rules of endings make of a form, "" where they make none.
+def by_rules(w: String, rules: List<List<String>>) -> String {
+  for rule in rules {
+    let of = changed(w, rule);
+    if (of != "" && is_base(of)) {
+      return of;
+    }
+  }
+  return "";
+}
+
+struct Endings {
+  may: Bool,
+  rules: List<List<String>>,
+}
+
+def verb_base(form: String) -> String {
+  return verb_told(form, true, true);
+}
+
+// A verb without the "not" written into it: "does" of "doesn't".
+def without_not(w: String) -> String {
+  if (ends_with(w, W_NOT_IN_A_VERB) && len(w) > len(W_NOT_IN_A_VERB)) {
+    return slice(w, 0, len(w) - len(W_NOT_IN_A_VERB));
+  }
+  return match (get(T_WITHOUT_NOT, w)) { Some(verb) => verb, None => w, };
+}
+
+// Whether a word that says what a thing is like can be a participle by its form: "trained", "known".
+def participle_form(form: String) -> Bool {
+  let w = lower(form);
+  return ends_with(w, W_PAST_ENDING) || has(T_OF_HELPERS, w) || len(stems_by(w, [W_ENDING_PAST, W_ENDING_DONE])) > 0;
+}
+
+// The participle of a verb that bids, lets or helps someone do something, from its base: "tell" -> "told", "permit" ->
+// "permitted", "require" -> "required"; whoever is had to do something is made to.
+def participle(base: String) -> String {
+  match (get(T_PARTICIPLE_SAID_AS, base)) {
+    Some(w) => {
+      return w;
+    }
+    None => {}
+  }
+  let its = match (links_forms_by(G, base, W_ENDING_DONE)) { Ok(fs) => fs, Err(_) => [], };
+  return match (len(its) > 0) { true => its[len(its) - 1], false => regular(base), };
+}
+
+// The forms a question may give a verb in, as the verb's base: "causes" -> "cause", "found" -> "find" or "found". Of a word that is no
+// verb's form, what the rules make of it: "googles" -> "google" or "googl"; what is no verb stands for nothing, so it does no harm.
+def asked_verbs(form: String) -> List<String> {
+  let w = without_not(lower(form));
+  let of = match (get(T_OF_HELPERS, w)) { Some(verb) => [verb], None => stems_by(w, [W_ENDING_PAST, W_ENDING_DONE, W_ENDING_DOING, W_ENDING_ONE]), };
+  if (len(of) > 0) {
+    return list.dedup(list.concat(list.keep(of, fn(v: String) => v != w), [w]));
+  }
+  var out = [w];
+  for rule in C_VERB_OF_ONE {
+    out.append(changed(w, rule));
+  }
+  // "hoped" is of "hope", whose past it is, and not of "hop"
+  for rule in C_VERB_OF_PAST {
+    let of = changed(w, rule);
+    if (of != "" && regular(of) == w) {
+      out.append(of);
+    }
+  }
+  return list.keep(list.dedup(out), fn(v: String) => v != "");
+}
+
+// The past form a verb would have were it regular: "caused", "carried", "maked".
+def regular(base: String) -> String {
+  for rule in C_PAST_OF_VERB {
+    let past = changed(base, rule);
+    if (past != "") {
+      return past;
+    }
+  }
+  return base;
+}
+
+// The word a verb is known by, so that "cause" and "caused", "make" and "made" are seen to be one: the verb itself, or, of one the
+// grammar was not given ("google"), its regular past, which its participle can be told by too. `done`: the word stands where a participle
+// does ("caused" in "is caused by"); "" when it is none.
 def verb_mark(w: String, done: Bool) -> String {
   if (!done) {
-    return regular(w);
+    return mark_of(w);
   }
-  if (has(TABLE, w)) {
-    return regular(TABLE[w]);
+  match (match (get(T_OF_HELPERS, w)) { Some(of) => Some(of), None => verb_of_past(w), }) {
+    Some(of) => {
+      return mark_of(of);
+    }
+    None => {}
   }
-  if (ends_with(w, "lled") && list.contains(["cancel", "channel", "counsel", "fuel", "label", "level", "marshal", "model", "panel",
-      "signal", "travel", "tunnel"], slice(w, 0, len(w) - 3))) {
-    return slice(w, 0, len(w) - 3) + "ed";   // British spelling
-  }
-  return match (ends_with(w, "ed")) { true => w, false => "", };
+  return match (ends_with(w, W_PAST_ENDING)) { true => w, false => "", };
+}
+
+def mark_of(base: String) -> String {
+  return match (is_known_verb(base)) { true => base, false => regular(base), };
+}
+
+// The mark of the verb that a suffix left this of, as it is before the verb's own endings: "plann" of "planner" ("planning"), "carri" of
+// "carrier" ("carried"), "bak" of "baker".
+def mark_of_left(left: String) -> String {
+  let doing = stems_by(left + W_DOING_ENDING, [W_ENDING_DOING]);
+  return match (len(doing) > 0) { true => doing[0], false => verb_mark(left + W_PAST_ENDING, true), };
 }
 
 // ---------------------------------------------------------------- nouns made of other words
 // "Production" and "producer" are other words of "produce", "toxicity" of "toxic", "leadership" of "leader": a suffix makes a
-// noun of a verb (the doing, or who does it), of an adjective (being so) or of another noun. The suffixes are English's, written
-// here once. Which verbs, adjectives and nouns there are is asked of whoever has them: no dictionary is at hand when a question
-// is asked.
+// noun of a verb (the doing, or who does it), of an adjective (being so) or of another noun. The suffixes are English's, in
+// words.txt. Which verbs, adjectives and nouns there are is asked of whoever has them: those a program says facts by.
 
 struct Made {
   of: String,       // what the stem is: "v" a verb, "a" an adjective, "n" a noun; "" when the word is made of none
@@ -366,96 +352,15 @@ struct Made {
   suffix: String,
 }
 
-// The rules of the suffixes are tables, each by the last two letters of what it puts in the place of a stem's own ending, so that
-// one look tells of most words that they are made of nothing.
-//
-// Each suffix a verb takes, by what it puts in the place of the verb's own ending: "production" of "produce", "retention" of
-// "retain".
-const SUFFIXES: Map<String, List<List<String>>> = [
-  "on": [["ation", "", "-ation"], ["ion", "", "-ion"], ["fication", "fy", "-ion"], ["duction", "duce", "-ion"],
-    ["ception", "ceive", "-ion"], ["scription", "scribe", "-ion"], ["mission", "mit", "-ion"], ["version", "vert", "-ion"],
-    ["tension", "tend", "-ion"], ["tention", "tend", "-ion"], ["tention", "tain", "-ion"], ["cision", "cide", "-ion"],
-    ["vision", "vide", "-ion"], ["clusion", "clude", "-ion"], ["solution", "solve", "-ion"], ["position", "pose", "-ion"],
-    ["sumption", "sume", "-ion"], ["vasion", "vade", "-ion"], ["plosion", "plode", "-ion"]],
-  "nt": [["ment", "", "-ment"]],
-  "ce": [["ance", "", "-ance"], ["ence", "", "-ence"], ["ference", "fer", "-ence"]],
-  "al": [["al", "", "-al"]],
-  "ng": [["ing", "", "-ing"]],
-  "er": [["er", "", "-er"]],
-  "or": [["or", "", "-or"]],
-];
-
-// Words that only look made of a verb, or mean something else by now: a letter is nobody who lets, and "importance" is of
-// "important".
-const NOT_OF_VERB: List<String> = [
-  "affection", "archer", "balance", "banner", "basement", "being", "better", "butter", "career", "charter", "competence",
-  "compliment", "confidence", "corner", "counter", "creditor", "department", "dinner", "drawer", "edition", "equator", "evening",
-  "flower", "formal", "furor", "goal", "gutter", "having", "ignorance", "importance", "institution", "layer", "letter",
-  "litter", "liver", "manner", "matter", "mayor", "million", "mission", "notion", "number", "offer", "outing", "parchment", "passion",
-  "position", "poster", "professor", "providence", "ration", "shower", "signal", "slipper", "station", "summer", "sweater",
-  "tension", "tier", "tower", "treasurer", "vacation", "version",
-];
-
-// The endings that are made of an adjective whatever the program has, and tell which: "hardness", "happiness", "toxicity",
-// "ability", "density".
-const SUFFIXES_OF_ADJECTIVES: Map<String, List<List<String>>> = [
-  "ss": [["iness", "y", "-ness"], ["ness", "", "-ness"]],
-  "ty": [["mobility", "mobile", "-ity"], ["bility", "ble", "-ity"], ["osity", "ous", "-ity"], ["icity", "ic", "-ity"],
-    ["ality", "al", "-ity"], ["ivity", "ive", "-ity"], ["idity", "id", "-ity"], ["ensity", "ense", "-ity"],
-    ["urity", "ure", "-ity"], ["versity", "verse", "-ity"]],
-];
-
-// Those that may be made of an adjective ("a") or a noun ("n") the program has, in the order they are tried: "colonist" of
-// "colony" before "colon". Where both are given a noun may be made of either: "tourism", "rationalism".
-const SUFFIXES_OF_WORDS: Map<String, List<List<String>>> = [
-  "ty": [["ity", "", "-ity", "a"], ["ity", "e", "-ity", "a"], ["ty", "", "-ty", "a"]],
-  "cy": [["ency", "ent", "-cy", "a"], ["ancy", "ant", "-cy", "a"], ["acy", "ate", "-cy", "a"]],
-  "ce": [["ence", "ent", "-ce", "a"], ["ance", "ant", "-ce", "a"]],
-  "ip": [["ship", "", "-ship", "n"]],
-  "od": [["hood", "", "-hood", "n"]],
-  "om": [["dom", "", "-dom", "n"]],
-  "st": [["ist", "y", "-ist", "n"], ["ist", "", "-ist", "n a"], ["ist", "e", "-ist", "n"], ["ist", "o", "-ist", "n"]],
-  "sm": [["ism", "", "-ism", "n a"], ["ism", "e", "-ism", "n"]],
-];
-
-// Nouns of adjectives whose stem changes on the way, or that take a noun's suffix.
-const MADE_OTHERWISE: Map<String, List<String>> = [
-  "length": ["long", "-th"], "width": ["wide", "-th"], "depth": ["deep", "-th"], "strength": ["strong", "-th"],
-  "breadth": ["broad", "-th"], "warmth": ["warm", "-th"], "truth": ["true", "-th"], "height": ["high", "-th"], "youth": ["young", "-th"],
-  "clarity": ["clear", "-ity"], "simplicity": ["simple", "-ity"], "humility": ["humble", "-ity"], "brevity": ["brief", "-ity"],
-  "anxiety": ["anxious", "-ty"], "variety": ["various", "-ty"], "poverty": ["poor", "-ty"], "wisdom": ["wise", "-dom"],
-  "freedom": ["free", "-dom"], "falsehood": ["false", "-hood"], "likelihood": ["likely", "-hood"], "hardship": ["hard", "-ship"],
-  "multiplicity": ["multiple", "-ity"], "reality": ["real", "-ity"], "inability": ["unable", "-ity"],
-  "instability": ["unstable", "-ity"], "inequality": ["unequal", "-ity"],
-];
-
-// Words that only look made of an adjective or a noun, or mean something else by now: a battleship is a ship.
-const NOT_OF_WORD: List<String> = [
-  "agency", "agonist", "agribusiness", "airship", "animosity", "assist", "authority", "baroness", "battleship", "business",
-  "casualty", "cavity", "chemist", "commodity", "communism", "communist", "community", "complicity", "condom", "consequence",
-  "consist", "cupidity", "currency", "deaconess", "debility", "dentist", "drillship", "duplicity", "emergency", "entity",
-  "entrance", "evidence", "eyewitness", "facility", "felicity", "flagship", "florist", "forgiveness", "governess", "gravity",
-  "gunship", "harness", "hospitality", "identity", "incidence", "influence", "instance", "internist", "jetty", "legist",
-  "lioness", "livelihood", "majority", "mechanism", "minority", "modality", "ninety", "organism", "parity", "party",
-  "patroness", "piety", "polity", "posterity", "priority", "propensity", "property", "putty", "quality", "quantity", "random",
-  "reference", "sadism", "seventy", "sixty", "spaceship", "starship", "steamship", "supership", "theism", "theist",
-  "triplicity", "university", "utility", "valence", "vanity", "vicinity", "warship", "wilderness", "witness", "worship",
-];
-
-// Nouns of adjectives that say how much of it there is, not that a thing is so: a path of some length need not be long.
-const SAY_HOW_MUCH: List<String> = [
-  "length", "width", "depth", "breadth", "height", "frequency", "density", "intensity", "probability", "likelihood", "nationality",
-];
-
-// Nouns of adjectives that take "of" themselves: the awareness of a danger is of who is aware of it, not of the danger.
-const OF_ITS_OBJECT: List<String> = [
-  "awareness", "consciousness", "ignorance", "tolerance", "intolerance", "forgetfulness", "mindfulness", "obliviousness", "wariness",
-];
+// The rules of the suffixes are tables (words.txt, suffixes), each by the last two letters of what it puts in the place of a stem's own
+// ending, so that one look tells of most words that they are made of nothing: S_OF_VERB what a verb takes; S_OF_ADJECTIVE the endings that
+// are made of an adjective whatever the program has, and tell which; S_OF_WORD those that may be made of an adjective ("a") or a noun
+// ("n") the program has, in the order they are tried: "colonist" of "colony" before "colon".
 
 // The suffixes, each once.
 def suffixes() -> List<String> {
   var out: List<String> = [];
-  for rules in [SUFFIXES, SUFFIXES_OF_ADJECTIVES, SUFFIXES_OF_WORDS] {
+  for rules in [S_OF_VERB, S_OF_ADJECTIVE, S_OF_WORD] {
     for ending in keys(rules) {
       for s in rules[ending] {
         if (!list.contains(out, s[2])) {
@@ -464,7 +369,7 @@ def suffixes() -> List<String> {
       }
     }
   }
-  out.append("-th");
+  out.append(W_SUFFIX_OF_MEASURE);
   return out;
 }
 
@@ -475,7 +380,7 @@ def Made.key(m: Made) -> String {
 
 // Whether such a noun is who does it ("producer"), not the doing.
 def Made.is_doer(m: Made) -> Bool {
-  return m.of == "v" && (m.suffix == "-er" || m.suffix == "-or");
+  return m.of == "v" && is_in(m.suffix, L_SUFFIX_DOER);
 }
 
 // The end of its stem's doing that a word joins such a noun (`noun`) to: 1 to whom or what it is done to, "production of oil",
@@ -484,24 +389,21 @@ def Made.is_doer(m: Made) -> Bool {
 // "Of" may give the doer too ("the arrival of the ship"), which the words alone do not tell apart: what is found by it is shown
 // as the noun says it.
 def Made.joins(m: Made, noun: String, word: String) -> Int {
+  let of = word == W_OF;
+  let owned = word == W_OWNED_BY;
   if (m.of == "v") {
-    return match (word) { "of" => 1, "'s" => match (m.is_doer()) { true => 1, false => -1, }, "by" => match (m.is_doer()) { true => 0, false => -1, }, _ => 0, };
+    return match (m.is_doer()) { true => match (of || owned) { true => 1, false => 0, }, false => match (of) { true => 1, false => match (owned || word == W_BY) { true => -1, false => 0, }, }, };
   }
-  if (m.of != "a" || m.suffix == "-ist" || m.suffix == "-ism" || list.contains(SAY_HOW_MUCH, noun)) {
+  if (m.of != "a" || is_in(m.suffix, L_SUFFIX_TEACHING) || is_in(noun, L_HOW_MUCH)) {
     return 0;
   }
-  return match (word) { "of" => match (list.contains(OF_ITS_OBJECT, noun)) { true => 0, false => -1, }, "'s" => -1, _ => 0, };
+  return match (owned || (of && !is_in(noun, L_OF_ITS_OBJECT))) { true => -1, false => 0, };
 }
 
 // Whether a word after "be" says what its subject is or how: "toxic" of "be toxic to", "part" of "be part of". Not one that says
 // where it is, or which way ("in", "up"), nor one that measures it against another thing ("more toxic than lead" need not be toxic).
 def says_what(w: String) -> Bool {
-  return !list.contains(["about", "above", "across", "after", "against", "again", "all", "along", "also", "among", "around", "as", "at",
-    "away", "back", "because", "before", "behind", "being", "below", "beneath", "beside", "between", "beyond", "both", "but", "by", "despite",
-    "down", "during", "either", "even", "ever", "except", "far", "for", "from", "here", "in", "inside", "into", "just", "least", "less", "like",
-    "more", "most", "much", "near", "never", "not", "now", "of", "off", "on", "once", "one", "only", "onto", "out", "outside", "over", "since",
-    "so", "still", "than", "then", "there", "through", "throughout", "to", "too", "toward", "towards", "under", "until", "up", "upon", "very",
-    "via", "with", "within", "without"], w);
+  return !is_in(w, L_SAYS_NO_QUALITY);
 }
 
 // The rules of a table that a word's ending may be of.
@@ -512,7 +414,7 @@ def rules_for(rules: Map<String, List<List<String>>>, word: String) -> List<List
 // The adjectives such a noun may be made of if the program has them: "scarce" and "scarc" of "scarcity".
 def adjectives_of(noun: String) -> List<String> {
   var out: List<String> = [];
-  for s in rules_for(SUFFIXES_OF_WORDS, noun) {
+  for s in rules_for(S_OF_WORD, noun) {
     if (contains_text(s[3], "a") && ends_with(noun, s[0])) {
       out.append(slice(noun, 0, len(noun) - len(s[0])) + s[1]);
     }
@@ -524,7 +426,7 @@ def adjectives_of(noun: String) -> List<String> {
 // a stem ("v" and a verb's mark, "a", "n") is one.
 def made_of(word: String, used: Fn(String, String) -> Bool) -> Made {
   let ending = slice(word, max(0, len(word) - 2), len(word));
-  if (!has(SUFFIXES, ending) && !has(SUFFIXES_OF_ADJECTIVES, ending) && !has(SUFFIXES_OF_WORDS, ending) && ending != "th") {
+  if (!has(S_OF_VERB, ending) && !has(S_OF_ADJECTIVE, ending) && !has(S_OF_WORD, ending) && !has(T_MADE_OTHERWISE, word)) {
     return Made("", "", "");
   }
   // two words written as one say nothing ("toxicity/mobility"); of "better-quality" it is the last part that tells
@@ -535,20 +437,20 @@ def made_of(word: String, used: Fn(String, String) -> Bool) -> Made {
   }
   let parts = split(word, "-");
   let last = parts[len(parts) - 1];
-  if (!list.contains(NOT_OF_VERB, last)) {
-    for s in rules_for(SUFFIXES, word) {
+  if (!is_in(last, L_NOT_OF_VERB)) {
+    for s in rules_for(S_OF_VERB, word) {
       let n = len(word) - len(s[0]);
       if (n < 1 || !ends_with(word, s[0])) {
         continue;
       }
       let stem = slice(word, 0, n) + s[1];
       // a verb drops its -e before a vowel: "career" is of no "care", but "seeing" of "see"
-      let vowel = s[1] == "" && list.contains(["a", "e", "i", "o"], slice(s[0], 0, 1));
-      if (len(stem) < 2 || (vowel && ends_with(stem, "e") && !ends_with(stem, "ee"))) {
+      let vowel = s[1] == "" && list.contains(R_VOWEL, slice(s[0], 0, 1));
+      if (len(stem) < 2 || (vowel && is_in(slice(stem, len(stem) - 1, len(stem)), L_DROPPED) && !list.any(R_NOT_DROPPED, fn(e: String) => ends_with(stem, e)))) {
         continue;
       }
-      // what is left takes the verb's -ed as it took the suffix: "planner", "planned"; "carrier", "carried"; "baker", "baked"
-      let as_left = match (ends_with(stem, "e")) { true => stem + "d", false => stem + "ed", };
+      // what is left takes the verb's -ing or -ed as it took the suffix: "planner", "planning"; "carrier", "carried"; "baker", "baked"
+      let as_left = mark_of_left(match (is_in(slice(stem, len(stem) - 1, len(stem)), L_DROPPED)) { true => slice(stem, 0, len(stem) - 1), false => stem, });
       for mark in match (vowel) { true => [as_left], false => [as_left, verb_mark(stem, false)], } {
         if (used("v", mark)) {
           return Made("v", mark, s[2]);
@@ -556,26 +458,26 @@ def made_of(word: String, used: Fn(String, String) -> Bool) -> Made {
       }
     }
   }
-  if (has(MADE_OTHERWISE, word)) {
-    let its = MADE_OTHERWISE[word];
+  if (has(T_MADE_OTHERWISE, word)) {
+    let its = split(T_MADE_OTHERWISE[word], ":");
     return Made("a", its[0], its[1]);
   }
-  if (last != "" && !list.contains(NOT_OF_WORD, last)) {
-    for s in rules_for(SUFFIXES_OF_ADJECTIVES, word) {
+  if (last != "" && !is_in(last, L_NOT_OF_WORD)) {
+    for s in rules_for(S_OF_ADJECTIVE, word) {
       let n = len(word) - len(s[0]);
       // "self-awareness" is being self-aware, but "high-density" is no being "high-dense"
-      if (n > 0 && last != s[0] && ends_with(word, s[0]) && (n > 1 || s[1] != "") && (len(parts) == 1 || s[2] == "-ness")) {
+      if (n > 0 && last != s[0] && ends_with(word, s[0]) && (n > 1 || s[1] != "") && (len(parts) == 1 || s[2] == W_SUFFIX_BEING)) {
         return Made("a", slice(word, 0, n) + s[1], s[2]);
       }
     }
-    for s in rules_for(SUFFIXES_OF_WORDS, word) {
+    for s in rules_for(S_OF_WORD, word) {
       let n = len(word) - len(s[0]);
       if (n < 3 || !ends_with(word, s[0])) {
         continue;
       }
       let stem = slice(word, 0, n) + s[1];
-      for of in split(s[3], " ") {
-        if (used(of, stem)) {
+      for of in ["n", "a"] {
+        if (contains_text(s[3], of) && used(of, stem)) {
           return Made(of, stem, s[2]);
         }
       }
@@ -586,81 +488,31 @@ def made_of(word: String, used: Fn(String, String) -> Bool) -> Made {
 
 // Whether a verb says what its subject is or has, which is never said from the other side: nothing "is become by" a thing.
 def has_no_passive(base: String) -> Bool {
-  return list.contains(["be", "become", "have", "remain", "seem", "resemble", "lack", "cost", "weigh"], base);
-}
-
-// Whether what a verb's infinitive says is done by its subject, though it has an object: "they use the plough to till", "he
-// needs money to live".
-def does_it_itself(base: String) -> Bool {
-  return list.contains(["use", "need", "take", "spend", "promise", "have", "employ"], base);
-}
-
-// Whether a verb says what its first object is, by its second: "elected Anna president", "call the lion a king".
-def is_naming(base: String) -> Bool {
-  return list.contains(["elect", "name", "appoint", "call", "consider", "declare", "crown", "dub", "label", "term", "proclaim",
-    "deem", "designate", "nominate", "christen"], base);
+  return is_in(base, L_NO_PASSIVE);
 }
 
 def is_modal(w: String) -> Bool {
-  return list.contains(["can", "could", "may", "might", "must", "shall", "should", "will", "would"], w);
+  return is_in(w, L_MODAL);
 }
 
-// A verb written into the word before it, or with "not" written into it: "'ll", "aren't". ("'s" is a verb or not; the
-// dictionary says which.)
-def is_contraction(w: String) -> Bool {
-  return list.contains(["'m", "'re", "'ve", "'ll", "'d", "cannot"], w) || (ends_with(w, "n't") && len(w) > 3);
+// Whether "not" is written into a verb: "aren't".
+def has_not(w: String) -> Bool {
+  return ends_with(w, W_NOT_IN_A_VERB) && len(w) > len(W_NOT_IN_A_VERB);
 }
 
 // The words that deny what they stand with.
 def is_not(w: String) -> Bool {
-  return list.contains(["not", "never", "no", "none", "n't", "cannot", "nor", "neither"], w) || (ends_with(w, "n't") && len(w) > 3);
-}
-
-// The adjectives that say which ones are meant, not what sort: no part of a name.
-def is_which(w: String) -> Bool {
-  return list.contains(["other", "such", "same", "certain", "various", "several", "own", "even"], w);
+  return is_in(w, L_NOT) || has_not(w);
 }
 
 // The words the dictionary lists as nouns that name nothing by themselves: pronouns, and a few prepositions.
 def names_nothing(w: String) -> Bool {
-  return list.contains(["i", "me", "my", "mine", "you", "your", "yours", "he", "him", "his", "she", "her", "hers", "it", "its",
-    "we", "us", "our", "ours", "they", "them", "their", "theirs", "myself", "yourself", "himself", "herself", "itself",
-    "ourselves", "themselves", "this", "that", "these", "those", "who", "whom", "whose", "which", "what", "whatever", "whichever", "whoever", "one", "ones", "other",
-    "others", "another", "each", "some", "any", "none", "all", "both", "many", "much", "few", "more", "most", "someone",
-    "something", "anyone", "anything", "everyone", "everything", "nobody", "nothing", "here", "there", "'s", "for", "like",
-    "near", "behind", "opposite"], w);
-}
-
-// The prepositions that say where, when, how or why what follows is done, when they open a sentence.
-def is_setting(w: String) -> Bool {
-  return list.contains(["in", "on", "at", "during", "since", "until", "till", "by", "through", "throughout", "within", "with",
-    "without", "under", "from", "after", "before", "over", "around", "across", "near", "inside", "outside", "above", "below",
-    "between", "beneath", "beyond", "along", "despite", "because of", "due to", "prior to"], w);
-}
-
-// The nouns that say nothing of where or how with a preposition that opens a sentence: "in contrast", "in some cases".
-def says_nothing(w: String) -> Bool {
-  return list.contains(["contrast", "case", "cases", "return", "result", "addition", "fact", "turn", "comparison", "conclusion",
-    "example", "instance", "instances", "general", "particular", "short", "way", "ways", "respect", "respects", "view", "sum",
-    "event", "same", "time", "end", "beginning", "first", "last", "least", "most", "once"], w);
-}
-
-// The words that say how a year is counted: "37 B.C.", "A.D. 79".
-def is_before_christ(w: String) -> Bool {
-  return list.contains(["B.C.", "BC", "B.C.E.", "BCE", "B.C", "bc", "b.c."], w);
-}
-
-def is_era(w: String) -> Bool {
-  return is_before_christ(w) || list.contains(["A.D.", "AD", "A.D", "C.E.", "CE"], w);
+  return is_in(w, L_NAMES_NOTHING);
 }
 
 // The words of quantity and sort: with "of" they stand for what they are of ("a number of animals", "one of the scholars").
 def is_quantity(w: String) -> Bool {
-  return list.contains(["number", "numbers", "variety", "varieties", "range", "lot", "lots", "kind", "kinds", "type", "types",
-    "sort", "sorts", "form", "forms", "amount", "amounts", "majority", "minority", "array", "host", "series", "set", "couple",
-    "pair", "dozen", "dozens", "hundreds", "thousands", "millions", "tens", "one", "some", "any", "many", "most", "all", "each",
-    "both", "none", "few", "several", "half", "plenty", "piece", "pieces", "bit", "handful", "quantity", "quantities",
-    "species"], w);
+  return is_in(w, L_QUANTITY);
 }
 
 // Whether a word is listed as the plural of a common noun.
@@ -681,13 +533,13 @@ def is_long_dash(w: String) -> Bool {
 
 // The number of the month a word names, 0 for none.
 def month_number(w: String) -> Int {
-  let names = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november",
-               "december"];
-  let shorts = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
-  let l = lower(replace(w, ".", ""));
-  for k in 0 .. 12 {
-    if (l == names[k] || l == shorts[k] || (k == 8 && l == "sept")) {
-      return k + 1;
+  let as_written = lower(replace(w, ".", ""));
+  let l = unwrap_or(get(T_MONTH_OTHER, as_written), as_written);
+  for names in [R_MONTH, R_MONTH_SHORT] {
+    for k in 0 .. len(names) {
+      if (l == names[k]) {
+        return k + 1;
+      }
     }
   }
   return 0;
@@ -710,12 +562,6 @@ def whole_of(w: String) -> Int {
 
 // ---------------------------------------------------------------- what a name says
 
-// The words that say a thing is not what the noun after them names, or is it no longer: "a former president" is no president.
-def unmakes(w: String) -> Bool {
-  return list.contains(["fake", "counterfeit", "fictitious", "imaginary", "mythical", "mock", "pretend", "pretended", "former", "ex",
-                        "would-be", "alleged", "supposed", "so-called", "no", "non"], w);
-}
-
 // The noun a kind's name ends in: "production" of "crop production"; "" for a name with a preposition in it, whose noun stands
 // before the preposition ("barrier to trade").
 def head_word(name: String) -> String {
@@ -724,7 +570,7 @@ def head_word(name: String) -> String {
 
 def head_of(words: List<String>) -> String {
   for i in 0 .. len(words) - 1 {
-    if (list.contains(["of", "to", "in", "on", "at", "for", "from", "by", "with", "as"], words[i])) {
+    if (is_in(words[i], L_ENDS_A_KIND)) {
       return "";
     }
   }
@@ -742,7 +588,7 @@ def wider_names(name: String) -> List<String> {
   var out: List<String> = [];
   var at = 0;
   for i in 1 .. len(words) {
-    if (unmakes(lower(words[i - 1]))) {
+    if (is_in(lower(words[i - 1]), L_UNMAKES)) {
       return out;
     }
     at += len(words[i - 1]) + 1;
@@ -808,13 +654,13 @@ def is_place(name: String) -> Bool {
 // persons before a name.
 def title_of(w: String) -> String {
   let t = replace(w, ".", "");
-  if (list.contains(["Mr", "Sir", "Lord", "Father", "Brother"], t)) {
+  if (is_in(t, L_TITLE_MAN)) {
     return "m";
   }
-  if (list.contains(["Mrs", "Ms", "Miss", "Lady", "Dame", "Sister", "Madame"], t)) {
+  if (is_in(t, L_TITLE_WOMAN)) {
     return "f";
   }
-  if (list.contains(["Dr", "Prof"], t)) {
+  if (is_in(t, L_TITLE_EITHER)) {
     return "b";
   }
   let marks = noun_marks(lower(w));
@@ -832,22 +678,5 @@ def is_all_capitals(w: String) -> Bool {
 
 // Whether a noun names a time, which nothing said after it is said of: "In recent years companies grew. They ...".
 def is_time(w: String) -> Bool {
-  return list.contains(["second", "minute", "hour", "day", "night", "morning", "afternoon", "evening", "week", "weekend", "month", "season", "year",
-    "decade", "century", "time", "period", "era", "age", "moment", "today", "yesterday", "tomorrow"], singular(w));
+  return is_in(singular(w), L_TIME);
 }
-
-// Whether a noun ends the names of places, buildings or bodies, given names though they begin with: "James River", "Victoria Station".
-def ends_place_or_body(w: String) -> Bool {
-  return list.contains(ENDS_OF_NAMES, w);
-}
-
-const ENDS_OF_NAMES: List<String> = [
-  "academy", "act", "airport", "association", "avenue", "award", "bank", "basin", "bay", "beach", "bridge", "building",
-  "canal", "canyon", "cape", "castle", "cathedral", "center", "centre", "church", "city", "clinic", "club", "coast",
-  "college", "commission", "committee", "company", "corporation", "council", "county", "creek", "dam", "department",
-  "district", "falls", "forest", "foundation", "gallery", "glacier", "group", "harbor", "harbour", "highway", "hospital",
-  "hotel", "house", "institute", "island", "islands", "lake", "library", "medal", "mountain", "mountains", "museum",
-  "observatory", "ocean", "palace", "park", "party", "peninsula", "prize", "railroad", "railway", "range", "river", "road",
-  "school", "sea", "society", "square", "stadium", "station", "strait", "street", "theater", "theatre", "tower", "town",
-  "trail", "university", "valley", "village", "volcano", "zoo",
-];

@@ -151,12 +151,12 @@ def Compiled.wording(c: Compiled, p: Program, g: Gate) -> Wording {
 
 // The noun a kind of link says who does it by: "producer" of "be producer of" and "may be producer of" ("" for any other kind).
 def doer_said(k: Kind) -> String {
-  if (!ends_with(k.words, "er of") && !ends_with(k.words, "or of")) {
+  if (!any(R_DOER_OF, fn(e: String) => ends_with(k.words, e))) {
     return "";
   }
   let all = split(k.words, " ");
   let w = match (len(all) > 1 && is_modal(all[0])) { true => slice(all, 1, len(all)), false => all, };
-  return match (len(w) == 3 && w[0] == "be") { true => w[1], false => "", };
+  return match (len(w) == 3 && w[0] == W_BE) { true => w[1], false => "", };
 }
 
 // Where a text says a name lies.
@@ -362,7 +362,7 @@ def compile_program(p: Program) -> Compiled {
 // What each short form stands for, by the facts that say so (reader.conforma, Read.stands).
 def short_forms(p: Program, facts: List<Gate>) -> Map<Int, List<Int>> {
   var out: Map<Int, List<Int>> = map();
-  let says = Kind("MX", "be");
+  let says = Kind("MX", W_BE);
   if (!has(p.kind_ids, says)) {
     return out;
   }
@@ -438,7 +438,7 @@ def sorts_of(p: Program, asked: Map<String, Bool>) -> Map<String, Bool> {
     }
   }
   for k in p.kinds {
-    if (starts_with(k.words, "be ")) {
+    if (starts_with(k.words, W_BE + " ")) {
       out[split(k.words, " ")[1]] = true;
     }
   }
@@ -510,7 +510,7 @@ def verb_of(k: Kind, doing: Doing) -> Verb {
 def verb_said(words: String) -> String {
   let all = split(words, " ");
   let w = match (len(all) > 1 && is_modal(all[0])) { true => slice(all, 1, len(all)), false => all, };
-  return match (len(w) > 1 && w[0] == "be" && verb_mark(w[1], true) != "") { true => w[1], false => w[0], };
+  return match (len(w) > 1 && w[0] == W_BE && verb_mark(w[1], true) != "") { true => w[1], false => w[0], };
 }
 
 // The facts that name any of `ids`, by their numbers, in the program's order.

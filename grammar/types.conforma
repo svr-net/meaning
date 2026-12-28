@@ -1,5 +1,5 @@
-// What words say of a phrase beside them (src/engine/grammar.conforma, Phrases), from the definitions of phrases.txt and the types
-// of WordNet's nouns.
+// What words say of a phrase beside them (src/engine/grammar.conforma, Phrases and Sayings), from the definitions of phrases.txt and the
+// types of WordNet's nouns.
 //
 // The types lie in a Conforma space, each type once: a sphere in the sphere of the type it is a sort of (a fork in cutlery, that in
 // tableware), by the rule that places a program's names (src/engine/spheres.conforma). A tag of a sphere says what the definitions
@@ -8,8 +8,8 @@
 // the index's links between a sphere and what lies in it (over). Only types the definitions speak of are placed, and a word lies
 // in the smallest of those it is of.
 //
-// The answers are the same for every text, so they are asked here once, when the grammar is built, and kept in the grammar file:
-// a program that reads needs neither the types nor their space.
+// The answers are the same for every text, so they are asked here once, when the grammar is built, and kept: the
+// definitions in the grammar file, what each word says in the words file. A program that reads needs neither the types nor their space.
 
 import "std:list" as list;
 import "std:map";
@@ -406,7 +406,12 @@ def placed(w: WordNet, told: Map<Int, List<String>>) -> Map<Int, List<String>> w
 }
 
 // What every word that the dictionary lists says of a phrase beside it.
-def phrases(source: String, w: WordNet) -> Result<Phrases, String> with actor_io {
+struct Told {
+  phrases: Phrases,
+  said: Sayings,
+}
+
+def phrases(source: String, w: WordNet) -> Result<Told, String> with actor_io {
   var d = try definitions(source);
   let told = try d.told(w);
   let lies = placed(w, told);
@@ -428,10 +433,13 @@ def phrases(source: String, w: WordNet) -> Result<Phrases, String> with actor_io
   }
   var all = keys(words);
   sort(inout all);
-  var says: List<Says> = [];
-  var at: Map<Says, Int> = map();
-  var text: Bytes = [];
+  // each thing words say, once, and which each stem says, by its number among the words
+  let nothing = Says(u32(0), u32(0), u32(0), u32(0), u32(0), u32(0));
+  var says: List<Says> = [nothing];
+  var at: Map<Says, Int> = [nothing: 0];
   var of: List<U16> = [];
+  var some = 0;
+  var others: Map<String, U16> = map();
   for x in all {
     var noun = 0;
     var verb = 0;
@@ -492,16 +500,22 @@ def phrases(source: String, w: WordNet) -> Result<Phrases, String> with actor_io
     if ((noun | verb | near | how | types | may) == 0) {
       continue;
     }
+    some += 1;
     let one = Says(u32(noun), u32(verb), u32(near), u32(how), u32(types), u32(may));
     if (!has(at, one)) {
       at[one] = len(says);
       says.append(one);
     }
-    of.append(u16(at[one]));
-    for b in bytes(x + " ") {
-      text.append(b);
+    let n = try links_stem(G, x);
+    if (n < 0) {
+      others[x] = u16(at[one]);
+      continue;
     }
+    while (len(of) <= n) {
+      of.append(u16(0));
+    }
+    of[n] = u16(at[one]);
   }
-  print("phrases: " + str(len(of)) + " words say " + str(len(says)) + " things, " + str(size(Types)) + " types");
-  return Ok(Phrases(d.prepositions, d.when, d.near, d.of_noun, d.of_verb, d.empty, d.types, d.pairs, says, text, of, w.notice));
+  print("phrases: " + str(some) + " words say " + str(len(says) - 1) + " things, " + str(size(Types)) + " types; " + str(len(others)) + " of the words are no stems");
+  return Ok(Told(Phrases(d.prepositions, d.when, d.near, d.of_noun, d.of_verb, d.empty, d.types, d.pairs), Sayings(says, of, others, w.notice)));
 }

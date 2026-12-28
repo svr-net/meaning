@@ -1,6 +1,6 @@
 // The engine's WebAssembly library under Node.js, through meaning.js as the page calls it: a source streamed in pieces,
 // every answer, branches, a file exported and put back, and a damaged one refused.
-//   node tests/wasm_test.mjs DIR      (DIR holds meaning-core.js, meaning-core.wasm and the grammar, en.grammar)
+//   node tests/wasm_test.mjs DIR      (DIR holds meaning-core.js, meaning-core.wasm, the grammar, en.grammar, and its words, en.words)
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
@@ -13,7 +13,7 @@ const has = (what, text, part) => check(what, text.includes(part), JSON.stringif
 let threw = '';
 
 const meaning = await loadMeaning({ base: dir, persist: null });
-has('version', (await meaning.version()), 'meaning 8.5.0, program format 6, reading by the English link grammar');
+has('version', (await meaning.version()), 'meaning 9.0.0, program format 6, reading by the English link grammar');
 check('under Node, without WebGPU, the calls give values and gpu is false', meaning.gpu === false, String(meaning.gpu));
 const world = readFileSync('tests/texts/world.txt');
 const sha = createHash('sha1').update(world).digest('hex');

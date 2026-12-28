@@ -1,0 +1,211 @@
+% The words the engine goes by, each list with what it stands for. No program here holds one: grammar/words.conforma makes of this file the
+% tables that are compiled into the engine, src/engine/words.conforma, and the code names a list, a word or a rule by its name here. The
+% nouns, verbs, adjectives, adverbs and names of English are not here: they are the words file's (en.words), with their forms. A statement is a kind, a name, a colon and what it says; a line that
+% begins with a space goes on with it; "_" is a space inside a word.
+%
+%   words: WORDS             words that go by themselves: "of" is W_OF
+%   word NAME: WORD          one that goes by what it stands for: W_NAME
+%   list NAME: WORDS         which words are of a kind: is_in(word, L_NAME)
+%   row NAME: WORDS          words in their order, or endings: R_NAME
+%   table NAME: OLD>NEW      what a word becomes: T_NAME
+%   change NAME: OLD>NEW     what an ending becomes, in the order the rules are tried: C_NAME. Before it "C" stands for a letter that is no
+%                            vowel and "?" for any letter, which stay
+%   suffixes NAME: RULES     each ENDING>STEM:SUFFIX or ENDING>STEM:SUFFIX:OF, by the last two letters: S_NAME
+
+% ---------------------------------------------------------------- verbs that help others, and forms
+% what a thing is, has or does, and the words that join, deny and place
+words: according_to and be born but by die do have help include including it may no nor not of only other some such_as take than the
+  there times to using what where which who without worth
+% their forms; "born" stays as it is, so that a birth keeps its word
+table of-helpers: am>be is>be are>be was>be were>be been>be being>be 'm>be 're>be 's>be ain't>be isn't>be aren't>be has>have had>have
+  having>have 've>have does>do did>do done>do doing>do ca>can wo>will 'll>will 'd>would born>born
+list modal: can could may might must shall should will would
+table without-not: cannot>can
+word not-in-a-verb: n't
+% the words that deny what they stand with
+list not: not never no none n't cannot nor neither
+% and those that do after "no": "no longer", "by no means", "in no way"
+list not-after-no: longer means way
+% whoever is had to do something is made to
+table participle-said-as: have>made get>got
+% how a verb is made of a form, tried in this order where the result is a verb
+change verb-of-past: ??ied>y ?ed> ?ed>e
+change verb-of-doing: ?ying>ie ??ing> ??ing>e
+change verb-of-one: ??ies>y ?s> ?es>
+change past-of-verb: e>ed ?Cy>ied >ed
+row vowel: a e i o u
+word past-ending: ed
+word doing-ending: ing
+word many-ending: s
+% the endings as the grammar names them (conforma/grammar/en/templates.txt): "eats", "ate", "eaten", "eating", and "apples"
+word ending-one: with-one
+word ending-past: past
+word ending-done: done
+word ending-doing: doing
+word ending-many: many
+% the letter a verb's own ending drops before a vowel, "producer", and the endings that keep it, "seeing"
+list dropped: e
+row not-dropped: ee
+list no-passive: be become have remain seem resemble lack cost weigh
+% that say what a thing is or comes to be
+list is-or-becomes: be become remain
+% the present of "be"
+list is-now: is are 's 're isn't aren't
+% that say it of nobody: "it rains"; "it takes a day to", "it means to"
+list weather: rain snow hail drizzle thunder
+list takes-to: take mean
+% that call on someone by a word of their own: "calls on governments to act"
+list calls-on: call_on call_upon appeal_to wait_for
+% whose infinitive says what the subject does, though the verb has an object: "they use the plough to till"
+list does-it-itself: use need take spend promise have employ
+% that say what their first object is by their second: "elected Anna president"
+list naming: elect name appoint call consider declare crown dub label term proclaim deem designate nominate christen
+
+% ---------------------------------------------------------------- nouns
+% one of many: the words of which one is the same, or which have no one; another that no list has; and by their endings, where the result is a noun
+list one-and-many: faeces feces series species subspecies goods means
+table one-of: people>person men>man teeth>tooth oxen>ox leaves>leaf lenses>lens masses>mass crosses>cross busses>bus marquises>marquis cookies>cookie hippies>hippie
+  junkies>junkie pixies>pixie hoagies>hoagie reveries>reverie
+change one-of-many: ?ics>ics ??ies>y ss>ss ?s> ?es>
+% and of a word listed nowhere
+change one-of-unknown: ??sses>ss ???xes>x ??ches>ch ??shes>sh ities>ity eties>ety ogies>ogy phies>phy cies>cy aries>ary ories>ory
+  eries>ery omies>omy tries>try alies>aly ladies>lady berries>berry ss>ss us>us is>is ics>ics ???s>
+% the pronouns: a man, a woman, a thing, several
+list he: he him his
+list she: she her
+list it: it its
+list they: they them their
+list who-speaks: i you we there
+list this: this that
+list this-or-what: this that what which
+list points-at: this that these those here
+list a: a an
+list any-one: a an any every each all no
+list none-of: no neither
+% that name nothing by themselves
+list names-nothing: i me my mine you your yours he him his she her hers it its we us our ours they them their theirs myself yourself
+  himself herself itself ourselves themselves this that these those who whom whose which what whatever whichever whoever one ones other
+  others another each some any none all both many much few more most someone something anyone anything everyone everything nobody
+  nothing here there 's for like near behind opposite
+% of quantity and sort, that with "of" stand for what they are of
+list quantity: number numbers variety varieties range lot lots kind kinds type types sort sorts form forms amount amounts majority
+  minority array host series set couple pair dozen dozens hundreds thousands millions tens one some any many most all each both none few
+  several half plenty piece pieces bit handful quantity quantities species
+% that say which ones are meant, not what sort
+list which: other such same certain various several own even
+% that tell one from all others
+list rank: first second third last only next most least
+% the endings of adjectives that say of what kind a thing is, as a noun before it does: "microbial species", not "small species"
+row of-a-kind: al ic an ar ary ine ous
+% by which a noun says what a thing is to another, not what it is: "an example of", "a complement to"
+list role-by: of to for in
+list role-of: of
+list of-or-for: of for
+% "a case where", "the point at which" name no place
+list no-place: case example point instance situation extent degree way stage
+% that say a thing is not what the noun after them names
+list unmakes: fake counterfeit fictitious imaginary mythical mock pretend pretended former ex would-be alleged supposed so-called no non
+% that name a time, which nothing said after it is said of
+list year: year years
+list time: second minute hour day night morning afternoon evening week weekend month season year decade century time period era age
+  moment today yesterday tomorrow
+% that end the names of places, buildings or bodies
+list ends-names: academy act airport association avenue award bank basin bay beach bridge building canal canyon cape castle cathedral
+  center centre church city clinic club coast college commission committee company corporation council county creek dam department
+  district falls forest foundation gallery glacier group harbor harbour highway hospital hotel house institute island islands lake
+  library medal mountain mountains museum observatory ocean palace park party peninsula prize railroad railway range river road school
+  sea society square stadium station strait street theater theatre tower town trail university valley village volcano zoo
+% before the name of a man, a woman, either
+list title-man: Mr Sir Lord Father Brother
+list title-woman: Mrs Ms Miss Lady Dame Sister Madame
+list title-either: Dr Prof
+
+% ---------------------------------------------------------------- nouns made of other words
+% by what each suffix puts in the place of a verb's own ending
+suffixes of-verb: ation>:-ation ion>:-ion fication>fy:-ion duction>duce:-ion ception>ceive:-ion scription>scribe:-ion mission>mit:-ion
+  version>vert:-ion tension>tend:-ion tention>tend:-ion tention>tain:-ion cision>cide:-ion vision>vide:-ion clusion>clude:-ion
+  solution>solve:-ion position>pose:-ion sumption>sume:-ion vasion>vade:-ion plosion>plode:-ion ment>:-ment ance>:-ance ence>:-ence
+  ference>fer:-ence al>:-al ing>:-ing er>:-er or>:-or
+% of an adjective whatever the text has, and that tell which
+suffixes of-adjective: iness>y:-ness ness>:-ness mobility>mobile:-ity bility>ble:-ity osity>ous:-ity icity>ic:-ity ality>al:-ity
+  ivity>ive:-ity idity>id:-ity ensity>ense:-ity urity>ure:-ity versity>verse:-ity
+% of an adjective (a) or a noun (n) the text has, in the order they are tried
+suffixes of-word: ity>:-ity:a ity>e:-ity:a ty>:-ty:a ency>ent:-cy:a ancy>ant:-cy:a acy>ate:-cy:a ence>ent:-ce:a ance>ant:-ce:a
+  ship>:-ship:n hood>:-hood:n dom>:-dom:n ist>y:-ist:n ist>:-ist:na ist>e:-ist:n ist>o:-ist:n ism>:-ism:na ism>e:-ism:n
+% of an adjective whose stem changes on the way, or that take a noun's suffix
+table made-otherwise: length>long:-th width>wide:-th depth>deep:-th strength>strong:-th breadth>broad:-th warmth>warm:-th
+  truth>true:-th height>high:-th youth>young:-th clarity>clear:-ity simplicity>simple:-ity humility>humble:-ity brevity>brief:-ity
+  anxiety>anxious:-ty variety>various:-ty poverty>poor:-ty wisdom>wise:-dom freedom>free:-dom falsehood>false:-hood
+  likelihood>likely:-hood hardship>hard:-ship multiplicity>multiple:-ity reality>real:-ity inability>unable:-ity
+  instability>unstable:-ity inequality>unequal:-ity
+% the suffixes of who does it, of a follower and of a teaching
+list suffix-doer: -er -or
+row doer-of: er_of or_of
+list suffix-teaching: -ist -ism
+word suffix-of-measure: -th
+word suffix-being: -ness
+% by which such a noun has the other end of its doing: "the farmers' production"
+word owned-by: 's
+% that only look made of a verb, of another word
+list not-of-verb: affection archer balance banner basement being better butter career charter competence compliment confidence corner
+  counter creditor department dinner drawer edition equator evening flower formal furor goal gutter having ignorance importance
+  institution layer letter litter liver manner matter mayor million mission notion number offer outing parchment passion position poster
+  professor providence ration shower signal slipper station summer sweater tension tier tower treasurer vacation version
+list not-of-word: agency agonist agribusiness airship animosity assist authority baroness battleship business casualty cavity chemist
+  commodity communism communist community complicity condom consequence consist cupidity currency deaconess debility dentist drillship
+  duplicity emergency entity entrance evidence eyewitness facility felicity flagship florist forgiveness governess gravity gunship
+  harness hospitality identity incidence influence instance internist jetty legist lioness livelihood majority mechanism minority
+  modality ninety organism parity party patroness piety polity posterity priority propensity property putty quality quantity random
+  reference sadism seventy sixty spaceship starship steamship supership theism theist triplicity university utility valence vanity
+  vicinity warship wilderness witness worship
+% that say how much of it there is; and that take "of" themselves
+list how-much: length width depth breadth height frequency density intensity probability likelihood nationality
+list of-its-object: awareness consciousness ignorance tolerance intolerance forgetfulness mindfulness obliviousness wariness
+% after "be", that say where a thing is or which way, or measure it: not what it is
+list says-no-quality: about above across after against again all along also among around as at away back because before behind being
+  below beneath beside between beyond both but by despite down during either even ever except far for from here in inside into just
+  least less like more most much near never not now of off on once one only onto out outside over since so still than then there through
+  throughout to too toward towards under until up upon very via with within without
+
+% ---------------------------------------------------------------- phrases
+% that say where, when, how or why what follows is done, when they open a sentence
+list setting: in on at during since until till by through throughout within with without under from after before over around across near
+  inside outside above below between beneath beyond along despite because_of due_to prior_to
+% that say nothing of where or how after one of them: "in contrast"
+list opener: contrast case cases return result addition fact turn comparison conclusion example instance instances general particular
+  short way ways respect respects view sum event same time end beginning first last least most once
+% that join the items of a list; that hold what is compared; that open a clause on what comes before them
+list joins: and or
+list compares: than as
+list relative: that which who whom
+list when: after since while when
+list when-or-if: when if whether
+list if: if whether unless lest
+% that open a clause whose doer is not who does what the clause hangs from: "used as a key for leading"; and that say when, after a verb
+list not-by-its-doer: of for from into to in with about as before until till than unless if whether against
+list says-when: on upon at after since while when
+% that say what sorts there are as "such as" does; of what it holds most of all; and as two words
+list gives-examples: for_example for_instance e.g. eg. eg especially particularly notably
+list most-of-all: especially particularly notably
+list for-example: for_example for_instance
+list that-is: e_g i_e
+% with which what a bracket holds hangs from the word before it: "(such as bread)"
+list hangs: such including eg ie like which who whose that where when of in on at by for from with to under after before during between
+  through as or and
+list more-or-less: more less
+% the ending of a word that says how
+word manner-ending: ly
+% small words, that a short form of a name need not spell
+list small-in-names: of and the for in a an as to on by with or at from
+% before which a kind's name ends: "barrier to trade"
+list ends-a-kind: of to in on at for from by with as
+
+% ---------------------------------------------------------------- dates
+list before-christ: B.C. BC B.C.E. BCE B.C bc b.c.
+list era: B.C. BC B.C.E. BCE B.C bc b.c. A.D. AD A.D C.E. CE
+row month: january february march april may june july august september october november december
+row month-short: jan feb mar apr may jun jul aug sep oct nov dec
+table month-other: sept>sep
+% before a year, that say what it is the year of; and that say it is a birth
+list before-a-year: c. ca. b. d. born
+list born: b. born

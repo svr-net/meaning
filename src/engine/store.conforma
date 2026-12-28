@@ -1,13 +1,14 @@
-// The store: a directory that holds one program file per branch, <repo>/<branch>.meaning (file.conforma), and the grammars
-// that read their sources, each once under its SHA-256, <repo>/<SHA-256 in hexadecimal>.grammar, and nothing else. A
-// branch's file is replaced whole: written beside it, forced to the device and renamed over it, so a reader sees one version
-// or the next. Each version names the digest of the one it replaced, and each of its sources the grammar that read it
-// (Source.grammar). A grammar is written once and never over: a name is its bytes. The program files hold no words; a grammar
-// does (the forms and base forms of the words it learned), and is kept so that a source can be read again by the grammar
-// that read it.
+// The store: a directory that holds one program file per branch, <repo>/<branch>.meaning (file.conforma), and what read their sources: the
+// grammars, each once under its SHA-256, <repo>/<SHA-256 in hexadecimal>.grammar, and the words each goes with, <repo>/<SHA-256>.words
+// (grammar.conforma), and nothing else. A branch's file is replaced whole: written beside it, forced to the device and renamed over it, so
+// a reader sees one version or the next. Each version names the digest of the one it replaced, each of its sources the grammar that read
+// it (Source.grammar), and a grammar its words. Both are written once and never over: a name is its bytes. The program files hold no words
+// but names, and a grammar holds templates alone; the words of the language, stems and first names, are in the words file, and all are kept
+// so that a source can be read again by the grammar that read it, and a question asked by the forms of its words.
 
 import "std:hash";
 import "std:text";
+import "grammar.conforma";
 import "program.conforma";
 import "file.conforma";
 
@@ -67,34 +68,71 @@ def write_all(path: String, data: Bytes) -> Result<Unit, String> with io {
   return rename_file(part, path);
 }
 
-// Where the store keeps the grammar whose SHA-256 is `digest`.
-def grammar_file(repo: String, digest: Bytes) -> String {
-  return repo + "/" + hex(digest) + ".grammar";
+// What a store keeps beside its programs, and the ending of its files' names.
+const A_GRAMMAR = ".grammar";
+const ITS_WORDS = ".words";
+
+// Where the store keeps the grammar, or the words, whose SHA-256 is `digest`.
+def kept_file(repo: String, digest: Bytes, what: String) -> String {
+  return repo + "/" + hex(digest) + what;
 }
 
-// The grammar of these bytes, whose SHA-256 is `digest`, kept in the store: written when the store does not hold it yet.
-def keep_grammar(repo: String, data: Bytes, digest: Bytes) -> Result<Unit, String> with io {
+// These bytes, whose SHA-256 is `digest`, kept in the store: written when the store does not hold them yet.
+def keep_file(repo: String, data: Bytes, digest: Bytes, what: String) -> Result<Unit, String> with io {
   if (!is_dir(repo)) {
     try make_dir(repo);
   }
-  let path = grammar_file(repo, digest);
+  let path = kept_file(repo, digest, what);
   if (file_exists(path)) {
     return Ok();
   }
   return write_all(path, data);
 }
 
-// The grammar the store keeps under `digest`, checked against it.
-def stored_grammar(repo: String, digest: Bytes) -> Result<Bytes, String> with io {
-  let path = grammar_file(repo, digest);
+// What the store keeps under `digest`, checked against it.
+def stored(repo: String, digest: Bytes, what: String) -> Result<Bytes, String> with io {
+  let path = kept_file(repo, digest, what);
   if (!file_exists(path)) {
-    return Err("the store holds no grammar " + hex(digest) + " (" + path + ")");
+    return Err("the store holds no " + slice(what, 1, len(what)) + " " + hex(digest) + " (" + path + ")");
   }
   let data = try read_all(path);
   if (sha256(data) != digest) {
-    return Err(path + ": its bytes are not the grammar its name says: their SHA-256 is " + hex(sha256(data)));
+    return Err(path + ": its bytes are not those its name says: their SHA-256 is " + hex(sha256(data)));
   }
   return Ok(data);
+}
+
+// A grammar's bytes, their SHA-256, and the words it goes with.
+struct GrammarFile {
+  data: Bytes,
+  digest: Bytes,
+  words: Bytes,
+}
+
+// The grammar the store keeps under `digest`, with its words.
+def stored_grammar(repo: String, digest: Bytes) -> Result<GrammarFile, String> with io {
+  let data = try stored(repo, digest, A_GRAMMAR);
+  return Ok(GrammarFile(data, digest, try stored(repo, try words_named(data), ITS_WORDS)));
+}
+
+// A grammar file outside the store, with the words file beside it: en.words beside en.grammar, the one it names.
+def grammar_at(path: String) -> Result<GrammarFile, String> with io {
+  let data = try read_all(path);
+  let named = try words_named(data);
+  let beside = match (ends_with(path, A_GRAMMAR)) { true => slice(path, 0, len(path) - len(A_GRAMMAR)), false => path, } + ITS_WORDS;
+  if (!file_exists(beside)) {
+    return Err("no words at " + beside + ": " + path + " goes with the words file made with it");
+  }
+  let words = try read_all(beside);
+  if (sha256(words) != named) {
+    return Err(beside + " holds other words than " + path + " goes with: their SHA-256 is " + hex(sha256(words)) + ", not " + hex(named));
+  }
+  return Ok(GrammarFile(data, sha256(data), words));
+}
+
+def GrammarFile.keep(g: GrammarFile, repo: String) -> Result<Unit, String> with io {
+  try keep_file(repo, g.words, sha256(g.words), ITS_WORDS);
+  return keep_file(repo, g.data, g.digest, A_GRAMMAR);
 }
 
 // The grammars the store keeps: their SHA-256s, in the order of their names.

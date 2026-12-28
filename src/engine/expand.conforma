@@ -67,7 +67,7 @@ struct Lies {
 }
 
 def Schema.of(p: Program) -> Schema {
-  var s = Schema(names: ["", "kind"], says: ["", "be"], above: ["", "is"], exclusive: [false, false], places: [], sorts: [], lifts: []);
+  var s = Schema(names: ["", "kind"], says: ["", W_BE], above: ["", "is"], exclusive: [false, false], places: [], sorts: [], lifts: []);
   for k in p.kinds {
     s.places.append(match (k.places()) { true => 1, false => 0, });
     s.sorts.append(match (k.sorts()) { true => 1, false => 0, });

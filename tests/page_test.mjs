@@ -43,7 +43,7 @@ try {
   await page.goto(url);
   await page.waitForFunction(() => document.getElementById('selfcheck').textContent !== '', null, { timeout: 60000 }).catch(() => {});
   check('the page checked itself', await page.textContent('#selfcheck') === 'ok', (await page.textContent('#selfcheck')) + ' ' + errors.join('; '));
-  check("the engine's version is shown", /^8\./.test(await page.textContent('#version')), await page.textContent('#version'));
+  check("the engine's version is shown", /^9\./.test(await page.textContent('#version')), await page.textContent('#version'));
   if (process.env.EXPECT_BUILD) {
     const short = process.env.EXPECT_BUILD.slice(0, 7);
     check('the footer names commit ' + short, (await page.textContent('#build')).includes(short), await page.textContent('#build'));
@@ -141,17 +141,39 @@ try {
   await page.evaluate(() => [...document.querySelectorAll('#nest circle.sph')].find(c => /^cell in [0-9a-f]{12}:0 \(/.test(c.textContent))?.dispatchEvent(new MouseEvent('click')));
   check('a word is drawn as a text uses it, and leads on to the space of the word', await page.textContent('#space-pick button').catch(() => '') === 'Draw the space of cell', await page.textContent('#space-pick'));
   await page.fill('#branch', 'page-test');
+  // a long text is read in workers: the page goes on, and a question is answered before the reading ends
+  const own = await page.inputValue('#text');
+  await page.fill('#text', Array.from({ length: 160 }, (_, i) => `Chapter ${i}.\n` + own).join('\n'));
+  await page.fill('#name', 'Warsaw');
+  const meanwhile = await page.evaluate(async () => {
+    const el = id => document.getElementById(id), wait = ms => new Promise(ok => setTimeout(ok, ms));
+    let last = performance.now(), frozen = 0;
+    const beat = setInterval(() => { const n = performance.now(); frozen = Math.max(frozen, n - last); last = n; }, 10);
+    const was = el('branch').value;
+    el('branch').value = 'long'; el('put').click();
+    await wait(50);
+    el('branch').value = was; el('out').textContent = ''; el('ask').click();
+    while (el('out').textContent === '') await wait(10);
+    const reading = el('status').textContent, answer = el('out').textContent;
+    while (el('status').textContent !== '') await wait(20);
+    clearInterval(beat);
+    return { reading, answer, after: el('out').textContent, frozen: Math.round(frozen) };
+  });
+  check('a question is answered while a text is read', meanwhile.reading.startsWith('reading') && meanwhile.answer.startsWith('ask\nWarsaw'), JSON.stringify(meanwhile).slice(0, 300));
+  check('what was read is told above that answer', meanwhile.after.startsWith('put into long') && meanwhile.after.includes(meanwhile.answer), meanwhile.after.slice(0, 200));
+  check('the page never stands still for a second while it reads', meanwhile.frozen < 1000, meanwhile.frozen + ' ms');
+  await page.fill('#text', own);
   const sample = await (await fetch(url.replace(/index\.html.*$/, 'fineweb/rows.json'))).text();
   if (sample.length > 100) await run('fw-rows', 'wrote'); else console.log('skip FineWeb-Edu: no sample in this site');
   check('no error on the page', errors.length === 0, errors.join('; '));
 
   // The page again in the same browser: the branch saved in IndexedDB is listed at once and answers as before, handed to
-  // the engine when it is first asked; the grammar comes from IndexedDB, kept under its SHA-256, not downloaded again.
+  // the engine when it is first asked; the grammar and its words come from IndexedDB, kept under their SHA-256, not downloaded again.
   const fetched = [];
   page.on('request', r => fetched.push(new URL(r.url()).pathname.replace(/^.*\//, '')));
   const t0 = Date.now();
   await page.reload();
-  await page.waitForFunction(() => /^8\./.test(document.getElementById('version').textContent), null, { timeout: 60000 }).catch(() => {});
+  await page.waitForFunction(() => /^9\./.test(document.getElementById('version').textContent), null, { timeout: 60000 }).catch(() => {});
   console.log('measured: reloaded with a saved branch, the version shown in ' + ((Date.now() - t0) / 1000).toFixed(1) + ' s');
   await page.waitForFunction(() => document.getElementById('selfcheck').textContent !== '', null, { timeout: 60000 }).catch(() => {});
   const listed = await page.evaluate(() => [...document.querySelectorAll('#branches option')].map(o => o.value));
@@ -159,8 +181,10 @@ try {
   await page.fill('#branch', 'page-test');
   const again = await press(page, 'ask');
   check('a saved branch answers after a reload as before', again === cpuAsk, again.slice(0, 400));
-  check('the grammar is not downloaded again after a reload', fetched.includes('en.grammar.sha256') && !fetched.includes('en.grammar'),
-        fetched.filter(f => f.startsWith('en.grammar')).join(' ') || 'neither en.grammar.sha256 nor en.grammar asked for');
+  for (const [what, file] of [['the grammar is', 'en.grammar'], ['its words are', 'en.words']]) {
+    check(what + ' not downloaded again after a reload', fetched.includes(file + '.sha256') && !fetched.includes(file),
+          fetched.filter(f => f.startsWith(file)).join(' ') || `neither ${file}.sha256 nor ${file} asked for`);
+  }
   check('no error on the page after a reload', errors.length === 0, errors.join('; '));
 
   // The page on a phone, with a finger: what a button of the space does is seen where it is pressed, names are drawn at a size

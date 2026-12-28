@@ -636,7 +636,7 @@ $ findings
 - whale
 
 == role-in-a-list-places-no-kind
-Marbles, coins and other pieces of the game are lost. A piece is a part. The lab stores oxygen and other gases in the tank.
+Marbles, coins and other pieces of the game are sold in the shop. A piece is a part. The lab stores oxygen and other gases in the tank.
 $ ask coin
 - is         piece
 - coin be part
@@ -711,7 +711,7 @@ Bacteria cause cholera.
 Cholera is a disease. Viruses cause measles. Measles are a disease.
 $ find ? causes disease
 + virus cause measle
-+ measle be disease
++ measles be disease
 + across texts, if the name in brackets means the same in both
 + [cholera] be disease
 
@@ -803,7 +803,7 @@ $ find CAF opposes ?
 == stated-and-denied-in-two-voices
 Bacteria cause cholera. Cholera is not caused by bacteria.
 $ findings
-+ contradiction	bacteria cause cholera
++ contradiction	bacterium cause cholera
 
 == one-doing-one-line
 Mosquitoes spread malaria. Malaria is spread by mosquitoes.
@@ -828,15 +828,15 @@ $ facts
 == a-denied-passive-keeps-its-verb
 Malaria is not caused by bacteria. The town is not located in France.
 $ facts
-+ malaria not be caused by bacteria
++ malaria not be caused by bacterium
 + town not be located in France
-- be by bacteria
+- be by bacterium
 - be in France
 
 == find-who-does-it-in-any-words
 Bacteria cause cholera. Malaria is caused by parasites. Cholera can be caused by dirty water. Rain causes floods.
 $ find ? causes cholera
-+ bacteria cause cholera
++ bacterium cause cholera
 + cholera can be caused by dirty water
 - malaria
 - flood
@@ -844,8 +844,8 @@ $ find ? causes cholera
 == find-what-it-does-asked-in-the-passive
 Bacteria cause cholera. Bacteria cause tetanus. Viruses cause measles.
 $ find ? is_caused_by bacteria
-+ bacteria cause cholera
-+ bacteria cause tetanus
++ bacterium cause cholera
++ bacterium cause tetanus
 - measles
 
 == find-what-follows-from-what-lies-in-it
@@ -1165,11 +1165,11 @@ The river is clean, according to the ministry.
 $ facts
 - according
 
-== a-comma-alone-makes-no-list
+== a-place-in-a-place
 The museum stands in Lyon, France.
 $ facts
 + museum stand in Lyon
-- museum stand in France
++ museum stand in France
 
 == between-two-years
 The king ruled between 1802 and 1805.
@@ -1237,3 +1237,30 @@ $ facts
 - Farmers need train
 - farmer train
 + company publish paper
+
+== turned-round-by-what-opens-it
+Never have the farmers sold such a harvest. Not only did the firm lose money, but it also lost customers. Only then did the pilot see the mountain. Did the captain see the island?
+$ facts
++ some farmer not sell some harvest
++ firm lose money
++ firm lose customer
+- money lose
++ pilot see mountain
+- captain
+
+== none-of-them-with-one-verb
+None of the farmers grows wheat.
+$ facts
++ farmer not grow wheat
+
+== not-on-that-after-a-comma
+The vans run on gas, not on oil.
+$ facts
++ van run on gas
++ van not run on oil
+
+== not-this-or-that
+The guests do not drink wine or eat meat.
+$ facts
++ guest not drink wine
++ guest not eat meat

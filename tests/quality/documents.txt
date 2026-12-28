@@ -35,6 +35,8 @@ Despite the changeable weather, the Irish are great sports enthusiasts.
 == D005 e59b31367b86:123297
 The International Women's Club formed in 1982.
 + International Women's Club -- form in -- 1982
+~ Club -- form in -- 1982
+~ Club -- 's -- International Women
 
 == D006 e59b31367b86:136676
 Mild winds and fog are common and winds of gale proportion may occur, especially at night, from November to May.
@@ -63,6 +65,7 @@ Then too, in 2000 and 2001, employers have claimed that a shortage exists in wor
 
 == D009 e59b31367b86:284050
 |Television Sets per 1,000:||473.9|
+~ |Television Sets -- per -- 1000
 
 == D010 e59b31367b86:336394
 - 1½ teaspoons allspice
@@ -140,6 +143,9 @@ The demands of farm society and economy still place great pressure on rural men 
 ~ employment -- be commensurate with -- education
 ~ employment -- be commensurate with -- social expectation
 ~ great pressure -- to marry in -- relatively poor rural district
+~ woman -- emigrate in search of -- social standing
+~ social standing -- be commensurate with -- social expectation
+~ social standing -- be commensurate with -- education
 
 == D020 e59b31367b86:475312
 Children in general adopt their father's surnames.
@@ -157,6 +163,10 @@ The mechanism of every kind of machinery that works by itself is arranged and ke
 ~ law -- of -- rhythm
 ~ whole mechanism -- of -- universe
 ~ mechanism -- of -- universe
+~ proof -- of -- fact
+~ mechanism -- be kept -- going
+~ arranged and kept going -- by -- law
+~ mechanism -- be -- arranged and kept going
 
 == D022 70c793ba6815:108480
 Hur in Aragic means the beauties of the Heaven, its real meaning is he expression of heavenly beauty.
@@ -252,6 +262,8 @@ If it is done with love and affection, then every stitch produces a new thought 
 
 == D034 70c793ba6815:386638
 I could use some other word for it -- especially when it is in connection with saints and masters who never died.
+~ connection -- with -- saint
+~ connection -- with -- master
 
 == D035 70c793ba6815:396584
 It is from that moment that the soul is born again.
@@ -306,6 +318,7 @@ Finally, the size of hosts which yielded single versus multiple parasitoids, and
 ~ host -- yield -- multiple parasitoid
 ~ host -- yield -- single parasitoid
 ~ host -- yield -- parasitoid
+~ host -- yield -- single versus multiple parasitoid
 
 == D046 dcd6daca20e5:229711
 Males with genital damage are found in the field, suggesting that the "spare" functions under natural conditions.
@@ -369,6 +382,7 @@ Assassin bugs are one of the most successful clades of predatory animals based o
 ~ assassin bug -- be of -- predatory animal
 ~ wide distribution -- in -- terrestrial ecosystem
 ~ assassin bug -- in -- terrestrial ecosystem
+~ species number -- be -- ∼6,800 spp
 
 == D055 dcd6daca20e5:419192
 Mortality and development of the immature stages, pupal body mass, adult sex ratio, fecundity, and egg viability of C. pallens were measured.
@@ -379,12 +393,19 @@ Mortality and development of the immature stages, pupal body mass, adult sex rat
 ~ immature stage -- of -- C. pallens
 ~ adult sex ratio -- of -- C. pallens
 ~ pupal body mass -- of -- C. pallens
+~ immature stage -- of -- C. pallen
+~ egg viability -- of -- C. pallen
+~ fecundity -- of -- C. pallen
+~ adult sex ratio -- of -- C. pallen
+~ pupal body mass -- of -- C. pallen
 
 == D056 dcd6daca20e5:425561
 However, only SbBBI was detected in parasitoid larvae, while no PI could be detected in adult parasitoids that emerged from PI-intoxicated aphids.
 + SbBBI -- be detected in -- parasitoid larva | SbBBI -- be detected in -- parasitoid larvae | SbBBI -- be detected in -- larva
 + PI -- not be detected in -- adult parasitoid | PI -- not be detected in -- parasitoid
 ~ adult parasitoid -- emerge from -- PI-intoxicated aphid
+~ only SbBBI -- be detected in -- parasitoid larva
+~ protease inhibitor -- not may could be detected in -- adult parasitoid
 
 == D057 dcd6daca20e5:503972
 ADL and yerba mate were administered orally daily.
@@ -419,6 +440,7 @@ In the Nyae Nyae area of Namibia, Ju|’hoan hunters use larvae of Diamphidia ni
 ~ Ju|’hoan hunter -- use in -- Nyae Nyae area
 ~ hunter -- use in -- Nyae Nyae area
 ~ ju| hoan hunter -- use in -- Nyae Nyae area
+~ Ju| hoan hunter -- use -- larva
 
 == D061 ebbc2952d67e:32602
 The sealed strongboxes are taken by armed guard to the railway station.
@@ -462,6 +484,7 @@ Barlow was a reformed buzzer turned rampsman— a pickpocket who had degenerated
 ~ rampsman -- be -- pickpocket
 ~ Barlow -- be -- pickpocket
 ~ pickpocket -- degenerate to -- plain mugging
+~ reformed buzzer -- be turned -- rampsman
 
 == D068 ebbc2952d67e:136009
 He lost all sense of time, and never heard the noise of the crowd that followed the execution.
@@ -484,6 +507,7 @@ Criminals of the day also utilized the fracas— as a staged event— to cover i
 ~ criminal -- cover -- illegal activity
 ~ staged event -- cover -- illegal activity
 ~ maneuver -- be known as -- jolly gaff
+~ criminal -- utilize -- fraca
 
 == D071 ebbc2952d67e:213325
 Then Willy disappeared.
@@ -524,6 +548,7 @@ Instead, he remained near the far end of the platform, apparently curious about 
 + Pierce -- remain near -- far end | Pierce -- remain near -- end | Pierce -- remain near -- platform
 ~ far end -- of -- platform
 ~ recovery -- of -- woman
+~ end -- of -- platform
 
 == D079 ebbc2952d67e:375593
 Agar slapped his knee.
@@ -563,6 +588,7 @@ Yet handwriting said to be hereditary, shows well what minute details of structu
 
 == D084 8d755b76d42e:105466
 326: "As ashes pale of hue, and seeming dead, And in his dagger still his hand he held, Trembling through hasty rage, when cholor in him swell'd."
+~ ash -- be pale of -- hue
 
 == D085 8d755b76d42e:109646
 The text passage reads, ". . . in his dreams, he [a 50-year-old man who had been deaf for nearly 30 years] always imagined that people conversed with him by signs or writing, and never that he heard any one speak to him.
@@ -600,6 +626,7 @@ Miss F. A. said to Mrs. B. A., how nice it would be if your son would marry Miss
 + Miss F. A. -- say to -- Mrs. B. A. | F. A. -- say to -- B. A.
 ~ son -- marry -- Miss O. B.
 ~ son -- marry -- O. B.
+~ son -- may would marry -- Miss O.
 
 == D090 8d755b76d42e:217747
 Mackintosh first clearly insisted on assoc of ideas & emotions. ?rather ideas & bodily actions make the emotions.—
@@ -619,6 +646,7 @@ Lyell has seen a little dog go to the assistance & bite a big dog. which was fas
 ~ little dog -- go to -- assistance
 ~ little dog -- bite -- big dog
 ~ big dog -- struggle with -- large dog
+~ Lyell -- see -- big dog
 
 == D093 8d755b76d42e:231708
 Our minds and bodies are so closely and intimately connected, that one is incapable of pain or pleasure without the other.'"
@@ -689,6 +717,7 @@ Halo Diamond Ring with pave-set diamonds adorn half-way along the shank, side ga
 ~ Halo Diamond Ring -- with -- pave-set diamond
 ~ halo diamond ring -- with -- pave-set diamond
 ~ diamond -- adorn along -- shank
+~ side gallery -- be engraved in -- vintage style
 
 == D105 dadc1e78d4a3:70421
 Stars personalized engagement rings aren''t standard solitaire diamond rings.
@@ -742,6 +771,9 @@ Offer ranges from jewelry engraving, trellis rings, diamond frame to emerald cut
 ~ range -- from -- jewelry engraving
 ~ range -- from -- trellis ring
 ~ range -- from -- diamond frame
+~ Offer -- range from -- jewelry engraving
+~ Offer -- range from -- trellis ring
+~ Offer -- range from -- diamond frame
 
 == D113 dadc1e78d4a3:215740
 Find a stunning edit of inimitable top alternative engagement ring trends on the market.
@@ -754,6 +786,7 @@ Visit us at Sndgems today and shop our stunning edit of inimitable style diamond
 ~ love -- of -- life
 ~ eternal love -- of -- life
 ~ spirit -- of celebrate -- eternal love
+~ inimitable style diamond eternity ring -- be imbued with -- spirit
 
 == D115 dadc1e78d4a3:277502
 Choose Your Setting; 2.
@@ -764,6 +797,9 @@ In AIDS era these NTM have gained much importance but the conventional methods o
 ~ NTM -- gain in -- AIDS era
 ~ conventional method -- of -- identification
 ~ non-tuberculous mycobacteria -- gain in -- AIDS era
+~ conventional method -- not be -- very specific
+~ non-tuberculous mycobacterium -- gain -- importance
+~ non-tuberculous mycobacterium -- gain in -- AIDS era
 
 == D117 dadc1e78d4a3:467488
 However, Americas courts never let us down when we need comic relief, and free speech cases are no exceptionThis week, California''s Second District Court of Appeal ruled on a particularly perplexing constitutional quandary.

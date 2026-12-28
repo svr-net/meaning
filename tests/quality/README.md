@@ -37,9 +37,11 @@ package as the grammar does.
     not seen them, found 117 of their 175 required facts (66.9%), and 351 of the 481 facts it read were right (73.0%). They were then used to
     write release 8.5.0's reader.
   - S071, a sentence of the held-out set until release 6.8.0, which showed that "no longer" was not read as a denial.
-  - The readers were changed while looking at this set. The gold of its P and R blocks lists only facts of the relations of
-    the reader before 5.0, so the precision measured on it counts every other fact read as wrong, right or not: it
-    understates the reader, and is kept as a floor that no release may fall below. The 105 facts that only one of the
+  - Release 9.0.0's reader reads by another grammar, so it reads many facts that no line listed. Every fact that it or 8.5.0's reads here and
+    no line listed was judged ([below](#the-judging-for-release-900)), 1,939 in all: the sentences state 917, which are listed. Until then
+    the gold of the P and R blocks listed only facts of the relations of the reader before 5.0, and the precision measured here counted
+    every other fact as wrong, right or not: 59.2% for 8.5.0, which is 80.6% now.
+  - The readers were changed while looking at this set. The 105 facts that only one of the
     readers of 6.4.0 and 6.5.0 gave and no line listed were judged one by one, shuffled and without the reader's name: the
     47 the sentence states are listed. Release 6.6.0's were judged the same way: of 44 facts that only its reader or only
     6.5.0's gave, the 33 the sentence states are listed. So were release
@@ -80,6 +82,8 @@ package as the grammar does.
     reader's name: the sentences state 2 of the 11 and none of the 14, and the 2 are listed.
   - When release 8.5.0's reader was finished, the 4 facts that only it gave and the 13 that only 8.4.0's gave were judged the same way:
     the sentences state 1 of the 13 and none of the 4, and the 1 is listed.
+  - When release 9.0.0's reader was finished, every fact it or 8.5.0's reads here and no line listed was judged
+    ([below](#the-judging-for-release-900)), 288 in all: the sentences state 64, which are listed.
   - It is never used to change the reader. When it is, its sentences are moved to the development set and new held-out
     sentences are drawn and annotated first.
 - **`documents.txt`, sentences in whole documents:** 117 random sentences of the first six documents of sample-10BT of 100,000
@@ -99,7 +103,8 @@ package as the grammar does.
     could be cut after "Ms."; that is mended in 8.2.0 and changed no fact of the 117 sentences.
   - Of the 5 facts that only 8.3.0's reader gave and the 4 that only 8.2.0's gave the sentences state 2 of the 5, which are listed: D112
     offers what ranges "from trellis rings" as it does "from jewelry engraving", which was listed before. Of the 6 that only 8.5.0's
-    gave and the 9 that only 8.4.0's gave they state 2 of the 6, which are listed.
+    gave and the 9 that only 8.4.0's gave they state 2 of the 6, which are listed. Of the 250 judged for 9.0.0
+    ([below](#the-judging-for-release-900)) they state 36, which are listed.
   - The documents are not in the repository: `make fineweb-cache` downloads them (3 MB, `.cache/fineweb/larger.json`), and the
     set names each by its text's SHA-1. Without them the report says that this set was not measured; the CI job fails.
 - **`checks.txt`, constructed checks:** short texts, or several texts each a row of one file, and the commands run on them (`facts`,
@@ -118,7 +123,7 @@ package as the grammar does.
     the words the grammar knows wrongly, and the kinds of sentence it cannot read. The report lists the words missed in most patterns, and
     some missed sentences of each.
   - It says nothing of how good the reader is on real text, whose sentences are longer and mixed: the gold sets measure that.
-  - It changes nothing by itself. A person reads what is missed and writes a general rule for it in `grammar/compile.conforma`.
+  - It changes nothing by itself. A person reads what is missed and mends the definitions it comes from: Conforma's grammar of English, or `grammar/phrases.txt`.
   - The patterns' numbers have floors in `baseline.txt` as the sets' have: the share of the stated facts found for each pattern, and the
     share of all facts read that are stated.
 - **`baseline.txt`:** the numbers a release may not fall below. Raise them when a release does better. Lower one only in a
@@ -137,6 +142,16 @@ Warsaw"). Both are compared by the names they join:
 
 The annotations are the judgment of one annotator, the one that wrote the reader, and nobody else has checked them. Some are arguable, and the arguable ones are marked acceptable (`~`), not
 required.
+
+## The judging for release 9.0.0
+
+Release 9.0.0 reads by Conforma's own grammar of English. Every fact that it or 8.5.0 reads from the three sets and that no line listed
+was judged, 2,477 in all, and the 1,017 the sentences state are listed as acceptable (`~`). The judges were language models that were
+given the sentence, the facts mixed, and nothing of which reader gave each or what this project is; one judged each fact of the development
+set, two each fact of the other sets, where both had to say yes (they agreed on 519 of 538). No person has checked them. They were asked
+whether someone who reads the fact alone would take it as something the sentence says. The grammar was not changed by what they said, and
+nobody who changed it has read the held-out sentences or those of the documents; it was still changed between the first round of judging and
+the second, by the development set.
 
 ## Sources and license
 
