@@ -168,7 +168,7 @@ try {
   check('no error on the page', errors.length === 0, errors.join('; '));
 
   // The page again in the same browser: the branch saved in IndexedDB is listed at once and answers as before, handed to
-  // the engine when it is first asked; the grammar comes from IndexedDB, kept under its SHA-256, not downloaded again.
+  // the engine when it is first asked; the grammar and its words come from IndexedDB, kept under their SHA-256, not downloaded again.
   const fetched = [];
   page.on('request', r => fetched.push(new URL(r.url()).pathname.replace(/^.*\//, '')));
   const t0 = Date.now();
@@ -181,8 +181,10 @@ try {
   await page.fill('#branch', 'page-test');
   const again = await press(page, 'ask');
   check('a saved branch answers after a reload as before', again === cpuAsk, again.slice(0, 400));
-  check('the grammar is not downloaded again after a reload', fetched.includes('en.grammar.sha256') && !fetched.includes('en.grammar'),
-        fetched.filter(f => f.startsWith('en.grammar')).join(' ') || 'neither en.grammar.sha256 nor en.grammar asked for');
+  for (const [what, file] of [['the grammar is', 'en.grammar'], ['its words are', 'en.words']]) {
+    check(what + ' not downloaded again after a reload', fetched.includes(file + '.sha256') && !fetched.includes(file),
+          fetched.filter(f => f.startsWith(file)).join(' ') || `neither ${file}.sha256 nor ${file} asked for`);
+  }
   check('no error on the page after a reload', errors.length === 0, errors.join('; '));
 
   // The page on a phone, with a finger: what a button of the space does is seen where it is pressed, names are drawn at a size

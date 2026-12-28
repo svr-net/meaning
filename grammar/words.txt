@@ -1,6 +1,6 @@
-% The words the engine goes by, each list with what it stands for. No program here holds one: grammar/words.conforma makes of this file and
-% of the forms of the grammar's words (conforma/grammar, forms.txt) the tables that are compiled into the engine, src/engine/words.conforma,
-% and the code names a list, a word or a rule by its name here. A statement is a kind, a name, a colon and what it says; a line that
+% The words the engine goes by, each list with what it stands for. No program here holds one: grammar/words.conforma makes of this file the
+% tables that are compiled into the engine, src/engine/words.conforma, and the code names a list, a word or a rule by its name here. The
+% nouns, verbs, adjectives, adverbs and names of English are not here: they are the words file's (en.words), with their forms. A statement is a kind, a name, a colon and what it says; a line that
 % begins with a space goes on with it; "_" is a space inside a word.
 %
 %   words: WORDS             words that go by themselves: "of" is W_OF
@@ -35,6 +35,14 @@ change verb-of-one: ??ies>y ?s> ?es>
 change past-of-verb: e>ed ?Cy>ied >ed
 row vowel: a e i o u
 word past-ending: ed
+word doing-ending: ing
+word many-ending: s
+% the endings as the grammar names them (conforma/grammar/en/templates.txt): "eats", "ate", "eaten", "eating", and "apples"
+word ending-one: with-one
+word ending-past: past
+word ending-done: done
+word ending-doing: doing
+word ending-many: many
 % the letter a verb's own ending drops before a vowel, "producer", and the endings that keep it, "seeing"
 list dropped: e
 row not-dropped: ee

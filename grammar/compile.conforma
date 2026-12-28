@@ -1,9 +1,11 @@
-// Makes the grammar file (src/engine/grammar.conforma): compile LINKS WORDNET PHRASES OUT. LINKS is the grammar Conforma makes of its
-// definitions of English and WordNet's words (conforma/grammar, en.links), WORDNET the directory of WordNet's database files, and PHRASES is
-// phrases.txt, which types.conforma turns into what each word says; OUT receives the file. The grammar is put in its space
-// (std:links, links_space) and the parser's tables are read back from the space, so that a program that reads needs neither the
-// definitions nor their space.
+// Makes the grammar file and the words file that goes with it (src/engine/grammar.conforma): compile LINKS STEMS WORDNET PHRASES OUT OUT.
+// LINKS and STEMS are what Conforma makes of its definitions of English and of WordNet's words (conforma/grammar: en.links, templates
+// alone, and en.words), WORDNET the directory of WordNet's database files, and PHRASES is phrases.txt, of which types.conforma works out
+// what each word says; the last two receive the grammar and its words. The grammar is put in its space (std:links, links_space) and the
+// parser's tables are read back from the space, so that a program that reads needs neither the definitions nor their space. No word is
+// put there: the grammar is made without them.
 
+import "std:hash";
 import "std:links";
 import "std:text";
 import "../src/engine/english.conforma";
@@ -27,18 +29,26 @@ def whole(path: String) -> Result<Bytes, String> with io {
 }
 
 def main(args: List<String>) -> Result<Unit, String> with io, actor_io {
-  if (len(args) != 4) {
-    return Err("compile LINKS WORDNET PHRASES OUT");
+  if (len(args) != 6) {
+    return Err("compile LINKS STEMS WORDNET PHRASES OUT OUT");
   }
   let links = try whole(args[0]);
+  let stems = try whole(args[1]);
   try links_load(G, links);
   let entries = try links_space(G);
-  let net = wordnet(try whole(args[1] + "/data.noun"), try whole(args[1] + "/index.noun"), try whole(args[1] + "/data.verb"),
-                    try whole(args[1] + "/index.verb"));
-  let file = written_grammar(links, try links_reader(G), try phrases(text(try whole(args[2])), net));
-  let out = try create(args[3]);
-  try write(out, file);
-  try close(out);
-  print("grammar: " + str(entries) + " entries, " + str(len(file)) + " bytes");
+  let reader = try links_reader(G);
+  try links_load_words(G, stems);
+  let net = wordnet(try whole(args[2] + "/data.noun"), try whole(args[2] + "/index.noun"), try whole(args[2] + "/data.verb"),
+                    try whole(args[2] + "/index.verb"));
+  let told = try phrases(text(try whole(args[3])), net);
+  let words = written_words(stems, told.said);
+  let grammar = written_grammar(sha256(words), links, reader, told.phrases);
+  let files = [grammar, words];
+  for i in 0 .. 2 {
+    let out = try create(args[4 + i]);
+    try write(out, files[i]);
+    try close(out);
+  }
+  print("grammar: " + str(entries) + " entries, " + str(len(grammar)) + " bytes; its words: " + str(len(words)) + " bytes");
   return Ok();
 }

@@ -14,9 +14,9 @@ import "store.conforma";
 actor Reader [pinned: true] {
   state readers: List<Grammared> = [];
 
-  // The grammar to read by, from a grammar file's bytes, or as another has loaded it.
-  on Load(data: Bytes) -> Result<Unit, String> with io {
-    let one = try load_grammar(data);
+  // The grammar to read by, from the bytes of a grammar file and its words file, or as another has loaded it.
+  on Load(grammar: Bytes, words: Bytes) -> Result<Unit, String> with io {
+    let one = try load_grammar(grammar, words);
     readers = [one];
     return Ok();
   }

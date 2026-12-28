@@ -1,16 +1,46 @@
 // The words the reader and the questions go by, and what a word is made of. The words themselves are data, grammar/words.txt, with what
-// each list stands for; the forms of nouns and verbs are the grammar's (forms.txt). The build makes the tables of words.conforma of them
-// (grammar/words.conforma), and the code here names a table and no word. Whether a base form is a noun or a verb is looked up in the
-// dictionary of the link grammar loaded (std:links); what a word is in a sentence, and what it is joined to, is the linkage's to say
-// (reader.conforma).
+// each list stands for; the build makes the tables of words.conforma of them (grammar/words.conforma), and the code here names a table
+// and no word. Which words there are, and what each is a form of, is asked of the words the grammar goes with (en.words, loaded from
+// beside it or from the store: know_words): "women" is "woman" with the ending for many. A word they do not have is read by the rules of
+// the endings. What a word is in a sentence, and what it is joined to, is the linkage's to say (reader.conforma).
 
 import "std:links";
 import "std:list" as list;
 import "std:text";
+import "grammar.conforma";
 import "words.conforma";
 
 // The link grammar the words are looked up in, loaded once under this name (load_grammar).
 const G = "en";
+
+// What questions need of a grammar file and the words file it names: its link grammar, for the endings, and the stems.
+def know_words(grammar: Bytes, words: Bytes) -> Result<Unit, String> with io {
+  let links = try links_of(grammar);
+  try links_load(G, links.data);
+  let stems = try stems_of(words);
+  return links_load_words(G, stems.data);
+}
+
+// The stems a word is a form of by any of these endings, itself where a form is the stem ("cut").
+def stems_by(w: String, endings: List<String>) -> List<String> {
+  var out: List<String> = [];
+  match (links_forms(G, w)) {
+    Ok(fs) => {
+      for f in fs {
+        if (list.contains(endings, f.ending) && !list.contains(out, f.stem)) {
+          out.append(f.stem);
+        }
+      }
+    }
+    Err(_) => {}
+  }
+  return out;
+}
+
+// Whether a word is one of the verbs the grammar was given.
+def is_known_verb(w: String) -> Bool {
+  return match (links_forms_by(G, w, W_ENDING_PAST)) { Ok(fs) => len(fs) > 0, Err(_) => false, };
+}
 
 // Whether a word is in a list of words.txt: is_in(w, L_NOT).
 def is_in(w: String, which: Int) -> Bool {
@@ -93,35 +123,28 @@ def is_one(w: String) -> Bool {
   }
 }
 
-// What the first of two tables that has a word makes of it. (The tables are lent, not put in a list: that would copy them.)
-def by_either(first: Map<String, String>, second: Map<String, String>, w: String) -> Option<String> {
-  match (get(first, w)) {
-    Some(x) => {
-      return Some(x);
-    }
-    None => {
-      return get(second, w);
-    }
-  }
-}
-
 // A noun's base form, by the forms that are no rule's, the rules of endings and the dictionary: "feet" is "foot", "poodles" is "poodle",
 // "species" itself.
 def singular(w: String) -> String {
   if (is_in(w, L_ONE_AND_MANY)) {
     return w;
   }
-  match (by_either(T_ONE_OF, MANY, w)) {
+  match (get(T_ONE_OF, w)) {
     Some(one) => {
       return one;
     }
     None => {}
   }
+  // the noun the rules make of it, unless the words have it as the many of others: "bases" is of "base", "feet" of "foot"
+  let of = list.keep(stems_by(w, [W_ENDING_MANY]), fn(one: String) => one != w);
   for rule in C_ONE_OF_MANY {
     let one = changed(w, rule);
     if (one != "" && is_one(one)) {
-      return one;
+      return match (len(of) == 0 || one == w || list.contains(of, one)) { true => one, false => of[0], };
     }
+  }
+  if (len(of) > 0 && !is_one(w)) {
+    return of[0];
   }
   // a word the dictionary does not list: "robustnesses", "thermometries"
   if (!listed(w)) {
@@ -136,17 +159,14 @@ def singular(w: String) -> String {
 }
 
 // What a name may be called for one of what it is asked by for many ("bacteria": "bacterium"; "blood vessels": "blood vessel"), by its last
-// word's own form or by the rules. A question has no dictionary to hand: which of them it is, the program's names tell.
+// word's own form or by the rules: which of them it is, the program's names tell.
 def ones_of(name: String) -> List<String> {
   let words = split(lower(name), " ");
   let w = words[len(words) - 1];
   let before = slice(lower(name), 0, len(name) - len(w));
   var out: List<String> = [];
-  match (by_either(T_ONE_OF, MANY, w)) {
-    Some(one) => {
-      out.append(before + one);
-    }
-    None => {}
+  for one in list.concat(match (get(T_ONE_OF, w)) { Some(one) => [one], None => [], }, stems_by(w, [W_ENDING_MANY])) {
+    out.append(before + one);
   }
   for rule in C_ONE_OF_MANY {
     let one = changed(w, rule);
@@ -168,18 +188,17 @@ def verb_told(form: String, past: Bool, doing: Bool) -> String {
     None => {}
   }
   if (past) {
-    match (get(PASTS, w)) {
+    match (verb_of_past(w)) {
       Some(of) => {
         return of;
       }
       None => {}
     }
   }
-  match (get(DOINGS, w)) {
-    Some(of) => {
-      return of;
-    }
-    None => {}
+  // "stopping", "quizzes": a form that the rules make no verb of, or another
+  let of = stems_by(w, [W_ENDING_DOING, W_ENDING_ONE]);
+  if (len(of) > 0 && !list.contains(of, by_rules(w, match (ends_with(w, W_MANY_ENDING)) { true => C_VERB_OF_ONE, false => C_VERB_OF_DOING, }))) {
+    return of[0];
   }
   for tried in [Endings(past, C_VERB_OF_PAST), Endings(doing, C_VERB_OF_DOING), Endings(true, C_VERB_OF_ONE)] {
     if (tried.may) {
@@ -197,6 +216,33 @@ def verb_told(form: String, past: Bool, doing: Bool) -> String {
 // Whether a word is listed as a verb's base form: "range", and not "rang".
 def is_base(w: String) -> Bool {
   return match (links_entries(G, w)) { Ok(es) => list.any(es, fn(e: String) => ends_with(e, ".v")), Err(_) => false, };
+}
+
+// The verb whose past or participle a word is: of several, one it is no regular form of ("found" is of "find"), else the one the rules make
+// of it ("hoped" is of "hope").
+def verb_of_past(w: String) -> Option<String> {
+  let of = stems_by(w, [W_ENDING_PAST, W_ENDING_DONE]);
+  if (len(of) == 0) {
+    return None;
+  }
+  for verb in of {
+    if (verb != w && regular(verb) != w) {
+      return Some(verb);
+    }
+  }
+  let by = by_rules(w, C_VERB_OF_PAST);
+  return Some(match (list.contains(of, by)) { true => by, false => of[0], });
+}
+
+// The first verb that rules of endings make of a form, "" where they make none.
+def by_rules(w: String, rules: List<List<String>>) -> String {
+  for rule in rules {
+    let of = changed(w, rule);
+    if (of != "" && is_base(of)) {
+      return of;
+    }
+  }
+  return "";
 }
 
 struct Endings {
@@ -219,24 +265,29 @@ def without_not(w: String) -> String {
 // Whether a word that says what a thing is like can be a participle by its form: "trained", "known".
 def participle_form(form: String) -> Bool {
   let w = lower(form);
-  return ends_with(w, W_PAST_ENDING) || has(PASTS, w) || has(T_OF_HELPERS, w);
+  return ends_with(w, W_PAST_ENDING) || has(T_OF_HELPERS, w) || len(stems_by(w, [W_ENDING_PAST, W_ENDING_DONE])) > 0;
 }
 
 // The participle of a verb that bids, lets or helps someone do something, from its base: "tell" -> "told", "permit" ->
 // "permitted", "require" -> "required"; whoever is had to do something is made to.
 def participle(base: String) -> String {
-  return match (by_either(T_PARTICIPLE_SAID_AS, PARTICIPLES, base)) { Some(w) => w, None => regular(base), };
-}
-
-// The forms a question may give a verb in, as the verb's base: "causes" -> "cause" or "caus", "treated" -> "treat" or "treate"; a
-// form that is no verb's stands for nothing, so it does no harm.
-def asked_verbs(form: String) -> List<String> {
-  let w = without_not(lower(form));
-  match (match (by_either(T_OF_HELPERS, PASTS, w)) { Some(of) => Some(of), None => get(DOINGS, w), }) {
-    Some(of) => {
-      return list.dedup([of, w]);
+  match (get(T_PARTICIPLE_SAID_AS, base)) {
+    Some(w) => {
+      return w;
     }
     None => {}
+  }
+  let its = match (links_forms_by(G, base, W_ENDING_DONE)) { Ok(fs) => fs, Err(_) => [], };
+  return match (len(its) > 0) { true => its[len(its) - 1], false => regular(base), };
+}
+
+// The forms a question may give a verb in, as the verb's base: "causes" -> "cause", "found" -> "find" or "found". Of a word that is no
+// verb's form, what the rules make of it: "googles" -> "google" or "googl"; what is no verb stands for nothing, so it does no harm.
+def asked_verbs(form: String) -> List<String> {
+  let w = without_not(lower(form));
+  let of = match (get(T_OF_HELPERS, w)) { Some(verb) => [verb], None => stems_by(w, [W_ENDING_PAST, W_ENDING_DONE, W_ENDING_DOING, W_ENDING_ONE]), };
+  if (len(of) > 0) {
+    return list.dedup(list.concat(list.keep(of, fn(v: String) => v != w), [w]));
   }
   var out = [w];
   for rule in C_VERB_OF_ONE {
@@ -252,11 +303,8 @@ def asked_verbs(form: String) -> List<String> {
   return list.keep(list.dedup(out), fn(v: String) => v != "");
 }
 
-// The past form a verb would have were it regular: "caused", "carried", "stopped", "maked".
+// The past form a verb would have were it regular: "caused", "carried", "maked".
 def regular(base: String) -> String {
-  if (is_in(base, L_TWICE)) {
-    return base + slice(base, len(base) - 1, len(base)) + W_PAST_ENDING;
-  }
   for rule in C_PAST_OF_VERB {
     let past = changed(base, rule);
     if (past != "") {
@@ -266,27 +314,37 @@ def regular(base: String) -> String {
   return base;
 }
 
-// One form for a verb and for its participle, so that "cause" and "caused", "make" and "made" are seen to be one verb where no
-// dictionary is at hand to say which words are verbs, as when a question is asked: `regular` of the verb. `done`: the word stands where
-// a participle does ("caused" in "is caused by"); "" when it is none.
+// The word a verb is known by, so that "cause" and "caused", "make" and "made" are seen to be one: the verb itself, or, of one the
+// grammar was not given ("google"), its regular past, which its participle can be told by too. `done`: the word stands where a participle
+// does ("caused" in "is caused by"); "" when it is none.
 def verb_mark(w: String, done: Bool) -> String {
   if (!done) {
-    return regular(w);
+    return mark_of(w);
   }
-  match (by_either(PASTS, T_OF_HELPERS, w)) {
+  match (match (get(T_OF_HELPERS, w)) { Some(of) => Some(of), None => verb_of_past(w), }) {
     Some(of) => {
-      return regular(of);
+      return mark_of(of);
     }
     None => {}
   }
   return match (ends_with(w, W_PAST_ENDING)) { true => w, false => "", };
 }
 
+def mark_of(base: String) -> String {
+  return match (is_known_verb(base)) { true => base, false => regular(base), };
+}
+
+// The mark of the verb that a suffix left this of, as it is before the verb's own endings: "plann" of "planner" ("planning"), "carri" of
+// "carrier" ("carried"), "bak" of "baker".
+def mark_of_left(left: String) -> String {
+  let doing = stems_by(left + W_DOING_ENDING, [W_ENDING_DOING]);
+  return match (len(doing) > 0) { true => doing[0], false => verb_mark(left + W_PAST_ENDING, true), };
+}
+
 // ---------------------------------------------------------------- nouns made of other words
 // "Production" and "producer" are other words of "produce", "toxicity" of "toxic", "leadership" of "leader": a suffix makes a
-// noun of a verb (the doing, or who does it), of an adjective (being so) or of another noun. The suffixes are English's, written
-// here once. Which verbs, adjectives and nouns there are is asked of whoever has them: no dictionary is at hand when a question
-// is asked.
+// noun of a verb (the doing, or who does it), of an adjective (being so) or of another noun. The suffixes are English's, in
+// words.txt. Which verbs, adjectives and nouns there are is asked of whoever has them: those a program says facts by.
 
 struct Made {
   of: String,       // what the stem is: "v" a verb, "a" an adjective, "n" a noun; "" when the word is made of none
@@ -391,8 +449,8 @@ def made_of(word: String, used: Fn(String, String) -> Bool) -> Made {
       if (len(stem) < 2 || (vowel && is_in(slice(stem, len(stem) - 1, len(stem)), L_DROPPED) && !list.any(R_NOT_DROPPED, fn(e: String) => ends_with(stem, e)))) {
         continue;
       }
-      // what is left takes the verb's -ed as it took the suffix: "planner", "planned"; "carrier", "carried"; "baker", "baked"
-      let as_left = verb_mark(match (is_in(slice(stem, len(stem) - 1, len(stem)), L_DROPPED)) { true => slice(stem, 0, len(stem) - 1), false => stem, } + W_PAST_ENDING, true);
+      // what is left takes the verb's -ing or -ed as it took the suffix: "planner", "planning"; "carrier", "carried"; "baker", "baked"
+      let as_left = mark_of_left(match (is_in(slice(stem, len(stem) - 1, len(stem)), L_DROPPED)) { true => slice(stem, 0, len(stem) - 1), false => stem, });
       for mark in match (vowel) { true => [as_left], false => [as_left, verb_mark(stem, false)], } {
         if (used("v", mark)) {
           return Made("v", mark, s[2]);

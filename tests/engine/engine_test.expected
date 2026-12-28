@@ -4,6 +4,32 @@ ok grammar file: any other file is refused
 ok grammar file: one cut short is refused
 ok grammar file: one that goes on is refused
 ok grammar file: a part of another length than it says is refused
+ok grammar file: it names its words by their SHA-256
+ok words file: read
+ok words file: a grammar is none
+ok words file: one that goes on is refused
+ok words file: one of a later format is refused
+ok words file: "poodle" is a word there and not in the grammar
+ok words file: "Mary" is a word there and not in the grammar
+ok words file: "photosynthesis" is a word there and not in the grammar
+ok forms: one of "women"
+ok forms: one of "vertices"
+ok forms: one of "feet"
+ok forms: one of "bases"
+ok forms: one of "cats"
+ok forms: one of "googlers"
+ok forms: the verb of "grew"
+ok forms: the verb of "found"
+ok forms: the verb of "hoped"
+ok forms: the verb of "stopping"
+ok forms: the verb of "carries"
+ok forms: the verb of "googled"
+ok forms: the participle of "grow"
+ok forms: the participle of "find"
+ok forms: the participle of "cause"
+ok forms: the participle of "google"
+ok forms: a question's verb is each verb it may be a form of
+ok forms: a verb is known by itself, however it is written
 read Paris* | S O | be | capital
 read Paris* | S O M J | be capital of | France*
 read capital | M J | of | France*

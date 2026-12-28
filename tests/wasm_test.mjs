@@ -1,6 +1,6 @@
 // The engine's WebAssembly library under Node.js, through meaning.js as the page calls it: a source streamed in pieces,
 // every answer, branches, a file exported and put back, and a damaged one refused.
-//   node tests/wasm_test.mjs DIR      (DIR holds meaning-core.js, meaning-core.wasm and the grammar, en.grammar)
+//   node tests/wasm_test.mjs DIR      (DIR holds meaning-core.js, meaning-core.wasm, the grammar, en.grammar, and its words, en.words)
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';

@@ -632,13 +632,13 @@ def check_phrases(g: Grammared) -> Result<Unit, String> {
         contains(is, "Paris* | S O M J | be capital of | France*"), str(is));
   let open = try read_lines(g, "The nurse found a bottle in the hospital.");
   check("reader: where nothing tells, both say it", contains(open, "bottle | M J | in | hospital") && contains(open, "nurse | D S MV J | find in | hospital"), str(open));
-  let none = Grammared(g.links, Phrasing.of(Phrases([], [], [], [], [], [], [], [], [], [], [], "")));
+  let none = Grammared(g.links, Phrasing(Phrases([], [], [], [], [], [], [], []), Sayings([], [], map(), "")));
   check("reader: without definitions of phrases, both", len(try read_lines(none, "The boy ate the cake with a fork.")) == 3, "");
   return Ok();
 }
 
 // What is no grammar file of this release is refused, each with what is wrong with it.
-def check_grammar_file(file: Bytes) {
+def check_grammar_file(file: Bytes, words: Bytes) -> Result<Unit, String> with io {
   let says = fn(data: Bytes) -> String => match (grammar_of(data)) { Ok(_) => "read", Err(e) => e, };
   var old = file;
   old[4] = u8(2);
@@ -646,12 +646,55 @@ def check_grammar_file(file: Bytes) {
   old[4] = u8(200);
   check("grammar file: one of a later format is refused", contains_text(says(old), "format 200") && !contains_text(says(old), "before 9.0.0"), says(old));
   check("grammar file: any other file is refused", contains_text(says([80, 75, 3, 4, 0, 0]), "not a grammar file") && contains_text(says([]), "not a grammar file"), "");
-  check("grammar file: one cut short is refused", contains_text(says(slice(file, 0, 5)), "inside a length") &&
+  check("grammar file: one cut short is refused", contains_text(says(slice(file, 0, 37)), "inside a length") &&
+        contains_text(says(slice(file, 0, 20)), "before its parts") &&
         contains_text(says(slice(file, 0, len(file) - 1)), "inside a part"), says(slice(file, 0, len(file) - 1)));
   check("grammar file: one that goes on is refused", contains_text(says(concat(file, [0])), "goes on"), says(concat(file, [0])));
   var short = file;
-  short[5] = u8(int(short[5]) ^ 1);
+  short[37] = u8(int(short[37]) ^ 1);
   check("grammar file: a part of another length than it says is refused", says(short) != "read", says(short));
+  check("grammar file: it names its words by their SHA-256", (try words_named(file)) == sha256(words), hex(try words_named(file)));
+
+  // ---- the words file
+  let told = fn(data: Bytes) -> String => match (vocabulary_of(data)) { Ok(_) => "read", Err(e) => e, };
+  check("words file: read", told(words) == "read", told(words));
+  check("words file: a grammar is none", contains_text(told(file), "not a words file"), told(file));
+  check("words file: one that goes on is refused", contains_text(told(concat(words, [0])), "goes on"), told(concat(words, [0])));
+  var later = words;
+  later[4] = u8(9);
+  check("words file: one of a later format is refused", contains_text(told(later), "format 9"), told(later));
+  // the words of the language are in the words file alone: neither the grammar nor the engine's tables hold a stem's forms
+  let g = try grammar_of(file);
+  let stems = (try vocabulary_of(words)).stems;
+  for w in ["poodle", "Mary", "photosynthesis"] {
+    check("words file: \"" + w + "\" is a word there and not in the grammar", contains_text(shown(stems), w) && !contains_text(shown(g.links), w), "");
+  }
+  return Ok();
+}
+
+// Bytes as text to look for a word in: what is no letter as a space.
+def shown(data: Bytes) -> String {
+  return text(collect(data, fn(b: U8) => match ((b >= 65 && b <= 90) || (b >= 97 && b <= 122)) { true => b, false => u8(32), }));
+}
+
+// What a word is a form of, and how a stem is written, asked of the words the grammar goes with; of a word they do not have, the rules'.
+def check_forms() {
+  let nouns: Map<String, String> = ["women": "woman", "vertices": "vertex", "feet": "foot", "bases": "base", "cats": "cat", "googlers": "googler"];
+  for w in keys(nouns) {
+    check("forms: one of \"" + w + "\"", singular(w) == nouns[w], singular(w));
+  }
+  let verbs: Map<String, String> = ["grew": "grow", "found": "find", "hoped": "hope", "stopping": "stop", "carries": "carry", "googled": "google"];
+  for w in keys(verbs) {
+    check("forms: the verb of \"" + w + "\"", verb_told(w, true, true) == verbs[w], verb_told(w, true, true));
+  }
+  let done: Map<String, String> = ["grow": "grown", "find": "found", "cause": "caused", "google": "googled"];
+  for w in keys(done) {
+    check("forms: the participle of \"" + w + "\"", participle(w) == done[w], participle(w));
+  }
+  check("forms: a question's verb is each verb it may be a form of", contains(asked_verbs("found"), "find") && contains(asked_verbs("found"), "found"),
+        str(asked_verbs("found")));
+  check("forms: a verb is known by itself, however it is written", verb_mark("cause", false) == verb_mark("caused", true) &&
+        verb_mark("make", false) == verb_mark("made", true) && verb_mark("google", false) == verb_mark("googled", true), verb_mark("made", true));
 }
 
 // find: the facts that say a doing between two ends.
@@ -764,9 +807,10 @@ def check_doings() -> Result<Unit, String> with actor_io {
 
 def main() -> Result<Unit, String> with io, actor_io, approx_route {
   let o = Options.standard();
-  let english = try read_all(grammar_path());
-  let g = try load_grammar(english);
-  check_grammar_file(english);
+  let english = try grammar_at(grammar_path());
+  let g = try load_grammar(english.data, english.words);
+  try check_grammar_file(english.data, english.words);
+  check_forms();
 
   // ---- the reader: what the links of a sentence join
   let rl = try read_lines(g, WORLD);
@@ -936,7 +980,7 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   let but = try read_lines(g, "A whale is not a fish but a mammal.");
   check("reader: \"not a fish but a mammal\" denies the first alone", contains(but, "whale | S O | not be | fish") &&
         lacks(but, "whale | S O | be | fish") && contains(but, "whale | S O | be | mammal"), str(but));
-  let nobody = try read_lines(g, "It swallows other storms that wander too close, adding their energy to its own. The town, built by Romans, is old.");
+  let nobody = try read_lines(g, "It swallows other storms, adding their energy to its own. The town, built by Romans, is old.");
   check("reader: up to \"it\", which names nothing; what was done to a noun stays with it",
         lacks(nobody, "storm | MV O | add | energy") && lacks(nobody, "other storm | MV O | add | energy") &&
         contains(nobody, "town | D MX MV J | be built by | Romans*"), str(nobody));

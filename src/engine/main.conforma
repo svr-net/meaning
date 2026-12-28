@@ -14,7 +14,8 @@
 //
 //   Reading sources into the branch (nothing of their text is kept), by the grammar MEANING_GRAMMAR names, else the one
 //   beside the executable, else the one the store keeps that read the branch's last source; with --grammar SHA256, the one
-//   the store keeps under that SHA-256. The grammar is kept in the store (<DIR>/<SHA-256>.grammar), once, and each source
+//   the store keeps under that SHA-256. The grammar is kept in the store (<DIR>/<SHA-256>.grammar), once, with the words it goes with
+//   (<DIR>/<SHA-256>.words; en.words beside en.grammar), and each source
 //   names it:
 //     put [--grammar SHA256] [FILE|-]
 //                        one source
@@ -185,12 +186,6 @@ def flag_number(xs: List<String>, flag: String, otherwise: Int) -> Result<Flagge
 
 // ---------------------------------------------------------------- reading sources
 
-// A grammar's bytes and their SHA-256.
-struct GrammarFile {
-  data: Bytes,
-  digest: Bytes,
-}
-
 // The grammar the reader reads with (grammar/README.md): the one the store keeps under `chosen` (a SHA-256 in hexadecimal),
 // when one is chosen; else the file MEANING_GRAMMAR names, else the one the Dockerfile puts beside the executable it builds;
 // without either, the grammar the store keeps that read the last of the branch's sources read by one (`named`: the grammars its
@@ -207,19 +202,34 @@ def reading_grammar(repo: String, named: List<Bytes>, chosen: String) -> Result<
     if (len(digest) != 32) {
       return Err("--grammar takes a grammar's SHA-256 (64 hexadecimal digits), not " + chosen);
     }
-    return Ok(GrammarFile(try stored_grammar(repo, digest), digest));
+    return stored_grammar(repo, digest);
   }
-  let path = env_or("MEANING_GRAMMAR", "/app/build/en.grammar");
+  let path = grammar_path();
   if (file_exists(path)) {
-    let data = try read_all(path);
-    return Ok(GrammarFile(data, sha256(data)));
+    return grammar_at(path);
   }
   if (is_none(env("MEANING_GRAMMAR")) && len(named) > 0) {
-    let last = named[len(named) - 1];
-    return Ok(GrammarFile(try stored_grammar(repo, last), last));
+    return stored_grammar(repo, named[len(named) - 1]);
   }
-  return Err("no grammar at " + path + ": the reader needs en.grammar (docker build --target tools); set MEANING_GRAMMAR " +
-             "to where it is");
+  return Err("no grammar at " + path + ": en.grammar is needed, and en.words beside it (docker build --target tools); set " +
+             "MEANING_GRAMMAR to where en.grammar is");
+}
+
+def grammar_path() -> String with io {
+  return env_or("MEANING_GRAMMAR", "/app/build/en.grammar");
+}
+
+// The program a question is asked of, and the words of the language made ready to tell a form of a word by ("grew" of "grow"): those a source
+// would now be read by.
+def Cli.asked(c: Cli) -> Result<Loaded, String> with io {
+  let l = try c.loaded();
+  try c.know(grammars_of(l.program));
+  return Ok(l);
+}
+
+def Cli.know(c: Cli, named: List<Bytes>) -> Result<Unit, String> with io {
+  let g = try reading_grammar(c.store.repo, named, "");
+  return know_words(g.data, g.words);
 }
 
 def ingest(c: Cli, a: List<String>) -> Result<Unit, String> with io, actor_io {
@@ -261,8 +271,8 @@ def ingest(c: Cli, a: List<String>) -> Result<Unit, String> with io, actor_io {
   let named = try await Keeper("main") ? Open(c.store);
   // the grammar kept in the store before any version names it
   let g = try reading_grammar(c.store.repo, named, chosen);
-  let reader = try load_grammar(g.data);
-  try keep_grammar(c.store.repo, g.data, g.digest);
+  let reader = try load_grammar(g.data, g.words);
+  try g.keep(c.store.repo);
   o.grammar = g.digest;
   let _ = await Keeper("main") ? Start(o);
   let _ = await Reader("main") ? Take(reader);
@@ -358,11 +368,18 @@ def run(c: Cli) -> Result<Unit, String> with io, actor_io, approx_route {
     let l = try c.loaded();
     let size = try c.file_bytes();
     print("ok: " + str(size) + " bytes, " + str(len(l.program.facts)) + " facts, digest " + hex(l.digest));
-    // the grammars its sources were read by: kept in the store, their bytes what their names say
+    // the grammars its sources were read by, and the words these go with: kept in the store, their bytes what their names say
     for g in grammars_of(l.program) {
-      match (stored_grammar(c.store.repo, g)) {
-        Ok(_) => {
+      match (stored(c.store.repo, g, A_GRAMMAR)) {
+        Ok(data) => {
           print("grammar " + hex(g) + ": kept in the store");
+          // (a grammar of a release before 9.0.0 holds its words itself)
+          match (words_named(data)) {
+            Ok(w) => {
+              print("words " + hex(w) + ": " + match (stored(c.store.repo, w, ITS_WORDS)) { Ok(_) => "kept in the store", Err(e) => e, });
+            }
+            Err(_) => {}
+          }
         }
         Err(e) => {
           print("grammar " + hex(g) + ": " + e);
@@ -383,7 +400,7 @@ def run(c: Cli) -> Result<Unit, String> with io, actor_io, approx_route {
     let n = match (len(a) > 0) { true => try number(a[0], "entities"), false => 20, };
     print(entities_text(l.program, n));
   } else if (cmd == "findings") {
-    let l = try c.loaded();
+    let l = try c.asked();
     let n = match (len(a) > 0) { true => try number(a[0], "findings"), false => 50, };
     let compiled = compile_program(l.program);
     print(findings_text(l.program, compiled, findings_of(l.program, compiled), n));
@@ -392,20 +409,20 @@ def run(c: Cli) -> Result<Unit, String> with io, actor_io, approx_route {
     if (len(f.rest) != 1) {
       return Err("ask NAME [--limit N]");
     }
-    let l = try c.loaded();
+    let l = try c.asked();
     print(try ask_text(l.program, compile_program(l.program), f.rest[0], f.value));
   } else if (cmd == "find") {
     let f = try flag_number(a, "--limit", 50);
     if (len(f.rest) != 3) {
       return Err("find SUBJECT KIND OBJECT [--limit N], \"?\" for any");
     }
-    let l = try c.loaded();
+    let l = try c.asked();
     print(try found_text(l.program, compile_program(l.program), f.rest[0], f.rest[1], f.rest[2], f.value));
   } else if (cmd == "path") {
     if (len(a) != 2) {
       return Err("path A B");
     }
-    let l = try c.loaded();
+    let l = try c.asked();
     print(try path_text(l.program, compile_program(l.program), a[0], a[1]));
   } else if (cmd == "impact") {
     let f = try flag_number(a, "--limit", 50);
@@ -413,7 +430,7 @@ def run(c: Cli) -> Result<Unit, String> with io, actor_io, approx_route {
       return Err("impact NAME [HOPS] [--limit N]");
     }
     let hops = match (len(f.rest) == 2) { true => try number(f.rest[1], "HOPS"), false => 2, };
-    let l = try c.loaded();
+    let l = try c.asked();
     print(try impact_text(l.program, compile_program(l.program), f.rest[0], hops, f.value));
   } else if (cmd == "space") {
     let f = try flag_number(a, "--limit", 200);
@@ -421,7 +438,7 @@ def run(c: Cli) -> Result<Unit, String> with io, actor_io, approx_route {
       return Err("space [NAME] [--limit N]");
     }
     let name = match (len(f.rest) == 1) { true => f.rest[0], false => "", };
-    let l = try c.loaded();
+    let l = try c.asked();
     print(try space_text(l.program, compile_program(l.program), name, f.value));
   } else if (cmd == "serve") {
     if (len(a) != 0) {
@@ -495,6 +512,8 @@ def serve(c: Cli) -> Result<Unit, String> with io, actor_io, approx_route {
   let path = match (c.file != "") { true => c.file, false => c.store.path(), };
   let input = stdin();
   let out = stdout();
+  // (which grammars the program names is asked of it only where none is at hand)
+  try c.know(match (file_exists(grammar_path()) || !file_exists(path)) { true => [], false => grammars_of((try c.loaded()).program), });
   let _ = await Held("main") ? Hold(path);   // a program that cannot be read is an error of the first question
   while (true) {
     match (try read_line(input)) {

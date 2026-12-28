@@ -2,25 +2,15 @@
 // fork", "ate the cake with cherries". The definitions are grammar/phrases.txt, in this order; what each word says by them was
 // found when the grammar was built (grammar/types.conforma) and is looked up here.
 
+import "std:links";
 import "std:list" as list;
+import "english.conforma";
 import "grammar.conforma";
 
-// What the words of a grammar file say of phrases, and where each word starts in Phrases.words.
+// The definitions of a grammar file, and what the words of its words file say by them.
 struct Phrasing {
   phrases: Phrases,
-  starts: List<Int>,
-}
-
-def Phrasing.of(p: Phrases) -> Phrasing {
-  var starts: List<Int> = [];
-  var from = 0;
-  for i in 0 .. len(p.words) {
-    if (p.words[i] == 32) {
-      starts.append(from);
-      from = i + 1;
-    }
-  }
-  return Phrasing(p, starts);
+  said: Sayings,
 }
 
 enum Side {
@@ -38,35 +28,12 @@ struct Beside {
   time: Bool,
 }
 
-// Whether the word that starts at `from` in `words`, ended by a space, comes before `w`: -1, after it: 1, or is it: 0.
-def against(words: Bytes, from: Int, w: Bytes) -> Int {
-  var k = 0;
-  while (words[from + k] != 32 && k < len(w) && words[from + k] == w[k]) {
-    k += 1;
-  }
-  if (words[from + k] == 32) {
-    return match (k == len(w)) { true => 0, false => -1, };
-  }
-  return match (k == len(w) || words[from + k] > w[k]) { true => 1, false => -1, };
-}
-
 def Phrasing.says(t: Phrasing, word: String) -> Says {
-  let w = bytes(word);
-  var low = 0;
-  var high = len(t.starts);
-  while (low < high) {
-    let mid = (low + high) / 2;
-    let o = against(t.phrases.words, t.starts[mid], w);
-    if (o == 0) {
-      return t.phrases.says[int(t.phrases.of[mid])];
-    }
-    if (o < 0) {
-      low = mid + 1;
-    } else {
-      high = mid;
-    }
+  let n = unwrap_or(links_stem(G, word), -1);
+  if (n >= 0 && n < len(t.said.of)) {
+    return t.said.says[int(t.said.of[n])];
   }
-  return Says(u32(0), u32(0), u32(0), u32(0), u32(0), u32(0));
+  return t.said.says[int(unwrap_or(get(t.said.others, word), u16(0)))];
 }
 
 def Phrasing.is(t: Phrasing, word: String, type: Int) -> Bool {

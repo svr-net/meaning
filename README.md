@@ -19,9 +19,10 @@ and carries its report.
 ## How it works
 
 1. **Read.** Each sentence is read by Conforma's grammar of English (`conforma/grammar`, `grammar/README.md`), linked by its
-   `std:links`. The grammar is a fixed set of definitions, given by templates to the words of WordNet: a word is a placeholder of the
-   links it may make to its left and to its right (a verb wants a subject to its left and may take an object to its right),
-   and a sentence is read by linking its words so that every definition is met. Where linkages overlap, which one holds has
+   `std:links`. The grammar is a fixed set of definitions and templates: a placeholder says which links a word may make to its left and
+   to its right (a verb wants a subject to its left and may take an object to its right). The words that fill the placeholders,
+   WordNet's stems and first names, are a file beside it, and no noun, verb, adjective or name is in the grammar. A sentence is
+   read by linking its words so that every definition is met. Where linkages overlap, which one holds has
    an order: the least cost by the grammar, then the shortest links, so that a word hangs from the nearest word it can hang
    from; of those still equal none is put before another, and a fact is what all of them say (of some of a kind, where they differ in
    whether it is of all). A phrase that the grammar lets hang from the verb and from the noun before it is told by what the words
@@ -199,13 +200,14 @@ meaning [--threads N] [--repo DIR] [--branch NAME] [--file FILE] [--key FILE] [-
   keygen [FILE] | version
 ```
 
-The store is `--repo` (default `$MEANING_REPO`, else `./.meaning`): one `<branch>.meaning` per branch, and the grammars
-that read their sources, each once as `<SHA-256>.grammar`, and nothing else. The program files hold no words; a grammar
-does, and is kept so that a source can be read again by the grammar that read it. Each source names its grammar (`sources`,
-`info`), and `verify` checks that the store keeps each grammar the branch's sources name and that its bytes are what its
-name says. `MEANING_GRAMMAR` names the grammar the reader reads with (else `/app/build/en.grammar`, where the Dockerfile
-puts it; `make tools` gives it beside the executable; without either, the one the store keeps that read the branch's last
-source); `--grammar SHA256` reads with one the store keeps. `facts --fields` gives each fact's subject, denial, hedge, kind path, kind words,
+The store is `--repo` (default `$MEANING_REPO`, else `./.meaning`): one `<branch>.meaning` per branch, the grammars
+that read their sources, each once as `<SHA-256>.grammar`, the words each goes with, once as `<SHA-256>.words`, and nothing else. The
+program files hold no words and a grammar holds templates; the words of the language are in the words file. Both are kept so that a source
+can be read again by the grammar that read it. Each source names its grammar (`sources`, `info`), a grammar its words, and `verify`
+checks that the store keeps each that the branch's sources name and that its bytes are what its name says. `MEANING_GRAMMAR` names the
+grammar the reader reads with, its words beside it (`en.words` beside `en.grammar`; else `/app/build/en.grammar`, where the Dockerfile
+puts them; `make tools` gives them beside the executable; without either, the one the store keeps that read the branch's last
+source); `--grammar SHA256` reads with one the store keeps. A question asks the same words what a form is a form of ("grew"). `facts --fields` gives each fact's subject, denial, hedge, kind path, kind words,
 object and place, separated by tabs.
 `CONFORMA_MATH` (`cpu`, `shared`, `gpu` or `qpu`) is the math backend the engine's kernels run on; a name that is none of
 those stops it.
@@ -443,7 +445,7 @@ every pull request and on the deployed site.
 |---|---|
 | `src/engine/` | the engine, in Conforma: reader, program, ingest, file, store, the space (expand, world, fixed), compiled, query, main (the executable), lib (the page's library) |
 | `src/bridge.*` | the C++ the engine calls through `extern`: the texts of a datasets-server answer |
-| `grammar/` | what the engine knows of English: the words it goes by (`words.txt`), which word a phrase belongs to (`phrases.txt`, with WordNet's types, `types.conforma`), how the grammar file is made of these and Conforma's grammar (`compile.conforma`), and the license of WordNet |
+| `grammar/` | what the engine knows of English: the words it goes by (`words.txt`), which word a phrase belongs to (`phrases.txt`, with WordNet's types, `types.conforma`), how the grammar file and its words file are made of these and Conforma's grammar (`compile.conforma`), and the license of WordNet |
 | `conforma/` | the Conforma compiler and runtime (submodule, pinned) |
 | `tests/` | `engine/` (the modules), `cli.sh` (the executable), `wasm_test.mjs`, `page_test.mjs`, `quality/` (the quality gate), `texts/` |
 | `docs/4.0-conforma.md` | why and how the engine moved onto Conforma, and what was removed |

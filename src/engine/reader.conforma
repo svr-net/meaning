@@ -50,11 +50,13 @@ struct Grammared {
   told: Phrasing,
 }
 
-// The reader of a grammar file's bytes (grammar.conforma); its link grammar is loaded for the words english.conforma looks up.
-def load_grammar(data: Bytes) -> Result<Grammared, String> with io {
-  let g = try grammar_of(data);
+// The reader of a grammar file and of the words file it goes with (grammar.conforma); what a word is a form of is asked of both (G).
+def load_grammar(grammar: Bytes, words: Bytes) -> Result<Grammared, String> with io {
+  let g = try grammar_of(grammar);
+  let its = try vocabulary_of(words);
   try links_load(G, g.links);
-  return Ok(Grammared(g.reader, Phrasing.of(g.phrases)));
+  try links_load_words(G, its.stems);
+  return Ok(Grammared(g.reader, Phrasing(g.phrases, its.said)));
 }
 
 enum End {
@@ -4079,7 +4081,7 @@ def Sent.beside(t: Sent, i: Int, deep: Int, inout out: List<Beside>) {
 // The phrases of a sentence that hang from a verb and from the noun after it in every one of its readings (`ways`), each left with
 // the one it belongs to where the words tell (phrases.conforma). "Is the capital of France" says it of both: "be" keeps both.
 def settle(told: Phrasing, inout ways: List<Sent>) {
-  if (len(ways) == 0 || len(told.starts) == 0) {
+  if (len(ways) == 0 || len(told.said.of) == 0) {
     return;
   }
   for w in 0 .. len(ways[0].lefts) {

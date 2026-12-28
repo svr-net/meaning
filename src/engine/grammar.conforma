@@ -1,19 +1,30 @@
-// The grammar file (en.grammar, grammar/README.md): what the reader needs to read a language, made when the engine is built
-// (grammar/compile.conforma) and loaded as it is: the link grammar compiled (std:links, links_compile), which says how each
-// word is listed, and the parser's tables read back from the grammar's space (links_reader), which read a sentence.
+// The two files the reader reads a language by, made when the engine is built (grammar/compile.conforma) and loaded as they are:
 //
-//   "MNGG"    the magic
-//   1 byte    GRAMMAR_FORMAT
-//   3 times   the bytes of the part packed (a varint), those of its DEFLATE (a varint), and the DEFLATE: first the link
-//             grammar, then pack(LinkReader), then pack(Phrases)
+//   the grammar (en.grammar)   what links to what: definitions, endings and patterns, templates in which every word is a placeholder,
+//                              and which word a phrase belongs to. It holds no noun, verb, adjective, adverb or name.
+//   the words (en.words)       the stems that fill the placeholders, WordNet's words and first names, each once, with the forms no ending
+//                              makes and what each says of the phrases beside it.
 //
-// Formats 1 and 2 are of releases before 9.0.0 and hold the Link Grammar project's dictionary, some of whose links the reader no longer
-// knows: what they read is read again by one of those releases.
+// The grammar names its words by their SHA-256, and a source names its grammar (program.conforma), so the store keeps each once and a
+// source is read again by both as it was read.
+//
+//   "MNGG"    the magic of a grammar; "MNGW" that of its words
+//   1 byte    GRAMMAR_FORMAT, WORDS_FORMAT
+//   32 bytes  in a grammar, the SHA-256 of its words file
+//   the parts, each the bytes of the part packed (a varint), those of its DEFLATE (a varint), and the DEFLATE:
+//             of a grammar, the link grammar compiled (std:links, links_compile), pack(LinkReader), the parser's tables read back from the
+//             grammar's space (links_reader), and pack(Phrases);
+//             of the words, the stems compiled for that grammar (links_words) and pack(Sayings)
+//
+// Formats 1 and 2 of a grammar are of releases before 9.0.0 and hold the Link Grammar project's dictionary, some of whose links the reader
+// no longer knows: what they read is read again by one of those releases.
 
 import "std:deflate" as deflate;
 import "std:links";
+import "std:list" as list;
 
-const GRAMMAR_FORMAT = 3;
+const GRAMMAR_FORMAT = 4;
+const WORDS_FORMAT = 1;
 
 // ---------------------------------------------------------------- which word a phrase belongs to
 // "Ate the cake with a fork", "ate the cake with cherries": the grammar lets the phrase hang from the noun and from the verb.
@@ -47,9 +58,13 @@ struct Phrases {
   empty: List<String>,     // what names nothing by itself, and takes no phrase
   types: List<String>,
   pairs: List<Pair>,
-  says: List<Says>,        // each thing words say, once
-  words: Bytes,            // the words that say something, in the order of their bytes, each ended by a space
-  of: List<U16>,           // and which of `says` each says
+}
+
+// What the words say by those definitions.
+struct Sayings {
+  says: List<Says>,        // each thing words say, once, the first of them nothing
+  of: List<U16>,           // which of them each stem says, by the stem's number among the words (std:links, links_stem)
+  others: Map<String, U16>,  // and each word that is no stem of its own: "cattle", which the grammar lists itself, "bacteria"
   notice: String,          // WordNet's license, which every copy of what is made from it carries
 }
 
@@ -71,11 +86,21 @@ def put_part(inout out: Bytes, part: Bytes) {
   }
 }
 
-def written_grammar(links: Bytes, reader: LinkReader, phrases: Phrases) -> Bytes {
-  var out: Bytes = [77, 78, 71, 71, u8(GRAMMAR_FORMAT)];
+const OF_GRAMMAR: Bytes = [77, 78, 71, 71];
+const OF_WORDS: Bytes = [77, 78, 71, 87];
+
+def written_grammar(words: Bytes, links: Bytes, reader: LinkReader, phrases: Phrases) -> Bytes {
+  var out: Bytes = list.concat(list.concat(OF_GRAMMAR, [u8(GRAMMAR_FORMAT)]), words);
   put_part(inout out, links);
   put_part(inout out, pack(reader));
   put_part(inout out, pack(phrases));
+  return out;
+}
+
+def written_words(stems: Bytes, said: Sayings) -> Bytes {
+  var out: Bytes = list.concat(OF_WORDS, [u8(WORDS_FORMAT)]);
+  put_part(inout out, stems);
+  put_part(inout out, pack(said));
   return out;
 }
 
@@ -103,20 +128,54 @@ def length_at(data: Bytes, from: Int) -> Result<Length, String> {
       return Ok(Length(n, at));
     }
   }
-  return Err("the grammar file ends inside a length");
+  return Err("the file ends inside a length");
 }
 
 def part_at(data: Bytes, from: Int) -> Result<Part, String> {
   let whole = try length_at(data, from);
   let z = try length_at(data, whole.next);
   if (z.n > len(data) - z.next) {
-    return Err("the grammar file ends inside a part");
+    return Err("the file ends inside a part");
   }
   let out = try deflate.inflate(slice(data, z.next, z.next + z.n), whole.n);
   if (len(out) != whole.n) {
-    return Err("a part of the grammar file has " + str(len(out)) + " bytes, not the " + str(whole.n) + " it says");
+    return Err("a part of the file has " + str(len(out)) + " bytes, not the " + str(whole.n) + " it says");
   }
   return Ok(Part(out, z.next + z.n));
+}
+
+// Where the parts of a file begin, or what is wrong with its first bytes. `file`: how it is called; `before`: what is said of an older format.
+def parts_from(data: Bytes, magic: Bytes, format: Int, head: Int, file: String, before: String) -> Result<Int, String> {
+  if (len(data) < 5 || slice(data, 0, 4) != magic) {
+    return Err("not a " + file + " of this engine");
+  }
+  let its = int(data[4]);
+  if (its != format) {
+    return Err("a " + file + " of format " + str(its) + ", and this release reads format " + str(format) + match (its < format) { true => before, false => "", });
+  }
+  if (len(data) < 5 + head) {
+    return Err("the " + file + " ends before its parts");
+  }
+  return Ok(5 + head);
+}
+
+def grammar_parts(data: Bytes) -> Result<Int, String> {
+  return parts_from(data, OF_GRAMMAR, GRAMMAR_FORMAT, 32, "grammar file (en.grammar)", ": releases before 9.0.0 read by it");
+}
+
+// The SHA-256 of the words file a grammar goes with.
+def words_named(grammar: Bytes) -> Result<Bytes, String> {
+  let from = try grammar_parts(grammar);
+  return Ok(slice(grammar, from - 32, from));
+}
+
+// The link grammar of a grammar file, and the stems of its words file: what a word is a form of is asked of these alone (words_known).
+def links_of(grammar: Bytes) -> Result<Part, String> {
+  return part_at(grammar, try grammar_parts(grammar));
+}
+
+def stems_of(words: Bytes) -> Result<Part, String> {
+  return part_at(words, try parts_from(words, OF_WORDS, WORDS_FORMAT, 0, "words file (en.words)", ""));
 }
 
 // The link grammar, the parser and the phrases of a grammar file.
@@ -127,15 +186,7 @@ struct Grammar {
 }
 
 def grammar_of(data: Bytes) -> Result<Grammar, String> {
-  if (len(data) < 5 || slice(data, 0, 4) != [77, 78, 71, 71]) {
-    return Err("not a grammar file of this engine (en.grammar)");
-  }
-  let format = int(data[4]);
-  if (format != GRAMMAR_FORMAT) {
-    return Err("a grammar file of format " + str(format) + ", and this release reads format " + str(GRAMMAR_FORMAT) +
-               match (format < GRAMMAR_FORMAT) { true => ": releases before 9.0.0 read by it", false => "", });
-  }
-  let links = try part_at(data, 5);
+  let links = try links_of(data);
   let tables = try part_at(data, links.next);
   let told = try part_at(data, tables.next);
   if (told.next != len(data)) {
@@ -144,4 +195,20 @@ def grammar_of(data: Bytes) -> Result<Grammar, String> {
   let reader: LinkReader = try unpack(tables.data);
   let phrases: Phrases = try unpack(told.data);
   return Ok(Grammar(links.data, reader, phrases));
+}
+
+// The stems of a words file, and what they say.
+struct Vocabulary {
+  stems: Bytes,
+  said: Sayings,
+}
+
+def vocabulary_of(data: Bytes) -> Result<Vocabulary, String> {
+  let stems = try stems_of(data);
+  let told = try part_at(data, stems.next);
+  if (told.next != len(data)) {
+    return Err("the words file goes on after its parts");
+  }
+  let said: Sayings = try unpack(told.data);
+  return Ok(Vocabulary(stems.data, said));
 }

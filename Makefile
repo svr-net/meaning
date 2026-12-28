@@ -1,7 +1,7 @@
 # Everything is built and tested by docker build, through the targets of the Dockerfile (the meaning engine is a Conforma
 # program compiled by the Conforma compiler of the conforma/ submodule: git submodule update --init first).
 #   make test        the engine's tests (tests/engine, tests/cli.sh), with the FineWeb-Edu samples when they are cached
-#   make tools       the `meaning` executable and its grammar (en.grammar), into build/tools
+#   make tools       the `meaning` executable and its grammar (en.grammar, en.words), into build/tools
 #   make wasm-test   the WebAssembly library under Node.js
 #   make site        the page, into _site
 #   make quality     the quality gate (tests/quality): its report into build/quality/quality.md

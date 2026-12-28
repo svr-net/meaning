@@ -63,15 +63,16 @@ std::string put(const std::string& branch, const std::string& text, std::size_t 
 }  // namespace
 
 int main(int argc, char** argv) {
-  if (argc != 4) return 2;
+  if (argc != 5) return 2;
   const std::string m = "main", dog = "dog", poodle = "poodle", none, any = "?";
-  const std::string world = whole(argv[2]), second = whole(argv[3]);
+  const std::string world = whole(argv[3]), second = whole(argv[4]);
   has("version", told(version()), "meaning ");
   has("a reading with no grammar is refused", put(m, world, world.size()), "error: ");
-  const std::string damaged = "MNGG";
-  has("a damaged grammar is refused", told(grammar(bytes(damaged), damaged.size())), "error: ");
-  const std::string words = whole(argv[1]);
-  check("the grammar is taken", told(grammar(bytes(words), words.size())).size() == 64);
+  const std::string damaged = "MNGG", english = whole(argv[1]), words = whole(argv[2]);
+  const auto load = [](const std::string& g, const std::string& w) { return told(grammar(bytes(g), g.size(), bytes(w), w.size())); };
+  has("a damaged grammar is refused", load(damaged, words), "error: ");
+  has("a grammar with other words than its own is refused", load(english, damaged), "not the words the grammar goes with");
+  check("the grammar is taken, with its words", load(english, words).size() == 64);
   const std::string more = "x";
   delete_branch("nothing", 7);
   has("put, in pieces", put(m, world, 100), "sha1 ");
@@ -101,9 +102,8 @@ int main(int argc, char** argv) {
   // two batches cut before the first is read, by an engine told which grammar reads them: read in another order, added in theirs
   const std::string half = longer.substr(0, 140000);
   const std::string rest = longer.substr(140000);
-  const std::string digest = told(grammar(bytes(words), words.size()));
-  check("the grammar of the parts is named", read_by(digest.data(), digest.size()), error());
-  check("a name that is no SHA-256 is refused", !read_by("xyz", 3) && !error().empty());
+  check("the grammar of the parts is named", told(read_by(bytes(english), english.size(), bytes(words), words.size())) == load(english, words), error());
+  has("with other words it is refused", told(read_by(bytes(english), english.size(), bytes(damaged), damaged.size())), "not the words");
   check("a reading begins", reading_start("ahead", 5, false, 0), error());
   const std::string first = told(reading_cut(bytes(half), half.size()));
   const std::string next = told(reading_cut(bytes(rest), rest.size()));

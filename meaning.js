@@ -7,10 +7,11 @@
 // what they read and answers questions. Workers send each other bytes and share nothing. Under Node.js, and where a page may
 // start no worker, one engine does it all, on the caller's thread.
 //
-// loadMeaning({ base, persist, grammar }) -> the engine. The engine reads text with a grammar of English (en.grammar beside
-// meaning-core.js, grammar/README.md), or given as bytes (grammar); each source it reads names the grammar's SHA-256. In a
-// browser the grammar is kept in IndexedDB under its SHA-256 (en.grammar.sha256 beside it names the one the site has), so it
-// is downloaded once per grammar, not once a visit.
+// loadMeaning({ base, persist, grammar }) -> the engine. The engine reads text with a grammar of English and its words (en.grammar and
+// en.words beside meaning-core.js, grammar/README.md), or given as bytes (grammar: [grammar, words]); each source it reads names the
+// grammar's SHA-256, and the grammar its words'. A question asks them for the forms of its words. In a browser each is kept in
+// IndexedDB under its SHA-256 (en.grammar.sha256 and en.words.sha256 beside them name those the site has), so it is downloaded
+// once, not once a visit.
 //   put(branch, source, { rows, progress }) streams a source in (a string, Uint8Array, Blob, ReadableStream or (async)
 //     iterable of pieces), 64 KiB at a time: the engine keeps what it read between pieces, never the text, and a piece
 //     takes as long however much came before it. Questions are answered meanwhile, from the branch as it was. With rows, the source is JSON whose "text" values are the text (a
@@ -22,7 +23,7 @@
 //   space(branch, name, most): the space a question about name runs in (every name, when name is ''), as lines.
 //   branches(), merge(branch, other), deleteBranch(branch), exportProgram(branch) -> bytes, importProgram(branch, bytes).
 //   persist 'idb' (the default in a browser) keeps each branch's program file in IndexedDB after every write, and hands a
-//   file back to the engine when its branch is first used after a reload, and keeps the grammar that read their sources;
+//   file back to the engine when its branch is first used after a reload, and keeps the grammar that read their sources and its words;
 //   null keeps them in memory only.
 //   math names the backend the engine's kernels run on ('cpu', 'shared', 'gpu' or 'qpu'; Conforma's chains fall back to the
 //   levels that are there); version() ends with the level that took them. In a browser with WebGPU, 'gpu' and 'qpu' run them
@@ -87,27 +88,24 @@ function worker(base, suffix, options) {
   return new Proxy({}, { get: (t, name) => name === 'then' ? undefined : name === 'async' ? ask(name) : (...args) => ask(name, args) });
 }
 
-// The grammar's bytes: en.grammar beside the library, from the file under Node.js; in a browser the one kept in IndexedDB
-// under the SHA-256 en.grammar.sha256 names, else fetched. Gives the bytes, the SHA-256 they should have (hexadecimal; null
-// when not known) and whether they came from IndexedDB.
-async function grammarBytes(base, suffix, db) {
+// The bytes of a file beside the library: from the file under Node.js; in a browser those kept in IndexedDB under the SHA-256
+// that name.sha256 gives, else fetched, and kept once the engine has taken them (keep).
+async function fileBytes(name, base, suffix, db) {
   if (typeof window === 'undefined') {
     const { readFile } = await import('node:fs/promises');
-    return { bytes: new Uint8Array(await readFile(base + 'en.grammar')), want: null, kept: false };
+    return { bytes: new Uint8Array(await readFile(base + name)) };
   }
-  let want = null;
-  const named = await fetch(base + 'en.grammar.sha256' + suffix).catch(() => null);
-  if (named && named.ok) want = (await named.text()).trim();
-  if (want && db) {
-    const kept = await db.get(want, 'grammars');
-    if (kept) return { bytes: kept, want, kept: true };
-  }
-  const r = await fetch(base + 'en.grammar' + suffix);
-  if (!r.ok) throw new Error('cannot load ' + base + 'en.grammar: ' + r.status);
-  return { bytes: new Uint8Array(await r.arrayBuffer()), want, kept: false };
+  const named = await fetch(base + name + '.sha256' + suffix).catch(() => null);
+  const want = named && named.ok ? (await named.text()).trim() : null;
+  const kept = want && db && await db.get(want, 'grammars');
+  if (kept) return { bytes: kept };
+  const r = await fetch(base + name + suffix);
+  if (!r.ok) throw new Error('cannot load ' + base + name + ': ' + r.status);
+  const bytes = new Uint8Array(await r.arrayBuffer());
+  return { bytes, keep: async () => { if (want && db) await db.put(want, bytes, 'grammars'); } };
 }
 
-// IndexedDB: the program files, keyed by branch ('programs'), and the grammars, keyed by their SHA-256 ('grammars').
+// IndexedDB: the program files, keyed by branch ('programs'), and the grammars and their words, keyed by their SHA-256 ('grammars').
 function idb() {
   const open = () => new Promise((ok, no) => {
     const r = indexedDB.open('meaning', 2);
@@ -172,30 +170,31 @@ export async function loadMeaning(opts = {}) {
     }
   };
   const on = fn => async (branch, ...rest) => { await ready(branch); return fn(branch, ...rest); };
+  const asked = fn => on(async (...of) => { await words(); return fn(...of); });  // what the forms of words are needed for
   const keep = async branch => { if (db) await db.put(branch, await m.export_program(branch)); };
   // The engines that read parts of a text, each with the grammar: the one engine itself, or one more started, up to `most`, when
   // a part comes and the others are at work.
   const readers = [], most = own ? 1 : Math.max(1, Math.min(READERS, (navigator.hardwareConcurrency || 2) - 1));
-  let bytes = null, digest = null;
-  const grammar = async () => {  // its bytes, loaded once, and kept in IndexedDB
-    if (bytes) return;
-    const g = opts.grammar ? { bytes: opts.grammar, kept: true } : await grammarBytes(base, suffix, db);
-    digest = await start(g.bytes);
-    if (g.want && digest !== g.want) throw new Error('en.grammar is not the grammar en.grammar.sha256 names: its SHA-256 is ' + digest);
-    if (!own) await m.read_by(digest);
-    if (db && !g.kept) await db.put(digest, g.bytes, 'grammars');
-    bytes = g.bytes;
-  };
-  const start = async data => {
+  // The grammar and its words, loaded once: by the engine that answers when it is first asked, and by each that reads.
+  const once = fn => { let its = null; return () => its = its || fn().catch(e => { its = null; throw e; }); };
+  let bytes = null;
+  const words = once(async () => {
+    const files = opts.grammar ? opts.grammar.map(b => ({ bytes: b })) : await Promise.all(['en.grammar', 'en.words'].map(f => fileBytes(f, base, suffix, db)));
+    bytes = files.map(f => f.bytes);
+    await m.read_by(...bytes);
+    for (const f of files) if (f.keep) await f.keep();
+  });
+  const grammar = once(async () => { await words(); await start(); });
+  const start = async () => {
     const its = own ? m : plainly(worker(base, suffix, {}));
-    const loaded = Promise.resolve(its.grammar(data));
+    const loaded = Promise.resolve(its.grammar(...bytes));
     const one = { its, loaded, at_work: 0 };
     readers.push(one);
     try { return await loaded; } catch (e) { readers.splice(readers.indexOf(one), 1); throw e; }
   };
   const read = async parts => {
     let r = readers.reduce((a, b) => b.at_work < a.at_work ? b : a);
-    if (r.at_work && readers.length < most) { start(bytes).catch(() => {}); r = readers[readers.length - 1]; }
+    if (r.at_work && readers.length < most) { start().catch(() => {}); r = readers[readers.length - 1]; }
     r.at_work++;
     try {
       const fits = await r.loaded.then(() => true, () => false);  // no room for one more: the first reads it too
@@ -232,15 +231,16 @@ export async function loadMeaning(opts = {}) {
     sources: on(branch => m.sources(branch)),
     facts: on((branch, limit = 1000) => m.facts(branch, limit)),
     entities: on((branch, most = 20) => m.entities(branch, most)),
-    findings: on((branch, limit = 50) => m.findings(branch, limit)),
-    ask: on((branch, name, limit = 20) => m.ask(branch, name, limit)),
-    path: on((branch, a, b) => m.path(branch, a, b)),
-    impact: on((branch, name, hops = 2, limit = 50) => m.impact(branch, name, hops, limit)),
-    find: on((branch, subject, kind, object, limit = 50) => m.find_facts(branch, subject, kind, object, limit)),
-    space: on((branch, name = '', most = 200) => m.space_lines(branch, name, most)),
+    findings: asked((branch, limit = 50) => m.findings(branch, limit)),
+    ask: asked((branch, name, limit = 20) => m.ask(branch, name, limit)),
+    path: asked((branch, a, b) => m.path(branch, a, b)),
+    impact: asked((branch, name, hops = 2, limit = 50) => m.impact(branch, name, hops, limit)),
+    find: asked((branch, subject, kind, object, limit = 50) => m.find_facts(branch, subject, kind, object, limit)),
+    space: asked((branch, name = '', most = 200) => m.space_lines(branch, name, most)),
     branches: async () => [...new Set([...(await m.list_branches()).split('\n').filter(Boolean), ...saved])].sort(),
     merge: (branch, other) => inOrder(async () => {
       await ready(branch, other);
+      await words();
       const line = await m.merge_branch(branch, other);
       await keep(branch);
       return line;
