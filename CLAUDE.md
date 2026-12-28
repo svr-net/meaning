@@ -100,6 +100,11 @@
 - "Fix what's still misread", then "I do not want any hard coded rules written and specifically not out of conforma." (the rules of
   English that had been written by hand for the first were taken out again, unreleased, and no more are to be written; what becomes of
   those that releases up to 8.5.0 have is not settled)
+- "Create our own link-grammar from Oxford English grammar as basis" (settled as: it lives in Conforma, `grammar/`: definitions of the
+  closed classes, phrases and clauses written by the analysis of that book, which is under copyright and is not copied, and the words
+  of the open classes from WordNet, with what it says each verb takes. Meaning takes it from a released Conforma in place of the Link
+  Grammar project's dictionary, and what is written by hand here, the amendments, the phrase lists and the reader's rules of English,
+  goes group by group as the grammar does at least as well)
 
 The specification these add up to, as confirmed with the owner:
 
