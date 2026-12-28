@@ -38,10 +38,11 @@ check('a reading brought up to date as it goes gives the same program', (await m
       (await meaning.verify('folded')) + ' against ' + (await meaning.verify('unfolded')));
 // in sections: the same facts and answers as in one file, and the branch as one file and back
 const lines = async b => (await meaning.facts(b, 1e6)).split('\n').sort().join('\n');
-await meaning.put('one', long);
-has('sections: told what was written', await meaning.put('cut', long, { section: 100 }), ' sections of ');
+const regions = Buffer.from(Array.from({ length: 600 }, (_, i) => JSON.stringify({ text: `Region${i + 1} is part of Region${Math.floor((i + 1) / 7)}. Region${i + 1} exports wheat.` })).join('\n'));
+await meaning.put('one', regions, { rows: true });
+has('sections: told what was written', await meaning.put('cut', regions, { rows: true, section: 100 }), ' sections of ');
 check('sections: the same facts as in one file', (await lines('cut')) === (await lines('one')));
-for (const name of ['Marie Curie', 'mammal']) check('sections: ask ' + name + ' as of one file', (await meaning.ask('cut', name, 50)) === (await meaning.ask('one', name, 50)));
+for (const name of ['Region7', 'wheat']) check('sections: ask ' + name + ' as of one file', (await meaning.ask('cut', name, 50)) === (await meaning.ask('one', name, 50)));
 await meaning.importProgram('again', await meaning.exportProgram('cut'));
 check('sections: exported and imported', (await meaning.verify('again')) === (await meaning.verify('cut')));
 for (const b of ['progress', 'folded', 'unfolded', 'one', 'cut', 'again']) await meaning.deleteBranch(b);
