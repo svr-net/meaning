@@ -1237,3 +1237,30 @@ $ facts
 - Farmers need train
 - farmer train
 + company publish paper
+
+== turned-round-by-what-opens-it
+Never have the farmers sold such a harvest. Not only did the firm lose money, but it also lost customers. Only then did the pilot see the mountain. Did the captain see the island?
+$ facts
++ some farmer not sell some harvest
++ firm lose money
++ firm lose customer
+- money lose
++ pilot see mountain
+- captain
+
+== none-of-them-with-one-verb
+None of the farmers grows wheat.
+$ facts
++ farmer not grow wheat
+
+== not-on-that-after-a-comma
+The vans run on gas, not on oil.
+$ facts
++ van run on gas
++ van not run on oil
+
+== not-this-or-that
+The guests do not drink wine or eat meat.
+$ facts
++ guest not drink wine
++ guest not eat meat

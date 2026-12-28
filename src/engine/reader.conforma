@@ -1444,6 +1444,11 @@ def Sent.verb_told(t: Sent, i: Int, by: List<Int>) -> Int {
         return t.s.links[l].right;
       }
     }
+    for l in t.lefts[w] {
+      if (t.up[l] == "SI") {
+        return t.s.links[l].left;
+      }
+    }
     if (w != i && (t.can[w] & VERB) != 0) {
       return w;
     }
@@ -1463,6 +1468,9 @@ def Sent.rank(t: Sent, i: Int) -> Int {
     return match (list.any(t.lefts[i], fn(l: Int) => t.up[l] == "W")) { true => MAIN, false => CLAUSE, };
   }
   for l in t.lefts[i] {
+    if (t.up[l] == "SI" && t.is_turned(t.s.links[l].left)) {
+      return MAIN;
+    }
     if (t.up[l] == "O") {
       let v = t.s.links[l].left;
       return match (t.is_there(v)) { true => MAIN, false => match (t.verb(v) == W_HAVE) { true => CLAUSE, false => OBJECT, }, };
@@ -1819,6 +1827,10 @@ def Sent.denied(t: Sent, i: Int) -> Bool {
     if (u == "D" && is_not(split(t.whole_word(t.s.links[l].left), " ")[0])) {
       return true;
     }
+    // (the same with one verb for them all: "none of the farmers grows wheat")
+    if (u == "J" && list.any(t.lefts[t.s.links[l].left], fn(k: Int) => t.up[k] == "M" && is_not(lower(t.form(t.s.links[k].left))))) {
+      return true;
+    }
   }
   for l in t.rights[i] {
     let u = t.up[l];
@@ -2173,6 +2185,8 @@ def Sent.prep(t: Sent, xs: List<Int>, w: Int, p: Pred, deep: Int, inout out: Lis
   }
   var q = p.and_word(t.prep_words(w));
   q.via.append(w);
+  // "run on gas, not on oil"
+  q.neg = q.neg || list.any(t.lefts[w], fn(l: Int) => t.up[l] == "E" && lower(t.form(t.s.links[l].left)) == W_NOT);
   for l in t.rights[w] {
     let u = t.up[l];
     let y = t.s.links[l].right;
@@ -2652,6 +2666,17 @@ def Sent.is_supposed(t: Sent, v: Int) -> Bool {
   return false;
 }
 
+// Whether a verb stands before its subject because of what opens the sentence, and it tells and does not ask: "never have the farmers
+// seen such a harvest", "not only did the firm lose money".
+def Sent.is_turned(t: Sent, v: Int) -> Bool {
+  return list.any(t.lefts[v], fn(l: Int) => t.up[l] == "Q" && starts_with(t.sub[l], "wn"));
+}
+
+// Whether what opens it so denies it: "never", but not "not only".
+def Sent.is_turned_not(t: Sent, v: Int) -> Bool {
+  return list.any(t.lefts[v], fn(l: Int) => t.up[l] == "Q" && starts_with(t.sub[l], "wnd"));
+}
+
 // Whether a link is from a word that opens what is supposed or asked.
 def Sent.supposes(t: Sent, l: Int) -> Bool {
   return is_in(lower(t.form(t.s.links[l].left)), L_IF);
@@ -2944,6 +2969,12 @@ def Sent.found(t: Sent) -> List<Read> {
           for x in t.subjects(w) {
             t.args([x], t.there(x, p), 0, inout out);
           }
+        }
+      }
+      if (u == "SI" && !t.is_there(v) && t.is_turned(v)) {
+        let xs = t.subjects(w);
+        for p in t.preds(v, Pred([], ["S"], [], t.is_turned_not(v) || list.contains(t.all_denied(xs), true), false, []), 0) {
+          t.args(xs, p, 0, inout out);
         }
       }
       // "its price"
