@@ -6,6 +6,7 @@
 // but names, and a grammar holds templates alone; the words of the language, stems and first names, are in the words file, and all are kept
 // so that a source can be read again by the grammar that read it, and a question asked by the forms of its words.
 
+import "std:files";
 import "std:hash";
 import "std:text";
 import "grammar.conforma";
@@ -37,69 +38,22 @@ def branch_path(repo: String, branch: String) -> String {
   return repo + "/" + branch + ".meaning";
 }
 
+// The directory a file is in.
+def directory_of(path: String) -> String {
+  let parts = split(path, "/");
+  return match (len(parts) > 1) { true => join(slice(parts, 0, len(parts) - 1), "/"), false => ".", };
+}
+
 def Store.path(s: Store) -> String {
   return branch_path(s.repo, s.branch);
 }
 
-// A file read whole, a mebibyte at a time. Only program files are read so, as a question needs all of one.
-def read_all(path: String) -> Result<Bytes, String> with io {
-  let f = try open(path);
-  var out: Bytes = [];
-  while (true) {
-    let chunk = try read(f, 1 << 20);
-    if (len(chunk) == 0) {
-      break;
-    }
-    for b in chunk {
-      out.append(b);
-    }
-  }
-  try close(f);
-  return Ok(out);
-}
-
-// Bytes written to `path` whole: beside it, forced to the device, renamed over it.
-def write_all(path: String, data: Bytes) -> Result<Unit, String> with io {
-  let part = path + ".part";
-  let out = try create(part);
-  try write(out, data);
-  try sync(out);
-  try close(out);
-  return rename_file(part, path);
-}
-
-// What a store keeps beside its programs, and the ending of its files' names.
+// What a store keeps beside its programs, each once under its SHA-256: the grammars, and the words they go with.
 const A_GRAMMAR = ".grammar";
 const ITS_WORDS = ".words";
 
-// Where the store keeps the grammar, or the words, whose SHA-256 is `digest`.
-def kept_file(repo: String, digest: Bytes, what: String) -> String {
-  return repo + "/" + hex(digest) + what;
-}
-
-// These bytes, whose SHA-256 is `digest`, kept in the store: written when the store does not hold them yet.
-def keep_file(repo: String, data: Bytes, digest: Bytes, what: String) -> Result<Unit, String> with io {
-  if (!is_dir(repo)) {
-    try make_dir(repo);
-  }
-  let path = kept_file(repo, digest, what);
-  if (file_exists(path)) {
-    return Ok();
-  }
-  return write_all(path, data);
-}
-
-// What the store keeps under `digest`, checked against it.
-def stored(repo: String, digest: Bytes, what: String) -> Result<Bytes, String> with io {
-  let path = kept_file(repo, digest, what);
-  if (!file_exists(path)) {
-    return Err("the store holds no " + slice(what, 1, len(what)) + " " + hex(digest) + " (" + path + ")");
-  }
-  let data = try read_all(path);
-  if (sha256(data) != digest) {
-    return Err(path + ": its bytes are not those its name says: their SHA-256 is " + hex(sha256(data)));
-  }
-  return Ok(data);
+def shelf_of(repo: String, what: String) -> Shelf {
+  return Shelf(repo, what, false);
 }
 
 // A grammar's bytes, their SHA-256, and the words it goes with.
@@ -111,19 +65,23 @@ struct GrammarFile {
 
 // The grammar the store keeps under `digest`, with its words.
 def stored_grammar(repo: String, digest: Bytes) -> Result<GrammarFile, String> with io {
-  let data = try stored(repo, digest, A_GRAMMAR);
-  return Ok(GrammarFile(data, digest, try stored(repo, try words_named(data), ITS_WORDS)));
+  let grammars = shelf_of(repo, A_GRAMMAR);
+  if (!grammars.holds(digest)) {
+    return Err("the store holds no grammar " + hex(digest) + " (" + grammars.path(digest) + ")");
+  }
+  let data = try grammars.get(digest);
+  return Ok(GrammarFile(data, digest, try shelf_of(repo, ITS_WORDS).get(try words_named(data))));
 }
 
 // A grammar file outside the store, with the words file beside it: en.words beside en.grammar, the one it names.
 def grammar_at(path: String) -> Result<GrammarFile, String> with io {
-  let data = try read_all(path);
+  let data = try read_file(path);
   let named = try words_named(data);
   let beside = match (ends_with(path, A_GRAMMAR)) { true => slice(path, 0, len(path) - len(A_GRAMMAR)), false => path, } + ITS_WORDS;
   if (!file_exists(beside)) {
     return Err("no words at " + beside + ": " + path + " goes with the words file made with it");
   }
-  let words = try read_all(beside);
+  let words = try read_file(beside);
   if (sha256(words) != named) {
     return Err(beside + " holds other words than " + path + " goes with: their SHA-256 is " + hex(sha256(words)) + ", not " + hex(named));
   }
@@ -131,28 +89,9 @@ def grammar_at(path: String) -> Result<GrammarFile, String> with io {
 }
 
 def GrammarFile.keep(g: GrammarFile, repo: String) -> Result<Unit, String> with io {
-  try keep_file(repo, g.words, sha256(g.words), ITS_WORDS);
-  return keep_file(repo, g.data, g.digest, A_GRAMMAR);
-}
-
-// The grammars the store keeps: their SHA-256s, in the order of their names.
-def grammars(repo: String) -> Result<List<Bytes>, String> with io {
-  if (!is_dir(repo)) {
-    return Ok([]);
-  }
-  var out: List<Bytes> = [];
-  for n in try list_dir(repo) {
-    let b = bytes(n);
-    if (len(b) == 64 + 8 && text(slice(b, 64, len(b))) == ".grammar") {
-      match (from_hex(text(slice(b, 0, 64)))) {
-        Ok(d) => {
-          out.append(d);
-        }
-        Err(_) => {}
-      }
-    }
-  }
-  return Ok(out);
+  try shelf_of(repo, ITS_WORDS).put(g.words);
+  try shelf_of(repo, A_GRAMMAR).put(g.data);
+  return Ok();
 }
 
 def from_hex(s: String) -> Result<Bytes, String> {
@@ -205,7 +144,7 @@ def program_bytes(path: String) -> Result<Bytes, String> with io {
   if (!file_exists(path)) {
     return Err("no program at " + path + " yet: put a text or a file into its branch first");
   }
-  return read_all(path);
+  return read_file(path);
 }
 
 // A program file decoded, with the error naming the file.
@@ -226,17 +165,22 @@ def decode_at(data: Bytes, path: String) -> Result<Loaded, String> {
   }
 }
 
-// The branch's program put in `p` (the empty program when the branch has no file yet), decoded where the caller holds it;
-// what is given back is the digest a new version names as the one it replaces.
-def Store.load_into(s: Store, inout p: Program) -> Result<Bytes, String> with io {
+// What a branch holds when a source is read into it: the program its file holds goes to `p` (the empty program when it has no file
+// yet), decoded where the caller holds it.
+struct Opened {
+  previous: Bytes,           // the digest a new version names as the one it replaces
+  sections: List<Section>,
+}
+
+def Store.load_into(s: Store, inout p: Program) -> Result<Opened, String> with io {
   if (!file_exists(s.path())) {
     p = Program.empty();
-    return Ok(p.previous);
+    return Ok(Opened(p.previous, []));
   }
   let data = try program_bytes(s.path());
   match (decode_into(data, inout p)) {
     Ok(d) => {
-      return Ok(d.digest);
+      return Ok(Opened(d.digest, d.sections));
     }
     Err(e) => {
       return Err(s.path() + ": " + e);
@@ -244,19 +188,19 @@ def Store.load_into(s: Store, inout p: Program) -> Result<Bytes, String> with io
   }
 }
 
-// A new version of the branch: every fact of the program, after the version whose digest is `previous`, signed when the store
-// has a key, written whole; what is given back is the file. What the facts expand into is not written: a question expands the
-// part of it that it names (expand.conforma).
-def Store.commit(s: Store, inout p: Program, previous: Bytes) -> Result<Bytes, String> with io {
+// A new version of the branch: its sections and every fact of the program, after the version whose digest is `previous`, signed when
+// the store has a key, written whole; what is given back is the file. What the facts expand into is not written: a question expands
+// the part of it that it names (expand.conforma).
+def Store.commit(s: Store, inout p: Program, sections: List<Section>, previous: Bytes) -> Result<Bytes, String> with io {
   if (!is_dir(s.repo)) {
     try make_dir(s.repo);
   }
   p.previous = previous;
-  var file = sealed(encode_body(p));
+  var file = sealed(encode_body(p, sections));
   if (len(s.key) > 0) {
     file = signed(file, s.key);
   }
-  try write_all(s.path(), file);
+  try write_file(s.path(), file);
   return Ok(file);
 }
 

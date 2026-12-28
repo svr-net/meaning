@@ -127,11 +127,11 @@ Norway produces oil. Bolivia is a producer of lithium. The production of wheat b
 <section class="band b2" id="how"><div class="in">
 <h2>How it works</h2>
 <div class="steps">
-<div><b>Stream</b><p>A source is read 64 KiB at a time and cut into parts at sentence ends, read on every thread. The facts held in memory are capped, however long the source.</p></div>
+<div><b>Stream</b><p>A source is read 64 KiB at a time and cut into parts at sentence ends, read on every thread. Once memory holds 524,288 facts they are written as a section, a file of its own, and memory starts anew: a source can be of any length.</p></div>
 <div><b>Read</b><p>Conforma links the words of each sentence by its grammar of English: fixed definitions and templates, which the words of WordNet and first names fill from a file of their own. Nothing is learned from the text or counted in it. Of the cheapest linkages those with the shortest links hold, and a fact is what all of them say. A phrase that could belong to the verb or to the noun before it goes to the one it fits: "ate the cake with a fork" to the eating, "ate the cake with cherries" to the cake. Its kind is the links and base forms on the way between two names: "was born in" is <code>be born in</code>. What a list shares is said of each of it. "It", "they", "he" or "she" is read as the one name it can stand for, in its sentence or the one before; when two fit alike, as none. What is denied, only possible or said of only some is marked. Once a text says what a short form stands for, it stands for that to the text's end.</p></div>
 <div><b>Keep</b><p>A program holds names, the facts between them, and where each text that says one says it first: the source's SHA-1 and the byte offset of the sentence. A fact a text says again is the fact already held.</p></div>
-<div><b>Write</b><p>One file per branch in Conforma's binary format, with no limit on its size: it is as small as its facts make it.</p></div>
-<div><b>Ask</b><p>The first question puts the whole program in the space, where it stays. Names, kinds of link, suffixes, figures and dates are its entries, and every fact is an edge, found from any side. A program of more than 524,288 facts is asked part by part, with the same answers.</p></div>
+<div><b>Write</b><p>Files in Conforma's binary format, as small as their facts make them. A full section is never written again: reading more only adds files, however large a branch is.</p></div>
+<div><b>Ask</b><p>The first question puts the whole program in the space, where it stays. Names, kinds of link, suffixes, figures and dates are its entries, and every fact is an edge, found from any side. Of a branch in sections only the facts that name what is asked about are read, found through indexes by name; each section has an actor of its own, so all are asked at once.</p></div>
 <div><b>Math</b><p>Vectors, distances and fits are Conforma's fused kernels, run by the backend the host picks: this page takes <code>?math=gpu</code>, <code>shared</code> or <code>qpu</code>, the executable <code>CONFORMA_MATH</code>. The foot of the page names the level that ran.</p></div>
 </div>
 <div class="three">
@@ -140,27 +140,27 @@ Norway produces oil. Bolivia is a producer of lithium. The production of wheat b
 <div><h3>One thing said in many ways</h3>
 <p>"Bacteria cause cholera" and "cholera is caused by bacteria" say one thing: <code>ask</code> gives them on one line, and <code>findings</code> sets "cholera is not caused by bacteria" against them. All that one stem says lies in one sphere, nouns made of it too: <code>find ? is toxic</code> finds "lead is toxic to children" and "the toxicity of mercury", told apart by how the noun is made (<code>toxicity = toxic + -ity</code>). Nothing follows from a suffix.</p></div>
 <div id="file"><h3>The file</h3>
-<p>The store holds one <code>&lt;branch&gt;.meaning</code> per branch and each grammar that read a source, once, as <code>&lt;SHA-256&gt;.grammar</code>, with the words it goes with, <code>&lt;SHA-256&gt;.words</code>, so that the source can be read again the same way. A program file holds names and kinds of fact, never the text. It is written beside the old one and renamed over it, and each version names the digest of the one before.</p>
+<p>The store holds one <code>&lt;branch&gt;.meaning</code> per branch, the sections it names, each under its SHA-256, and each grammar that read a source, once, as <code>&lt;SHA-256&gt;.grammar</code>, with the words it goes with, <code>&lt;SHA-256&gt;.words</code>, so that the source can be read again the same way. A program file holds names and kinds of fact, never the text. It is written beside the old one and renamed over it, and each version names the digest of the one before.</p>
 <p class="sub">Each record has a CRC-32, and the columns are compressed with DEFLATE. A file that fails a check is refused whole.</p></div>
 </div>
 <h3>What the file holds, record by record</h3>
-<dl class="records"><div><dt><code>CFMEANING</code></dt><dd>the magic word and the format's number (6; formats 4 and 5 are still read)</dd></div><div><dt><code>H</code></dt><dd>the counts, the bytes read, the facts read and let go, the previous version's digest</dd></div><div><dt><code>S</code></dt><dd>each source: the SHA-1 of its text, its length, the SHA-256 of the grammar that read it, where the texts of a dataset start</dd></div><div><dt><code>N</code></dt><dd>the names in byte order, front-coded, each a kind or an individual</dd></div><div><dt><code>R</code></dt><dd>the kinds of fact, each once: the grammar's path and words</dd></div><div><dt><code>F</code></dt><dd>the facts as columns: kinds, subjects and objects, flags, source and offset, values and dates</dd></div><div><dt><code>E</code>, <code>K</code></dt><dd>the SHA-256 of every byte before it; in a signed version, the Ed25519 key and signature</dd></div></dl>
+<dl class="records"><div><dt><code>CFMEANING</code></dt><dd>the magic word and the format's number (7 with sections, else 6; formats 4 and 5 are still read)</dd></div><div><dt><code>H</code></dt><dd>the counts, the bytes read, the facts read and let go, the previous version's digest</dd></div><div><dt><code>S</code></dt><dd>each source: the SHA-1 of its text, its length, the SHA-256 of the grammar that read it, where the texts of a dataset start</dd></div><div><dt><code>N</code></dt><dd>the names in byte order, front-coded, each a kind or an individual</dd></div><div><dt><code>R</code></dt><dd>the kinds of fact, each once: the grammar's path and words</dd></div><div><dt><code>F</code></dt><dd>the facts as columns: kinds, subjects and objects, flags, source and offset, values and dates</dd></div><div><dt><code>P</code></dt><dd>of a branch in sections: the files that hold what was read before, by their SHA-256</dd></div><div><dt><code>E</code>, <code>K</code></dt><dd>the SHA-256 of every byte before it; in a signed version, the Ed25519 key and signature</dd></div></dl>
 </div></section>
 
 <section class="band" id="measured"><div class="in">
 <h2>Measured</h2>
 <div class="two">
 <div><h3>Time, memory and size</h3>
-<p>Release 9.0.0, the native build on 4 processors, on FineWeb-Edu (sample-10BT from its first document).</p>
-<div class="tw"><table><thead><tr><th>Text</th><th class="n">2,021,245 bytes</th><th class="n">10,700,241 bytes</th></tr></thead><tbody>
-<tr><td>Read and written in</td><td class="n">12 to 16 s</td><td class="n">68 s</td></tr>
-<tr><td>Peak memory</td><td class="n">378 to 405 MiB</td><td class="n">748 MiB</td></tr>
-<tr><td>Program file</td><td class="n">620,492 bytes</td><td class="n">3,083,142 bytes</td></tr>
-<tr><td>Of the text</td><td class="n">1/3.3</td><td class="n">1/3.5</td></tr>
-<tr><td>Facts</td><td class="n">53,515</td><td class="n">283,622</td></tr>
-<tr><td>Names</td><td class="n">30,848</td><td class="n">131,309</td></tr>
+<p>Release 10.0.0, the native build on 4 processors, on FineWeb-Edu (sample-10BT from its first document).</p>
+<div class="tw"><table><thead><tr><th>Text</th><th class="n">2.0 MB</th><th class="n">10.7 MB</th><th class="n">62.3 MB</th></tr></thead><tbody>
+<tr><td>Read and written in</td><td class="n">11 s</td><td class="n">63 s</td><td class="n">392 s</td></tr>
+<tr><td>Peak memory</td><td class="n">414 MiB</td><td class="n">726 MiB</td><td class="n">988 MiB</td></tr>
+<tr><td>Files, bytes</td><td class="n">620,492</td><td class="n">3,083,142</td><td class="n">17,752,221</td></tr>
+<tr><td>Of the text</td><td class="n">1/3.3</td><td class="n">1/3.5</td><td class="n">1/3.5</td></tr>
+<tr><td>Facts</td><td class="n">53,515</td><td class="n">283,622</td><td class="n">1,627,840</td></tr>
+<tr><td>Names</td><td class="n">30,848</td><td class="n">131,309</td><td class="n">712,758</td></tr>
 </tbody></table></div>
-<p class="sub">At these rates 50 GB would take three to five days; it has not been run. <code>meaning serve</code> puts the 10.7 MB program in the space in 3.2 s, holds it in 348 to 369 MiB, and answers in 0.3 to 16 ms, the first <code>findings</code> in 0.2 s; a command that answers one question takes 0.8 to 1.0 s. The executable is 4.6 MB; the grammar and its words, 1.8 MB, are kept once for all texts. This page reads with up to 5 threads and can be used meanwhile; one thread read 1,000,000 bytes in 21 to 23 s. It holds at most 1,048,576 facts.</p></div>
+<p class="sub">The 62.3 MB are in three sections and the last part, and a name is counted in each. At this rate 50 GB would take 3.6 days; it has not been run. <code>meaning serve</code> puts the 10.7 MB program in the space in 3 s, holds it in 362 MiB, and answers in 0.2 to 19 ms, the first <code>findings</code> in 0.2 to 0.3 s; a command that answers one question takes 0.8 to 1.0 s. Of the 62 MB in sections it answers in 0.05 to 1.3 s, holding at most 362 MiB. The executable is 5.1 MB; the grammar and its words, 1.8 MB, are kept once for all texts. This page reads with up to 5 threads and can be used meanwhile; one thread read 1,000,000 bytes in 21 s.</p></div>
 <div><h3>Quality</h3>
 <p>Every release passes a gate: three sets of FineWeb-Edu sentences annotated with the facts they state, 182 checks of what must and must not follow, and sentences written from known facts with 10,681 common nouns and verbs, of which 99% are read back.</p>
 <div class="tw"><table><thead><tr><th>Set</th><th class="n">Sentences</th><th class="n">Precision</th><th class="n">Recall</th></tr></thead><tbody>

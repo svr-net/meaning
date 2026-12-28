@@ -9,7 +9,11 @@
 #include <cstdio>
 #include <fstream>
 #include <iterator>
+#include <set>
+#include <sstream>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace {
 
@@ -50,8 +54,9 @@ bool read(std::size_t cut) {
 }
 
 /// A source put into a branch in pieces of `piece` bytes, its program brought up to date past each `fold` bytes read.
-std::string put(const std::string& branch, const std::string& text, std::size_t piece, bool rows = false, std::int64_t fold = 0) {
-  if (!reading_start(branch.data(), branch.size(), rows, fold)) return "error: " + error();
+std::string put(const std::string& branch, const std::string& text, std::size_t piece, bool rows = false, std::int64_t fold = 0,
+                std::int64_t section = 0) {
+  if (!reading_start(branch.data(), branch.size(), rows, section, fold)) return "error: " + error();
   for (std::size_t at = 0; at < text.size(); at += piece) {
     const std::string part = text.substr(at, piece);
     if (!read(reading_cut(bytes(part), part.size()))) return "error: " + error();
@@ -104,14 +109,14 @@ int main(int argc, char** argv) {
   const std::string rest = longer.substr(140000);
   check("the grammar of the parts is named", told(read_by(bytes(english), english.size(), bytes(words), words.size())) == load(english, words), error());
   has("with other words it is refused", told(read_by(bytes(english), english.size(), bytes(damaged), damaged.size())), "not the words");
-  check("a reading begins", reading_start("ahead", 5, false, 0), error());
+  check("a reading begins", reading_start("ahead", 5, false, 0, 0), error());
   const std::string first = told(reading_cut(bytes(half), half.size()));
   const std::string next = told(reading_cut(bytes(rest), rest.size()));
   const std::string last = told(reading_last());
   has("a reading does not end before its facts are added", told(reading_end()), "were not added");
-  check("a reading begins again", reading_start("ahead", 5, false, 0), error());
+  check("a reading begins again", reading_start("ahead", 5, false, 0, 0), error());
   has("nor before its text is cut to its end", told(reading_end()), "reading_last");
-  check("a reading begins once more", reading_start("ahead", 5, false, 0), error());
+  check("a reading begins once more", reading_start("ahead", 5, false, 0, 0), error());
   has("facts no part waits for are refused", (reading_add(bytes(first), first.size()), error()), "waits for these facts");
   (void)reading_cut(bytes(half), half.size());
   (void)reading_cut(bytes(rest), rest.size());
@@ -123,12 +128,44 @@ int main(int argc, char** argv) {
         reading_add(bytes(said_next), said_next.size()) && reading_add(bytes(said_last), said_last.size()), error());
   has("the reading ends", told(reading_end()), "sha1 ");
   check("the program is the same", told(verify("ahead", 5)) == told(verify("unfolded", 8)), told(verify("ahead", 5)));
+  // in sections: the same program however it is brought up to date, and the same facts as in one file
+  const auto lines = [&](const std::string& branch) {
+    std::istringstream in(told(facts(branch.data(), branch.size(), 1000000)));
+    std::multiset<std::string> out;
+    for (std::string line; std::getline(in, line);) out.insert(line);
+    return out;
+  };
+  std::string regions;
+  for (int i = 1; i <= 600; ++i) {
+    const std::string r = "Region" + std::to_string(i);
+    regions += "{\"text\": \"" + r + " is part of Region" + std::to_string(i / 7) + ". " + r + " exports wheat.\"}\n";
+  }
+  const std::string region = "Region7";
+  put("one", regions, 4096, true);
+  has("a text in sections", put("cut", regions, 4096, true, 0, 100), " sections of ");
+  put("cut-folded", regions, 4096, true, 1, 100);
+  check("sections: the same however the reading is brought up to date", told(verify("cut", 3)) == told(verify("cut-folded", 10)));
+  check("sections: the same facts as in one file", lines("cut") == lines("one") && lines("one").size() > 1000, std::to_string(lines("one").size()));
+  check("sections: the same answer", told(ask("cut", 3, region.data(), region.size(), 50)) == told(ask("one", 3, region.data(), region.size(), 50)),
+        told(ask("cut", 3, region.data(), region.size(), 50)));
+  std::istringstream names(told(stored_files("cut", 3)));
+  std::vector<std::pair<std::string, std::string>> files;
+  for (std::string name; std::getline(names, name);) files.emplace_back(name, told(stored_file(name.data(), name.size())));
+  check("sections: the files a page keeps, the branch's own the last", files.size() > 3 && files.back().first == "cut.meaning" &&
+        files.front().first.rfind("sections/", 0) == 0, std::to_string(files.size()));
+  const std::string cut = told(verify("cut", 3)), bundle = told(export_program("cut", 3));
+  check("sections: their branches deleted", delete_branch("cut", 3) && delete_branch("cut-folded", 10), error());
+  const std::string gone = told(stored_file(files.front().first.data(), files.front().first.size()));
+  has("sections: they go with the last branch that names them", gone, "error: ");
+  for (const auto& [name, data] : files) check(("put back " + name.substr(0, 11)).c_str(), put_back(name.data(), name.size(), bytes(data), data.size()), error());
+  check("sections: handed back as they were", told(verify("cut", 3)) == cut);
+  check("sections: in one file and out of it", restore("cut-again", 9, bytes(bundle), bundle.size()) && told(verify("cut-again", 9)) == cut, error());
   put("other", second, second.size());
   check("merge", told(merge_branch(m.data(), m.size(), "other", 5)).rfind("error", 0) != 0, error());
   has("branches", told(list_branches()), "other");
   const std::string file = told(export_program(m.data(), m.size()));
   check("a program is restored", restore("back", 4, bytes(file), file.size()), error());
-  check("a version is put back", put_back("back", 4, bytes(file), file.size()), error());
+  check("a version is put back", put_back("back.meaning", 12, bytes(file), file.size()), error());
   check("the same facts", told(facts("back", 4, 1000)) == told(facts(m.data(), m.size(), 1000)));
   std::string broken = file;
   broken[broken.size() / 2] = static_cast<char>(broken[broken.size() / 2] ^ 1);

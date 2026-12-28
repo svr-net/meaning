@@ -6,6 +6,7 @@
 // not depend on how a grammar reads a sentence.
 
 import "std:deflate" as deflate;
+import "std:files";
 import "std:hash";
 import "std:links";
 import "std:list";
@@ -20,6 +21,9 @@ import "../../src/engine/fixed.conforma";
 import "../../src/engine/query.conforma";
 import "../../src/engine/store.conforma";
 import "../../src/engine/held.conforma";
+import "../../src/engine/sections.conforma";
+import "../../src/engine/asking.conforma";
+import "../../src/engine/feeding.conforma";
 
 // Whether a file holds a record of `kind`.
 def has_record(file: Bytes, kind: String) -> Bool {
@@ -68,7 +72,7 @@ def is_a(s: String, o: String, at: Int) -> Read {
 }
 
 // What a name lies in, in a tree of a run, by name.
-def names_above(run: Run, p: Program, tree: Int, name: String) -> List<String> with actor_io {
+def names_above(run: Run, p: Program, tree: Int, name: String) -> List<String> with actor_io, approx_route {
   var out: List<String> = [];
   for k in run.tree(tree).above(p.id_of(Named(name, !(name == "Samaki")))) {
     out.append(p.names[k].name);
@@ -266,11 +270,11 @@ def check_texts() with io, actor_io, approx_route {
   let other = program_of([is_a("dog", "pet", 0), is_a("cat", "pet", 20)], "another source");
   m.merge(other);
   m.merge(other);
-  check("texts: a merge keeps each text's place, once", len(m.sources) == 2 && m.held() == 8 && len(m.places(m.gate_of("dog", "pet"))) == 3 &&
+  check("texts: a merge keeps each text's place, once", len(m.sources) == 2 && m.held() == 8 && len(m.places(m.fact_of("dog", "pet"))) == 3 &&
         contains(at_lines(m), "dog be pet 0"), str(at_lines(m)));
   // read again as a source already there: its places are those it has
   var again = p;
-  let dog_pet = p.gate_of("dog", "pet");
+  let dog_pet = p.fact_of("dog", "pet");
   let q = program_of_texts([[is_a("dog", "pet", 10)], [], [is_a("dog", "pet", 5)]], "texts");
   for g in keys(q.facts) {
     for w in q.places(g) {
@@ -279,14 +283,9 @@ def check_texts() with io, actor_io, approx_route {
   }
   again.text_starts(1, 1000);
   again.text_starts(1, 2000);
-  again.place_source(1, p.sources[0]);
+  again.place_source(1, p.sources[0], 0);
   check("texts: a source read again adds no place", placed_lines(again) == placed_lines(p) && len(again.sources) == 1 && again.starts == p.starts,
         str(at_lines(again)));
-  // the cap of facts in memory counts a fact as often as texts say it
-  let two = p.keeping(keys(p.facts), 2);
-  check("texts: the memory bound counts the places", two.held() == 2 && two.let_go == 4 && at_lines(two) == ["dog be pet 10", "dog be pet 2005"],
-        str(at_lines(two)) + " " + str(two.let_go) + " let go");
-
   // a name of two texts that both say what it is: the name as each uses it, and what follows by one text alone
   let c = compile_program(p);
   let dog = p.id_of(Named("dog", true));
@@ -326,7 +325,7 @@ def check_texts() with io, actor_io, approx_route {
   check("uses: one text's names are the names themselves", len(alone.nodes.uses) == 0, str(len(alone.nodes.uses)));
 }
 
-def Program.gate_of(p: Program, s: String, o: String) -> Gate {
+def Program.fact_of(p: Program, s: String, o: String) -> Gate {
   return Gate(p.id_of(Named(s, true)), kind_of(p, "S O", "be"), Ent(p.id_of(Named(o, true))), false, false);
 }
 
@@ -353,9 +352,9 @@ def kind_of(p: Program, path: String, words: String) -> Int {
 }
 
 // A program's findings, worked out from it as it is.
-def findings_in(p: Program, limit: Int) -> String with actor_io {
-  let c = compile_program(p);
-  return findings_text(p, c, findings_of(p, c), limit);
+def findings_in(p: Program, limit: Int) -> String with actor_io, approx_route {
+  let told = p.answer(compile_program(p), Against(limit));
+  return unwrap_or(told, "error");
 }
 
 // The edge that says a fact of a program put in the space.
@@ -448,7 +447,7 @@ def check_paths() with actor_io, approx_route {
 }
 
 // The entries of the space that have a tag.
-def entries_tagged(tag: String) -> List<String> with actor_io {
+def entries_tagged(tag: String) -> List<String> with actor_io, approx_route {
   var out: List<String> = [];
   for h in exact_where(Meaning, axis(0, -1.0), 1000, tag) {
     out.append(h.name);
@@ -478,16 +477,16 @@ def check_stems(g: Grammared) -> Result<Unit, String> with actor_io, approx_rout
   check("made of an adjective or a noun: that places nothing", len(names_above(run_sorts, sorts, 1, "leadership")) == 0 &&
         len(names_above(run_sorts, sorts, 1, "colonist")) == 0, "");
   renew(Meaning);
-  let steps = try ask_text(sorts, of_sorts, "leadership", 20);
+  let steps = try sorts.answer(of_sorts, About("leadership", 20));
   check("ask: what a word is made of, step by step, and what is made of it", contains_text(steps, "\n  made of    leader + -ship, leader = lead + -er\n") &&
-        contains_text(try ask_text(sorts, of_sorts, "leader", 20), "\n  makes      leadership\n"), steps);
-  let toxic = try found_text(sorts, of_sorts, "?", "is", "toxic", 20);
+        contains_text(try sorts.answer(of_sorts, About("leader", 20)), "\n  makes      leadership\n"), steps);
+  let toxic = try sorts.answer(of_sorts, Saying("?", "is", "toxic", 20));
   check("find: what is so, by the noun made of the adjective", starts_with(toxic, "  by a noun made of it\n    toxicity of mercury\t") &&
-        contains_text(try found_text(sorts, of_sorts, "metal", "is", "toxic", 20), "\ttoxicity = toxic + -ity\tmercury be metal\n"), toxic);
+        contains_text(try sorts.answer(of_sorts, Saying("metal", "is", "toxic", 20)), "\ttoxicity = toxic + -ity\tmercury be metal\n"), toxic);
   check("find: a measure does not say a thing is so, nor \"of\" that what one is aware of is aware",
-        try found_text(sorts, of_sorts, "?", "is", "long", 20) == "nothing says so\n" &&
-        try found_text(sorts, of_sorts, "patient", "is", "aware", 20) == "nothing says so\n" &&
-        !is_ok(found_text(sorts, of_sorts, "?", "is", "green", 20)), "");
+        try sorts.answer(of_sorts, Saying("?", "is", "long", 20)) == "nothing says so\n" &&
+        try sorts.answer(of_sorts, Saying("patient", "is", "aware", 20)) == "nothing says so\n" &&
+        !is_ok(sorts.answer(of_sorts, Saying("?", "is", "green", 20))), "");
   check_both_ways("adjectives and nouns", sorts, ["leadership", "leader", "toxicity", "mercury", "metal", "patient", "colonist"],
                   [["?", "is", "toxic"], ["metal", "is", "toxic"], ["?", "is", "long"], ["?", "is", "green"], ["?", "of", "?"], ["toxicity", "of", "?"]]);
   try check_one_stem(g);
@@ -495,7 +494,7 @@ def check_stems(g: Grammared) -> Result<Unit, String> with actor_io, approx_rout
 }
 
 // All that is said by one stem, by the verb or the adjective itself or by a noun made of it, in one sphere and found by one lookup.
-def check_one_stem(g: Grammared) -> Result<Unit, String> with actor_io {
+def check_one_stem(g: Grammared) -> Result<Unit, String> with actor_io, approx_route {
   let text = "Brazil produces oil. Oil is produced by Norway. Bolivia is a producer of oil. The production of oil is high. The production by farmers is low. Norway is a country. Cobalt is toxic to children. The toxicity of mercury is known. Mercury is a metal. Zinc is more toxic than tin. Peru does not produce oil. Peru is a producer of oil.";
   let p = program_of(try read_facts(g, text), text);
   let c = compile_program(p);
@@ -538,16 +537,16 @@ def check_one_stem(g: Grammared) -> Result<Unit, String> with actor_io {
   check("one stem: \"be toxic to\" and \"toxicity of\" lie in the sphere of \"toxic\", \"be more toxic than\" does not", stems == ["be toxic to", "of"] &&
         meets(Meaning, "a toxic", "inside") == [LINKS], str(stems));
   renew(Meaning);
-  let toxic = try found_text(p, c, "?", "is", "toxic", 20);
+  let toxic = try p.answer(c, Saying("?", "is", "toxic", 20));
   check("find: what is so, in the adjective's words and by its noun", starts_with(toxic, "  stated\n    cobalt be toxic to child\t") &&
         contains_text(toxic, "\n  by a noun made of it\n    toxicity of mercury\t") && !contains_text(toxic, "tin") &&
-        try found_text(p, c, "?", "is toxic", "?", 20) == toxic, toxic);
-  let oil = try found_text(p, c, "?", "produces", "oil", 20);
+        try p.answer(c, Saying("?", "is toxic", "?", 20)) == toxic, toxic);
+  let oil = try p.answer(c, Saying("?", "produces", "oil", 20));
   check("find: \"is a producer of\" says who produces", contains_text(oil, "\n    Bolivia be producer of oil\t") &&
         contains_text(oil, "\tproducer = produce + -er\n") && contains_text(oil, "  denied\n    Peru not produce oil\t"), oil);
-  let by_whom = try found_text(p, c, "production", "by", "?", 20);
-  let any_way = try found_text(p, c, "production", "?", "?", 20);
-  let family = try ask_text(p, c, "production", 20);
+  let by_whom = try p.answer(c, Saying("production", "by", "?", 20));
+  let any_way = try p.answer(c, Saying("production", "?", "?", 20));
+  let family = try p.answer(c, About("production", 20));
   check("ask: the other words made of the same stem", contains_text(family, "\n  made of    produce + -ion\n  family     producer\n"), family);
   check("find: what a noun says is found by its own words too", starts_with(by_whom, "  stated\n    production by farmer\t") &&
         contains_text(any_way, "    production by farmer\t") && contains_text(any_way, "    production of oil\t") &&
@@ -557,7 +556,7 @@ def check_one_stem(g: Grammared) -> Result<Unit, String> with actor_io {
 }
 
 // What is said of only some of a kind says nothing of the kind.
-def check_some(g: Grammared) -> Result<Unit, String> with actor_io {
+def check_some(g: Grammared) -> Result<Unit, String> with actor_io, approx_route {
   let few = try read_lines(g, "Some cats and dogs eat fish. Not all birds eat fish. People who have diabetes need insulin. Most of the students passed the exam. " +
                               "A number of cows eat grass. In Finland there are many lakes. The town was built by some monks.");
   check("reader: what a verb says of some is marked so, each of a list too", contains(few, "cat | D S O | eat | fish") &&
@@ -578,9 +577,9 @@ def check_some(g: Grammared) -> Result<Unit, String> with actor_io {
   let against = findings_in(told, 20);
   check("findings: what some do or is not done to some opposes nothing", contains_text(against, "contradiction\tdog eat grass\t") &&
         !contains_text(against, "cat") && !contains_text(against, "meat") && !contains_text(against, "sample") && !contains_text(against, "pet"), against);
-  let cat = try ask_text(told, compile_program(told), "cat", 20);
+  let cat = try told.answer(compile_program(told), About("cat", 20));
   check("ask: some is told as some, on a line of its own", contains_text(cat, "    some cat eat fish\t") && contains_text(cat, "\n    cat not eat fish\t"), cat);
-  let eats = try found_text(told, compile_program(told), "?", "eats", "fish", 20);
+  let eats = try told.answer(compile_program(told), Saying("?", "eats", "fish", 20));
   check("find: some that do are found by what they do", contains_text(eats, "  stated\n    some cat eat fish\t") && contains_text(eats, "  denied\n    cat not eat fish\t"), eats);
   let ran = expand(told, compile_program(told));
   let by_some = keep(entries_tagged("D"), fn(e: String) => has(ran.wordings, e));
@@ -592,7 +591,7 @@ def check_some(g: Grammared) -> Result<Unit, String> with actor_io {
 }
 
 // What a list shares is said of each of it, and a pronoun is read as the one name it can stand for.
-def check_lists_and_pronouns(g: Grammared) -> Result<Unit, String> with actor_io {
+def check_lists_and_pronouns(g: Grammared) -> Result<Unit, String> with actor_io, approx_route {
   let did = try read_lines(g, "The kidneys filter blood, remove waste and control pressure.");
   check("reader: each of a list of verbs has the subject and its own object", contains(did, "kidney | D S O | filter | blood") &&
         contains(did, "kidney | D S O | remove | waste") && contains(did, "kidney | D S O | control | pressure") && len(did) == 3, str(did));
@@ -698,30 +697,30 @@ def check_forms() {
 }
 
 // find: the facts that say a doing between two ends.
-def check_find(voices: Program) -> Result<Unit, String> with actor_io {
-  let who = try found_text(voices, compile_program(voices), "?", "causes", "infection", 20);
+def check_find(voices: Program) -> Result<Unit, String> with actor_io, approx_route {
+  let who = try voices.answer(compile_program(voices), Saying("?", "causes", "infection", 20));
   check("find: who does it, in whatever words the text says it, and what it denies",
         who == "  stated\n    bacteria cause infection\t" + voices.where_str(Where(0, 0)) + "\tinfection be caused by bacteria\t" +
                voices.where_str(Where(0, 40)) + "\n    wound cause infection\t" + voices.where_str(Where(0, 160)) +
                "\n  denied\n    infection not be caused by wound\t" + voices.where_str(Where(0, 120)) + "\n", who);
-  check("find: asked from either side", try found_text(voices, compile_program(voices), "infection", "is caused by", "?", 20) == who &&
-        try found_text(voices, compile_program(voices), "infection", "caused by", "", 20) == who, "");
-  let between = try found_text(voices, compile_program(voices), "earthquake", "?", "town", 20);
+  check("find: asked from either side", try voices.answer(compile_program(voices), Saying("infection", "is caused by", "?", 20)) == who &&
+        try voices.answer(compile_program(voices), Saying("infection", "caused by", "", 20)) == who, "");
+  let between = try voices.answer(compile_program(voices), Saying("earthquake", "?", "town", 20));
   check("find: what one thing does to another", between == "  stated\n    earthquake destroy town\t" + voices.where_str(Where(0, 240)) + "\n", between);
-  check("find: nothing says so", try found_text(voices, compile_program(voices), "town", "causes", "?", 20) == "nothing says so\n" &&
-        is_err(found_text(voices, compile_program(voices), "Atlantis", "causes", "?", 20)) && is_err(found_text(voices, compile_program(voices), "?", "?", "?", 20)), "");
+  check("find: nothing says so", try voices.answer(compile_program(voices), Saying("town", "causes", "?", 20)) == "nothing says so\n" &&
+        is_err(voices.answer(compile_program(voices), Saying("Atlantis", "causes", "?", 20))) && is_err(voices.answer(compile_program(voices), Saying("?", "?", "?", 20))), "");
   // what is said of what lies in a name follows of the name, with the way
   let kinds = program_of([is_a("cholera", "disease", 0), is_a("coli", "bacteria", 20), said("coli", "S O", "cause", "cholera", 40),
                           dated("Marie Curie", 1867, 11, 7, 60), dated("Isaac Newton", 1642, 0, 0, 80), figure("Paris", "have population", 2100000.0, 100),
                           figure("Rome", "have population", 2800000.0, 120)], "kinds");
-  let far = try found_text(kinds, compile_program(kinds), "bacteria", "cause", "disease", 20);
+  let far = try kinds.answer(compile_program(kinds), Saying("bacteria", "cause", "disease", 20));
   check("find: what is said of what lies in both ends follows, with the way", far == "  follows\n    coli cause cholera\t" +
         kinds.where_str(Where(0, 40)) + "\tcoli be bacteria\tcholera be disease\n", far);
-  let century = try found_text(kinds, compile_program(kinds), "?", "born in", "1800..1900", 20);
+  let century = try kinds.answer(compile_program(kinds), Saying("?", "born in", "1800..1900", 20));
   check("find: a stretch of years", contains_text(century, "Marie Curie be born in 1867-11-07") && !contains_text(century, "Newton"), century);
-  let year = try found_text(kinds, compile_program(kinds), "?", "?", "1642", 20);
+  let year = try kinds.answer(compile_program(kinds), Saying("?", "?", "1642", 20));
   check("find: one year", contains_text(year, "Isaac Newton be born in 1642") && !contains_text(year, "Curie"), year);
-  let large = try found_text(kinds, compile_program(kinds), "?", "has population", "2500000..3000000", 20);
+  let large = try kinds.answer(compile_program(kinds), Saying("?", "has population", "2500000..3000000", 20));
   check("find: a stretch of figures", contains_text(large, "Rome have population 2800000") && !contains_text(large, "Paris"), large);
   // figures and dates by size along their arcs, any two of them apart
   var last = -1.0;
@@ -737,7 +736,7 @@ def check_find(voices: Program) -> Result<Unit, String> with actor_io {
 }
 
 // One doing, whichever way it is said (program.conforma, Kind.doing), and what the questions make of it.
-def check_doings() -> Result<Unit, String> with actor_io {
+def check_doings() -> Result<Unit, String> with actor_io, approx_route {
   let doing_of = fn(path: String, words: String) => Kind(path, words).doing();
   check("doing: a passive with by is its verb, turned round", doing_of("S P MV J", "be caused by").words == doing_of("S O", "cause").words &&
         doing_of("S P MV J", "be caused by").turned && !doing_of("S O", "cause").turned, doing_of("S P MV J", "be caused by").words);
@@ -761,13 +760,13 @@ def check_doings() -> Result<Unit, String> with actor_io {
                            said("bacteria", "S O", "cause", "infection", 80), denied(said("infection", "S P MV J", "be caused by", "wound", 120)),
                            said("wound", "S I O", "cause", "infection", 160), said("horse", "S P MV J", "be killed by", "earthquake", 200),
                            said("earthquake", "S O", "destroy", "town", 240), said("earthquake", "S MV J", "occur in", "May", 280)], "voices");
-  let both = try ask_text(voices, compile_program(voices), "bacteria", 20);
+  let both = try voices.answer(compile_program(voices), About("bacteria", 20));
   check("ask: one doing is one line, with each wording and where it is", contains_text(both,
         "    bacteria cause infection\t" + voices.where_str(Where(0, 0)) + "\tinfection be caused by bacteria\t" + voices.where_str(Where(0, 40)) + "\n"), both);
   let against = findings_in(voices, 20);
   check("findings: stated one way and denied the other", contains_text(against, "contradiction\twound cause infection\t") &&
         contains_text(against, "\tinfection not be caused by wound\t"), against);
-  let struck = try impact_text(voices, compile_program(voices), "earthquake", 1, 20);
+  let struck = try voices.answer(compile_program(voices), From("earthquake", 1, 20));
   // the kinds of link in the space: a stem a sphere, a doing of several wordings one in it, a wording a point tagged with its links
   let ran = expand(voices, compile_program(voices));
   let cause = doing_of("S O", "cause").stem;
@@ -803,6 +802,272 @@ def check_doings() -> Result<Unit, String> with actor_io {
   check("impact: what a thing does something to, said either way", contains_text(struck, "1\thorse\thorse be killed by earthquake\n") &&
         contains_text(struck, "1\ttown\tearthquake destroy town\n") && !contains_text(struck, "May"), struck);
   return Ok();
+}
+
+// ---------------------------------------------------------------- sections
+
+// A datasets-server answer of `n` rows, each a text of its own about a town.
+def towns(n: Int) -> String {
+  var rows: List<String> = [];
+  for i in 0 .. n {
+    rows.append("{\"row\":{\"text\":\"The town of Town" + str(i) + " is located in Region" + str(i % 7) + ". Farmer" + str(i % 11) +
+                " founded Town" + str(i) + ". A kind" + str(i % 23) + " is a kind" + str(i % 5) + ". Mercury causes damage" + str(i % 3) + ".\"}}");
+  }
+  return "{\"rows\":[" + join(rows, ",") + "]}";
+}
+
+// The sections of a source and the program that is left, as one again.
+def as_one(p: Program, full: List<Full>) -> Program {
+  var out = Program.empty();
+  for f in full {
+    var one = f.program;
+    if (f.open) {
+      one.sources[len(one.sources) - 1] = p.sources[0];
+    }
+    out.merge(one);
+  }
+  out.merge(p);
+  return out;
+}
+
+// Where a source is cut into sections, and that nothing is lost by it.
+def check_cuts(g: Grammared, long_text: String, o: Options) -> Result<Unit, String> with io {
+  check("sections: a program holds as many facts as the space holds whole", o.section == WHOLE && WHOLE == 524288, str(o.section));
+  var cut = o;
+  cut.section = 300;
+  // a text longer than two sections is cut between two of its sentences
+  let whole = try read_text(g, long_text, o);
+  var p = Program.empty();
+  var full: List<Full> = [];
+  let src = try read_pieces(inout p, inout full, g, bytes(long_text), 5000, cut);
+  let sizes = collect(full, fn(f: Full) => f.program.held());
+  check("sections: a long text is cut once it says twice as many facts as a section holds", len(full) > 5 &&
+        all(sizes, fn(n: Int) => n >= 600 && n < 610) && all(full, fn(f: Full) => f.open), str(sizes));
+  check("sections: together they say what the text says", placed_lines(as_one(p, full)) == placed_lines(whole) &&
+        fold(full, p.text_bytes, fn(sum: Int, f: Full) => sum + f.program.text_bytes) == len(long_text), "");
+  // several texts are cut where one of them starts
+  let some = bytes(towns(400));
+  var rows = cut;
+  rows.rows = true;
+  var uncut = rows;
+  uncut.section = SECTION;
+  var one = Program.empty();
+  var none: List<Full> = [];
+  let same = try read_pieces(inout one, inout none, g, some, 1 << 30, uncut);
+  var q = Program.empty();
+  var parts: List<Full> = [];
+  let again = try read_pieces(inout q, inout parts, g, some, 1000, rows);
+  let starts = one.starts[0];
+  check("sections: texts are cut where one starts, once they say as many facts as a section holds", len(none) == 0 && len(parts) > 3 &&
+        all(parts, fn(f: Full) => f.program.held() >= 300 && f.program.held() < 320 &&
+            all(f.program.starts[0], fn(at: Int) => contains(starts, at))), str(collect(parts, fn(f: Full) => f.program.held())));
+  check("sections: a text of its own is in one of them alone", fold(parts, len(q.starts[0]), fn(sum: Int, f: Full) => sum + len(f.program.starts[0])) >= len(starts) &&
+        placed_lines(as_one(q, parts)) == placed_lines(one), str(len(starts)));
+  var alone = rows;
+  alone.batch = 1;
+  alone.max_segment = 2000;
+  var r = Program.empty();
+  var others: List<Full> = [];
+  let third = try read_pieces(inout r, inout others, g, some, 1 << 30, alone);
+  check("sections: where they are cut does not depend on how parts are read together", len(others) == len(parts) &&
+        all(range(0, len(parts)), fn(i: Int) => placed_lines(others[i].program) == placed_lines(parts[i].program)), str(len(others)));
+  return Ok();
+}
+
+// Sources put into a branch as the executable does it (feeding.conforma): the line it wrote.
+def put_into(s: Store, g: Grammared, paths: List<String>, o: Options) -> Result<String, String> with io, actor_io {
+  let last = try await Keeper("main") ? Open(s);
+  let _ = await Keeper("main") ? Start(o);
+  let _ = await Reader("main") ? Take(g);
+  for path in paths {
+    let _ = try read_path(path, o);
+  }
+  return await Reader("main") ? Finish();
+}
+
+// One text, longer than its sections, that says step by step and far apart what each of its kinds is: kind9 is kind4, kind4 kind2, ...
+def scattered(count: Int) -> String {
+  var out: List<String> = [];
+  for i in 0 .. count {
+    let k = i * 77 % count;
+    out.append("A kind" + str(k + 1) + " is a kind" + str((k + 1) / 2) + ". Kind" + str(k + 1) + "s cause damage" + str(k % 7) + ".");
+  }
+  return join(out, "\n");
+}
+
+// A text cut in two or more is still one text: what it says in one part and in another gives what follows from both.
+def check_long(g: Grammared, o: Options) -> Result<Unit, String> with io, actor_io, approx_route {
+  let dir = "engine_test_long";
+  try make_dir(dir);
+  try write_file(dir + "/text", bytes(scattered(200)));
+  let first = try put_into(Store(dir, "whole", []), g, [dir + "/text"], o);
+  var cut = o;
+  cut.section = 20;
+  let second = try put_into(Store(dir, "parts", []), g, [dir + "/text"], cut);
+  let w = (try load_file(dir + "/whole.meaning")).program;
+  let f = try files_at(dir + "/parts.meaning");
+  let one = try f.program(2);
+  check("a cut text: it lies in several files", f.count() > 8 && one.starts == [[]], str(f.count()) + " " + second);
+  let compiled = compile_program(w);
+  let last = compile_program(one);
+  check("a cut text: of the questions it is asked of, a part alone says less", is_ok(w.answer(compiled, About("kind200", 50))) &&
+        w.answer(compiled, About("kind200", 50)) != one.answer(last, About("kind200", 50)), "");
+  for q in [About("kind200", 50), About("kind77", 50), About("kind1", 50), Drawing("kind200", 50), Drawing("kind3", 50), Saying("?", "causes", "damage3", 100),
+            Saying("kind3", "causes", "?", 100), From("kind3", 2, 100), From("kind50", 1, 50), Between("kind200", "kind1"),
+            Between("kind198", "kind130")] {
+    let a = w.answer(compiled, q);
+    let b = f.answer(q);
+    check("a cut text: answered as one file answers: " + str(q), is_ok(a) && a == b, str(a) + "\n" + str(b));
+  }
+  try clear_dir(dir);
+  return Ok();
+}
+
+// A branch in more than INDEXED sections against the same sources in one file: what it holds, what it answers, and what can go wrong.
+def check_sections(g: Grammared, o: Options) -> Result<Unit, String> with io, actor_io, approx_route {
+  let dir = "engine_test_sections";
+  try make_dir(dir);
+  try write_file(dir + "/towns", bytes(towns(400)));
+  try write_file(dir + "/world", bytes("{\"rows\":[{\"row\":{\"text\":\"" + WORLD + "\"}},{\"row\":{\"text\":\"Poodles like rivers.\"}},{\"row\":{\"text\":\"A ferry is a small river barge.\"}}]}"));
+  try write_file(dir + "/barges", bytes("{\"rows\":[{\"row\":{\"text\":\"A river barge carries coal.\"}}]}"));
+  let paths = [dir + "/barges", dir + "/towns", dir + "/world"];
+  var rows = o;
+  rows.rows = true;
+  let whole = Store(dir, "whole", []);
+  let first = try put_into(whole, g, paths, rows);
+  var cut = rows;
+  cut.section = 60;
+  let parts = Store(dir, "parts", []);
+  let second = try put_into(parts, g, paths, cut);
+  let w = (try load_file(whole.path())).program;
+  let f = try files_at(parts.path());
+  let own = try load_file(parts.path());
+  let all_of = with_sections(own.program, own.sections, 0);
+  check("sections: a branch names its sections, sixteen of them by an index", f.count() > 20 && len(own.sections) < f.count() - 1 &&
+        own.sections[0].over == INDEXED, second);
+  check("sections: what it holds is counted in all of them", all_of.text_bytes == w.text_bytes && all_of.sources >= 2 &&
+        all_of.read == w.read && contains_text(second, str(f.count() - 1) + " sections"), second);
+  let listed = try open_index(section_path(dir, own.sections[0]));
+  let as_listed = section_of(try listed.records(3, 1));
+  check("sections: an index says of each section what a branch says of it", as_listed == try nth_section(dir, own.sections, 3) &&
+        placed_lines(try sure_section(dir, as_listed)) == placed_lines(try f.program(3)), str(as_listed));
+  // the questions, asked of both
+  let compiled = compile_program(w);
+  let questions = [About("Town5", 50), About("Region3", 50), About("kind3", 50), About("Farmer4", 50), About("Marie Curie", 50), About("mammal", 50),
+                   About("Mercury", 500), Saying("?", "located in", "Region3", 100), Saying("Farmer4", "founded", "?", 100), Saying("kind7", "is", "?", 50),
+                   Saying("?", "is", "mammal", 50), Saying("Marie Curie", "?", "?", 50), Between("Town1", "Farmer1"), Between("Marie Curie", "Warsaw"),
+                   Between("poodle", "mammal"), From("Region3", 2, 400), From("France", 2, 50), From("mammal", 3, 50), Drawing("poodle", 50), Saying("mammal", "likes", "?", 50), From("mammal", 1, 50),
+                   About("ferry", 50)];
+  for q in questions {
+    let a = w.answer(compiled, q);
+    let b = f.answer(q);
+    check("sections: answered as one file answers: " + str(q), is_ok(a) && a == b, str(b));
+  }
+  // every section has an actor, which holds it unpacked from one question to the next, until it is let go
+  let one = About("Region3", 50);
+  let before = f.answer(one);
+  let newest = SectionFile(section_path(dir, try nth_section(dir, f.sections, f.count() - 2)));
+  let holds = await OpenFiles("main") ? Size();
+  check("sections: a file that was asked is held, and counted", state_of(newest) == "active" && holds > 0, state_of(newest) + " " + str(holds));
+  let _ = await OpenFiles("main") ? Forget();
+  check("sections: once they are let go none is", state_of(newest) != "active" && (await OpenFiles("main") ? Size()) == 0, state_of(newest));
+  check("sections: and the answer is the same", is_ok(before) && f.answer(one) == before, str(before));
+  // where there is no room for all of them, those that answered longest ago go, and one is counted once however often it answers
+  let _ = await OpenFiles("main") ? Forget();
+  var active = 0;
+  for i in 0 .. f.count() - 1 {
+    let path = section_path(dir, try nth_section(dir, f.sections, i));
+    for turn in 0 .. 2 {
+      let _ = try await SectionFile(path) ? About(["Region3"], 0, []);
+      OpenFiles("main") ! Holds(path, ROOM / 3);   // as if each were a third of the room
+    }
+  }
+  let full = await OpenFiles("main") ? Size();
+  for i in 0 .. f.count() - 1 {
+    active += int(is_active(SectionFile(section_path(dir, try nth_section(dir, f.sections, i)))));
+  }
+  check("sections: no more of them are held than there is room for", full <= ROOM && active == 3 && is_active(newest), str(active) + " " + str(full));
+  check("sections: and one let go answers when it is asked again", f.answer(one) == before, "");
+  check("sections: what one text says of what another says lies in a name is found", contains_text(try f.answer(Saying("mammal", "likes", "?", 50)), "poodle like river"),
+        try f.answer(Saying("mammal", "likes", "?", 50)));
+  check("sections: and that a name is the name of a kind in another", contains_text(try f.answer(About("ferry", 50)), "small river barge, river barge"),
+        try f.answer(About("ferry", 50)));
+  check("sections: a name no file holds is an error", is_err(f.answer(About("Atlantis", 5))) && is_err(f.answer(Between("Atlantis", "Paris"))), "");
+  let any = try f.answer(Saying("?", "causes", "?", 5));
+  check("sections: a question that names nothing is asked file by file", contains_text(any, "ercury cause damage") && contains_text(any, "each by itself"), any);
+  let held = try await Held("main") ? Answer(parts.path(), About("mammal", 50));
+  check("sections: a branch of them is held for questions", held == try w.answer(compiled, About("mammal", 50)) && size(Meaning) == 0, held);
+  forget_held();
+  // (a fact is counted in each section that says it)
+  check("sections: names are counted in all files", contains_text(counts_text(w.most_named(1)), "\ttown\tkind\n") &&
+        contains_text(try f.entities(3), "\ttown\tkind\n"), try f.entities(3));
+  check("sections: the grammar of the last source is found where it is", try last_grammar(dir, [], own.sections) == try last_grammar(dir, w.sources, []), "");
+  // the same sources read again, and into a branch that holds one of them
+  let third = try put_into(parts, g, paths, cut);
+  let after = try load_file(parts.path());
+  check("sections: a source read again adds nothing", after.sections == own.sections && placed_lines(after.program) == placed_lines(own.program) &&
+        after.program.sources == own.program.sources && after.program.text_bytes == own.program.text_bytes, third);
+  let other = Store(dir, "other", []);
+  let fourth = try put_into(other, g, [paths[2]], cut);
+  let joined_with = try merged_into(other, after);
+  let o2 = try files_at(other.path());
+  let o3 = try load_file(other.path());
+  check("sections: a branch takes another's sections as they are", o2.sections == own.sections, joined_with);
+  check("sections: and of its own file what it has not", len(o3.program.sources) == len(own.program.sources) &&
+        o3.program.text_bytes == own.program.text_bytes && o3.program.held() == own.program.held(),
+        str(len(o3.program.sources)) + " " + str(len(own.program.sources)) + " " + str(o3.program.text_bytes) + " " + str(own.program.text_bytes));
+  check("sections: and answers as it does", try o2.answer(About("Region3", 50)) == try f.answer(About("Region3", 50)), try o2.answer(About("Region3", 50)));
+  let back = try merged_into(parts, try load_file(other.path()));
+  check("sections: a merge of what is there adds nothing", (try load_file(parts.path())).sections == own.sections, back);
+  // one file of all of them, and back
+  let to = try create(dir + "/bundle");
+  try bundle_to(to, dir, f.own, f.sections);
+  try close(to);
+  let from = try open(dir + "/bundle");
+  let got = try unbundled(from, dir + "/copy");
+  try close(from);
+  let copied = try files_in(dir + "/copy", got, "copy");
+  let report = try create(dir + "/report");
+  let read_by = try copied.verify(report);
+  try close(report);
+  let said = text(try read_file(dir + "/report"));
+  check("sections: a branch handed on as one file is whole where it comes", got == f.own && contains_text(said, "ok: index ") &&
+        len(split(said, "ok: section ")) == f.count(), said);
+  let half = slice(try read_file(dir + "/bundle"), 0, 5000);
+  try write_file(dir + "/bundle", half);
+  let cut_off = try open(dir + "/bundle");
+  check("sections: such a file cut off is refused", is_err(unbundled(cut_off, dir + "/copy")), "");
+  try close(cut_off);
+  // what no branch names goes, and nothing else
+  check("sections: tidy keeps what a branch names", starts_with(try tidy(dir), "removed 0 files"), "");
+  try remove_file(other.path());
+  try remove_file(parts.path());
+  check("sections: tidy removes what none names", contains_text(try tidy(dir), " 0 kept") && len(try sections_of(dir, false).all()) == 0 &&
+        len(try sections_of(dir, true).all()) == 0, "");
+  // a section changed, and one missing
+  let hurt = copied.sections;
+  let its = try nth_section(dir + "/copy", hurt, 2);
+  let path = section_path(dir + "/copy", its);
+  let bad = try read_file(path);
+  try write_file(path, slice(bad, 0, len(bad) - 40));
+  check("sections: a damaged section is found", is_err(sure_section(dir + "/copy", its)), "");
+  try remove_file(path);
+  check("sections: a missing section is an error that names it", contains_text(str(sure_section(dir + "/copy", its)), hex(its.digest)), "");
+  try write_file(section_path(dir + "/copy", hurt[0]), bytes("no index"));
+  check("sections: a damaged index is an error", is_err(sure_index(dir + "/copy", hurt[0])) && is_err(copied.answer(About("Town5", 5))), "");
+  return clear_dir(dir);
+}
+
+def clear_dir(dir: String) -> Result<Unit, String> with io {
+  for name in try list_dir(dir) {
+    let path = dir + "/" + name;
+    if (is_dir(path)) {
+      try clear_dir(path);
+    } else {
+      try remove_file(path);
+    }
+  }
+  return remove_dir(dir);
 }
 
 def main() -> Result<Unit, String> with io, actor_io, approx_route {
@@ -1052,7 +1317,8 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   var small = o;
   small.max_segment = 300;
   small.batch = 2;
-  let got = try read_pieces(inout pieces, g, b, 7, small);
+  var full: List<Full> = [];
+  let got = try read_pieces(inout pieces, inout full, g, b, 7, small);
   check("incremental reading gives the same SHA-1", got.sha1 == p0.sources[0].sha1 && pieces.sources == [got], hex(got.sha1));
   check("incremental reading gives the same facts", lines_of(pieces) == lines_of(p0), str(lines_of(pieces)));
   check("parts are cut at most max_segment", pieces.parts >= len(b) / 300, str(pieces.parts) + " parts");
@@ -1075,14 +1341,14 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   rows.rows = true;
   var rp = Program.empty();
   let ab = bytes(answer);
-  let rsrc = try read_pieces(inout rp, g, ab, 5, rows);
+  let rsrc = try read_pieces(inout rp, inout full, g, ab, 5, rows);
   let joined = "A poodle is a dog.\nIt \"barks\".\n\nA dog is a mammal. \u{C9}cole";
   check("rows: the source is the rows' texts", rsrc.sha1 == sha1(bytes(joined)) && rp.sources == [rsrc] && rp.starts == [[32]],
         str(rp.starts));
   var no_rows = Program.empty();
-  let textless = read_pieces(inout no_rows, g, bytes("{\"rows\":[]}"), 100, rows);
+  let textless = read_pieces(inout no_rows, inout full, g, bytes("{\"rows\":[]}"), 100, rows);
   check("rows: an answer without a text is an error", is_err(textless), str(textless));
-  let half = read_pieces(inout no_rows, g, slice(ab, 0, 70), 100, rows);
+  let half = read_pieces(inout no_rows, inout full, g, slice(ab, 0, 70), 100, rows);
   check("rows: an answer that ends inside a text is an error", is_err(half), str(half));
   // ---- short forms: what each stands for, from where a text says so to its end
   let fund_text = "The Climate Action Fund (CAF) supports farmers. The CAF was founded in 1990. " + WORLD + " CAF opposes tariffs.";
@@ -1111,17 +1377,17 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   check("short forms: the sentence that gives one keeps the name it uses", contains(own_words, "TEALS train teacher") &&
         contains(own_words, "Technology Education and Literacy in Schools need money"), str(own_words));
   let one_text = try read_text(g, "TEALS (Technology Education and Literacy in Schools) trains teachers. TEALS needs money.", o);
-  let long_name = try ask_text(one_text, compile_program(one_text), "Technology Education and Literacy in Schools", 20);
+  let long_name = try one_text.answer(compile_program(one_text), About("Technology Education and Literacy in Schools", 20));
   check("ask: a name asks for its short form too", contains_text(long_name, "TEALS train teacher") &&
         contains_text(long_name, "Technology Education and Literacy in Schools need money"), long_name);
   let two_things = try read_text(g, "The Climate Action Fund (CAF) helps farmers. The Canadian Armed Forces (CAF) use ships. The CAF needs sailors.", o);
   let of_two = compile_program(two_things);
   check("short forms: one given twice stands for the last, and is asked for by neither name", contains(lines_of(two_things), "Canadian Armed Forces be CAF") &&
         contains(lines_of(two_things), "Canadian Armed Forces need sailor") && len(of_two.full) == 1 && len(of_two.short) == 0, str(lines_of(two_things)));
-  let caf = try ask_text(funds, compile_program(funds), "CAF", 20);
+  let caf = try funds.answer(compile_program(funds), About("CAF", 20));
   check("ask: a short form asks for what it stands for", contains_text(caf, "\nClimate Action Fund (individual)\n") &&
         contains_text(caf, "Climate Action Fund oppose tariff"), caf);
-  let who_opposes = try found_text(funds, compile_program(funds), "CAF", "opposes", "?", 20);
+  let who_opposes = try funds.answer(compile_program(funds), Saying("CAF", "opposes", "?", 20));
   check("find: by a short form", contains_text(who_opposes, "  stated\n    Climate Action Fund oppose tariff\t"), who_opposes);
   check("short forms: by the letters of the words", is_short_for("CAF", "Climate Action Fund") && is_short_for("CDC", "Centers for Disease Control and Prevention") &&
         !is_short_for("CAF", "Canadian Force Academy") && !is_short_for("Bach", "Big and calm house"), "");
@@ -1156,7 +1422,7 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
             len(l.program.kinds) == len(p.kinds), "differs");
       check("file is deterministic", encode(l.program) == f, "re-encoded bytes differ");
       check("file has no signer", len(l.signer) == 0, "signed");
-      check("file holds its kinds in an R record", has_record(f, "R") && int(f[len(bytes(MAGIC))]) == FORMAT && FORMAT == 6, "");
+      check("file holds its kinds in an R record", has_record(f, "R") && int(f[len(bytes(MAGIC))]) == 6 && FORMAT == 7, "");
     }
     Err(e) => {
       check("file round trip", false, e);
@@ -1322,8 +1588,8 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   match (decode(whole)) {
     Ok(l) => {
       check("no limit: the file holds every fact read",
-            len(l.program.facts) == len(bp.facts) && lines_of(l.program) == lines_of(bp) && l.program.let_go == 0 && l.head.ratio == 0,
-            str(len(l.program.facts)) + " of " + str(len(bp.facts)) + ", " + str(l.program.let_go) + " let go");
+            len(l.program.facts) == len(bp.facts) && lines_of(l.program) == lines_of(bp) && l.head.ratio == 0,
+            str(len(l.program.facts)) + " of " + str(len(bp.facts)));
       check("no limit: offsets to the byte", l.head.grain == 0 && l.program.grain == 0 && placed_lines(l.program) == placed_lines(bp),
             str(l.head.grain));
     }
@@ -1367,55 +1633,16 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   check("a program merged with a coarser one takes its grain", merged.grain == 7, str(merged.grain));
   check("bytes per fact", len(whole) * 10 < len(bp.facts) * 80, str(len(whole)) + " bytes for " + str(len(bp.facts)) + " facts");
 
-  // ---- the memory bound and the order facts are kept in
+  // ---- a source read again into its program is one source
   let big = dense(3000);
-  let all = try read_text(g, big, o);
-  check("memory holds track_max facts, and nothing else lets a fact go", all.let_go == 0 && o.track_max == 16777216 && len(all.facts) > 1000,
-        str(all.let_go) + " let go of " + str(len(all.facts)));
-  var bounded = o;
-  bounded.track_max = 500;
-  let bb = try read_text(g, big, bounded);
-  check("memory holds at most twice track_max facts", len(bb.facts) <= 1000 && bb.let_go > 0, str(len(bb.facts)));
-  let costs = program_of([said("smoking", "S O", "cause", "cancer", 0), said("smoking", "S O", "cause", "asthma", 20),
-                          is_a("cancer", "disease", 40), is_a("zebra", "horse", 60)], "costs");
-  var ranked: List<String> = [];
-  for g in costs.ranked() {
-    ranked.append(costs.gate_str(g));
-  }
-  check("the facts kept first are those that add no name, whatever their kind",
-        ranked == ["smoking cause cancer", "cancer be disease", "smoking cause asthma", "zebra be horse"], str(ranked));
-  var ba2_facts = facts_of_world();
-  reverse(inout ba2_facts);
-  let ab2 = program_of(facts_of_world(), "order");
-  let ba2 = program_of(ba2_facts, "order");
-  var ab2_ranked: List<String> = [];
-  for g in ab2.ranked() {
-    ab2_ranked.append(ab2.gate_str(g));
-  }
-  var ba2_ranked: List<String> = [];
-  for g in ba2.ranked() {
-    ba2_ranked.append(ba2.gate_str(g));
-  }
-  check("the order kept does not depend on the order read", ab2_ranked == ba2_ranked, str(ba2_ranked));
-  var one = bounded;
-  one.max_segment = 2000;
-  one.batch = 1;
-  var many = one;
-  many.batch = 64;
-  let b1 = try read_text(g, big, one);
-  let b64 = try read_text(g, big, many);
-  check("what is kept does not depend on how parts are read together", b1.let_go > 0 && lines_of(b1) == lines_of(b64),
-        str(len(b1.facts)) + " against " + str(len(b64.facts)));
-  var again = try read_text(g, big, bounded);
-  let src2 = try read_pieces(inout again, g, bytes(big), 1 << 30, bounded);
-  var elsewhere = 0;
-  for g in keys(again.facts) {
-    if (again.facts[g].source != 0) {
-      elsewhere += 1;
-    }
-  }
-  check("a source read again into its program is one source", again.sources == [src2] && elsewhere == 0 && again.text_bytes == len(bytes(big)),
-        str(len(again.sources)) + " sources, " + str(elsewhere) + " facts placed elsewhere");
+  var again = try read_text(g, big, o);
+  let read_once = placed_lines(again);
+  let src2 = try read_pieces(inout again, inout full, g, bytes(big), 1 << 30, o);
+  check("a source read again into its program is one source", again.sources == [src2] && placed_lines(again) == read_once && len(full) == 0,
+        str(len(again.sources)) + " sources");
+  try check_cuts(g, big, o);
+  try check_sections(g, o);
+  try check_long(g, o);
 
   // ---- merge
   var m = program_of([is_a("poodle", "dog", 0), is_a("dog", "mammal", 20)], "m1");
@@ -1528,12 +1755,12 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   renew(Meaning);
 
   // ---- the questions
-  let asked = try ask_text(p, compile_program(p), "poodle", 20);
+  let asked = try p.answer(compile_program(p), About("poodle", 20));
   check("ask: what a poodle is follows", contains_text(asked, "animal") && contains_text(asked, "mammal") && contains_text(asked, "poodle be dog"),
         asked);
   check("ask: what follows says by way of what, apart from what is said", contains_text(asked, "poodle be animal, by way of dog, mammal\n") &&
         contains_text(asked, "  is         dog\n"), asked);
-  let detectors = try ask_text(by_name, compile_program(by_name), "detector", 20);
+  let detectors = try by_name.answer(compile_program(by_name), About("detector", 20));
   check("ask: what is named as one lies in it", contains_text(detectors, "holds      smoke detector"), detectors);
   let found = findings_in(p, 50);
   check("findings: figures differ", contains_text(found, "figures differ\tParis have population 2100000"), found);
@@ -1548,17 +1775,17 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   check("findings: dates a lifetime apart are two of one name", contains_text(dates, "dates a lifetime apart\tJohn Smith be born in 1580") &&
         !contains_text(dates, "dates differ\tJohn Smith"), dates);
   check("findings: dates that differ", contains_text(dates, "dates differ\tIsaac Newton be born in 1642"), dates);
-  let path = try path_text(p, compile_program(p), "Marie Curie", "Europe");
+  let path = try p.answer(compile_program(p), Between("Marie Curie", "Europe"));
   check("path: the fewest facts between two names", contains_text(path, "Marie Curie be born in Warsaw") &&
         contains_text(path, "Poland be located in Europe"), path);
-  let impact = try impact_text(p, compile_program(p), "Poland", 2, 50);
+  let impact = try p.answer(compile_program(p), From("Poland", 2, 50));
   check("impact: what depends on a name", contains_text(impact, "Warsaw") && contains_text(impact, "Marie Curie"), impact);
 
   // ---- the part of the space that is the same in every program is compiled into the engine
   check("space: the fixed part is what world.conforma says it is (else run src/engine/fixed_make.conforma)", fixed_part() == FIXED, str(len(fixed_part())) + " bytes");
 
   // ---- the space a question runs in, as Conforma holds it
-  let drawn = try space_text(p, compile_program(p), "mammal", 200);
+  let drawn = try p.answer(compile_program(p), Drawing("mammal", 200));
   var sphere_of: Map<String, String> = map();   // a sphere's number, by its label
   var inside_of: Map<String, String> = map();   // the spheres the space links it into
   var spheres = 0;
@@ -1576,19 +1803,19 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
         has(sphere_of, "dog") && contains_text(drawn, "name\t" + sphere_of["dog"] + "\tpoodle\n"), drawn);
   check("space: every sphere given, and how many entries and edges there are", contains_text(drawn, "\nentries\t") &&
         contains_text(drawn, "spheres\t" + str(spheres) + "\t" + str(spheres) + "\n"), drawn);
-  let few = try space_text(p, compile_program(p), "", 2);
+  let few = try p.answer(compile_program(p), Drawing("", 2));
   check("space: at most as many spheres as asked", len(split(few, "\nsphere\t")) == 2 && starts_with(few, "sphere\t0\t"), few);
-  check("space: a name not in the program", is_err(space_text(p, compile_program(p), "Atlantis", 200)), "");
+  check("space: a name not in the program", is_err(p.answer(compile_program(p), Drawing("Atlantis", 200))), "");
   // more names side by side than the directions of a sphere, which are shared out among group spheres
   var crowded = [is_a("pup", "poodle", 0), is_a("poodle", "dog", 1), is_a("dog", "mammal", 2)];
   for i in 0 .. 460 {
     crowded.append(is_a("thing " + str(i), "kind " + str(i), 3 + i));
   }
   let crowd = program_of(crowded, "crowd");
-  let all_of_them = try space_text(crowd, compile_program(crowd), "", 1000);
+  let all_of_them = try crowd.answer(compile_program(crowd), Drawing("", 1000));
   check("space: a group of many is no name's sphere", !contains_text(all_of_them, "\tgroup") && contains_text(all_of_them, "\nspheres\t466\t466\n") &&
         contains_text(all_of_them, "\tkind 459\t1\t"), slice(all_of_them, 0, 600));
-  let nested = try space_text(crowd, compile_program(crowd), "", 6);
+  let nested = try crowd.answer(compile_program(crowd), Drawing("", 6));
   check("space: with less room than names, those that lie inside the most others and what holds them",
         contains_text(nested, "\tpoodle\t3\t") && contains_text(nested, "\tdog\t2\t") && contains_text(nested, "\tmammal\t1\t") &&
         contains_text(nested, "\tworld\t0\t") && contains_text(nested, "\nspheres\t466\t6\n"), nested);
@@ -1613,22 +1840,22 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   check("made of a verb: what a word is made of places nothing", len(names_above(of_words, made, 1, "production")) == 0 &&
         len(names_above(of_words, made, 1, "producer")) == 0 && names_above(of_words, made, 1, "crop production") == ["production"], "");
   renew(Meaning);
-  let who = try found_text(made, words_of, "?", "produces", "oil", 20);
+  let who = try made.answer(words_of, Saying("?", "produces", "oil", 20));
   check("find: what is said by a noun made of the verb, apart from what is stated", starts_with(who, "  by a noun made of it\n    production of oil\t") &&
         contains_text(who, "\tproducer = produce + -er\n") && !contains_text(who, "stated"), who);
   check("find: \"by\" gives who does it, and \"'s\" of who does it what it is done to",
-        contains_text(try found_text(made, words_of, "farmer", "produces", "?", 20), "crop production by farmer\t") &&
-        contains_text(try found_text(made, words_of, "?", "founded", "Rome", 20), "founder 's Rome\t") &&
-        !contains_text(try found_text(made, words_of, "Rome", "founded", "?", 20), "founder"), "");
-  check("find: a verb asked for in the past", contains_text(try found_text(made, words_of, "hospital", "treated", "?", 20), "hospital treat patient\t") &&
-        contains_text(try found_text(made, words_of, "Romulus", "founded", "?", 20), "Romulus found Alba\t"), "");
+        contains_text(try made.answer(words_of, Saying("farmer", "produces", "?", 20)), "crop production by farmer\t") &&
+        contains_text(try made.answer(words_of, Saying("?", "founded", "Rome", 20)), "founder 's Rome\t") &&
+        !contains_text(try made.answer(words_of, Saying("Rome", "founded", "?", 20)), "founder"), "");
+  check("find: a verb asked for in the past", contains_text(try made.answer(words_of, Saying("hospital", "treated", "?", 20)), "hospital treat patient\t") &&
+        contains_text(try made.answer(words_of, Saying("Romulus", "founded", "?", 20)), "Romulus found Alba\t"), "");
 
   try check_stems(g);
   check_paths();
 
   // ---- the whole program expanded: every name, wording, figure and date an entry of the space, every fact an edge of it, and
   // a name that holds nothing a point in the sphere of what holds it
-  let body = encode_body(p);
+  let body = encode_body(p, []);
   let file = sealed(body);
   let l = try decode(file);
   let q = l.program;                  // numbered as its file numbers it
@@ -1668,11 +1895,11 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   let twice_over = expand(q, compile_program(q));
   check("expanded: the same program expands to the same space", save_bytes(Meaning) == first_time, "");
   renew(Meaning);
-  let every = try space_text(q, compile_program(q), "", 500);
+  let every = try q.answer(compile_program(q), Drawing("", 500));
   check("space: a verb said only as a participle is called by it", contains_text(every, "\tkind of link\tborn\t1\t"), every);
   check("space: how many entries and edges it holds", contains_text(every, "\nentries\t" + str(whole_entries) + "\t" + str(facts_between) + "\n"), every);
-  check("space: a question leaves it empty for the next", is_ok(ask_text(q, compile_program(q), "mammal", 5)) && size(Meaning) == 0 &&
-        is_ok(ask_text(q, compile_program(q), "mammal", 5)) && size(Meaning) == 0, "");
+  check("space: a question leaves it empty for the next", is_ok(q.answer(compile_program(q), About("mammal", 5))) && size(Meaning) == 0 &&
+        is_ok(q.answer(compile_program(q), About("mammal", 5))) && size(Meaning) == 0, "");
 
   // ---- the file: the facts and what names them, and nothing that follows from them
   let crs = try records(file);
@@ -1680,14 +1907,14 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   for c in crs {
     kinds_of_record += c.kind;
   }
-  check("file: names, kinds and facts, and no space", kinds_of_record == "HSNRFE" && int(file[len(bytes(MAGIC))]) == FORMAT, kinds_of_record);
+  check("file: names, kinds and facts, and no space", kinds_of_record == "HSNRFE" && int(file[len(bytes(MAGIC))]) == 6, kinds_of_record);
   // a file of a release before 6.0, with a space stored in it: its facts are read, the space is passed over
   var stored = body;
   put_record(inout stored, "G", squeezed(first_time));
   let before_6 = sealed(stored);
   let from_older = try decode(before_6);
   check("file: a space stored by an earlier release is passed over", has_record(before_6, "G") && from_older.program == q, "");
-  check("file: its questions are answered from its facts", try ask_text(from_older.program, compile_program(from_older.program), "mammal", 50) == try ask_text(q, compile_program(q), "mammal", 50), "");
+  check("file: its questions are answered from its facts", try from_older.program.answer(compile_program(from_older.program), About("mammal", 50)) == try q.answer(compile_program(q), About("mammal", 50)), "");
   var hurt = before_6;
   hurt[len(body) + 40] = hurt[len(body) + 40] ^ u8(1);
   check("file: a stored space that was changed is refused with its file", is_err(decode(hurt)), "");
@@ -1700,10 +1927,11 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   let held_dir = "engine_test_store";
   let main_store = Store(held_dir, "main", []);
   try make_dir(held_dir);
-  try write_all(main_store.path(), before_6);
+  try write_file(main_store.path(), before_6);
   var from_store = Program.empty();
-  let before = try main_store.load_into(inout from_store);
-  let written = try main_store.commit(inout from_store, before);
+  let there = try main_store.load_into(inout from_store);
+  let before = there.previous;
+  let written = try main_store.commit(inout from_store, [], before);
   let rewritten = try decode(written);
   check("store: a branch with a stored space is written again without it", !has_record(written, "G") && len(before) > 0 &&
         rewritten.program.previous == before && len(rewritten.program.facts) == len(q.facts), "");
@@ -1714,33 +1942,33 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
                   [["?", "is", "?"], ["?", "is", "mammal"], ["mammal", "is", "?"], ["?", "is born in", "Warsaw"], ["?", "?", "1800..1900"], ["?", "?", "1..3000000"],
                    ["Paris", "has population", "?"], ["?", "has population", "2000000..2200000"]]);
   let held_path = held_dir + "/held.meaning";
-  try write_all(held_path, file);
+  try write_file(held_path, file);
   var alone: List<String> = [];
   let held_asked = ["Marie Curie", "mammal", "poodle"];
   for who in held_asked {
-    alone.append(try ask_text(q, compile_program(q), who, 50));
+    alone.append(try q.answer(compile_program(q), About(who, 50)));
   }
-  let alone_impact = try impact_text(q, compile_program(q), "mammal", 2, 50);
+  let alone_impact = try q.answer(compile_program(q), From("mammal", 2, 50));
   let alone_findings = findings_in(q, 50);
-  let alone_path = try path_text(q, compile_program(q), "Marie Curie", "Europe");
-  let alone_drawn = try space_text(q, compile_program(q), "mammal", 50);
+  let alone_path = try q.answer(compile_program(q), Between("Marie Curie", "Europe"));
+  let alone_drawn = try q.answer(compile_program(q), Drawing("mammal", 50));
   for round in 0 .. 2 {
     for i in 0 .. len(held_asked) {
-      let kept = try await Held("main") ? Ask(held_path, held_asked[i], 50);
+      let kept = try await Held("main") ? Answer(held_path, About(held_asked[i], 50));
       check("held: ask " + held_asked[i] + " answers as the file read alone, round " + str(round + 1), kept == alone[i], kept);
     }
   }
-  let kept_impact = try await Held("main") ? Impact(held_path, "mammal", 2, 50);
+  let kept_impact = try await Held("main") ? Answer(held_path, From("mammal", 2, 50));
   check("held: impact answers as the file read alone", kept_impact == alone_impact, kept_impact);
-  let kept_findings = try await Held("main") ? Findings(held_path, 50);
+  let kept_findings = try await Held("main") ? Answer(held_path, Against(50));
   check("held: findings answer as the file read alone", kept_findings == alone_findings, kept_findings);
-  let kept_path = try await Held("main") ? Path(held_path, "Marie Curie", "Europe");
+  let kept_path = try await Held("main") ? Answer(held_path, Between("Marie Curie", "Europe"));
   check("held: a path answers as the file read alone", kept_path == alone_path, kept_path);
-  let kept_space = try await Held("main") ? Draw(held_path, "", 500);
+  let kept_space = try await Held("main") ? Answer(held_path, Drawing("", 500));
   check("held: the whole space is drawn as the file read alone", kept_space == every, "");
   check("held: all of the program is in the space between its questions", size(Meaning) == whole_entries && edge_count(Meaning) == facts_between,
         str(size(Meaning)) + " " + str(edge_count(Meaning)));
-  let kept_drawn = try await Held("main") ? Draw(held_path, "mammal", 50);
+  let kept_drawn = try await Held("main") ? Answer(held_path, Drawing("mammal", 50));
   check("held: a name's spheres are drawn as the file read alone, in the space of the whole program", spheres_of(kept_drawn) == spheres_of(alone_drawn) &&
         contains_text(kept_drawn, "\nentries\t" + str(whole_entries) + "\t" + str(facts_between) + "\n") &&
         !contains_text(alone_drawn, "\nentries\t" + str(whole_entries) + "\t"), kept_drawn);
@@ -1748,19 +1976,19 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   check("held: the space is empty once it is", size(Meaning) == 0 && edge_count(Meaning) == 0, str(size(Meaning)));
   // another file at the same path is read again: a program of other facts
   let others = program_of([is_a("kitten", "cat", 0), is_a("cat", "mammal", 20)], "other");
-  let k = try decode(sealed(encode_body(others)));
-  let others_alone = try ask_text(k.program, compile_program(k.program), "mammal", 50);
-  try write_all(held_path, sealed(encode_body(others)));
-  let others_kept = try await Held("main") ? Ask(held_path, "mammal", 50);
+  let k = try decode(sealed(encode_body(others, [])));
+  let others_alone = try k.program.answer(compile_program(k.program), About("mammal", 50));
+  try write_file(held_path, sealed(encode_body(others, [])));
+  let others_kept = try await Held("main") ? Answer(held_path, About("mammal", 50));
   check("held: a file changed at the same path is read again", others_kept == others_alone && others_kept != alone[1], others_kept);
-  check("held: a file that is not there is an error", is_err(await Held("main") ? Ask(held_dir + "/none.meaning", "mammal", 50)), "");
-  let after_error = try await Held("main") ? Ask(held_path, "mammal", 50);
+  check("held: a file that is not there is an error", is_err(await Held("main") ? Answer(held_dir + "/none.meaning", About("mammal", 50))), "");
+  let after_error = try await Held("main") ? Answer(held_path, About("mammal", 50));
   check("held: after an error the next question reads its file", after_error == others_alone, after_error);
-  try write_all(held_path, file);
-  let held_again = try await Held("main") ? Ask(held_path, "mammal", 50);
+  try write_file(held_path, file);
+  let held_again = try await Held("main") ? Answer(held_path, About("mammal", 50));
   check("held: the first file read again after another", held_again == alone[1], held_again);
   check("held: what is held is let go before a program is written", await Held("main") ? Forget(), "");
-  let after_forget = try await Held("main") ? Ask(held_path, "mammal", 50);
+  let after_forget = try await Held("main") ? Answer(held_path, About("mammal", 50));
   check("held: once let go, the next question reads its file", after_forget == alone[1], after_forget);
   for fname in try list_dir(held_dir) {
     try remove_file(held_dir + "/" + fname);

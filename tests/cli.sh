@@ -15,7 +15,7 @@ has() { if printf '%s\n' "$2" | grep -qF -- "$3"; then ok "$1"; else bad "$1: no
 lacks() { if printf '%s\n' "$2" | grep -qF -- "$3"; then bad "$1: \"$3\" in:"; printf '%s\n' "$2" | sed 's/^/    /'; else ok "$1"; fi; }
 size() { wc -c < "$1" | tr -d ' '; }
 
-out=$("$M" version); has "version" "$out" "meaning 9.0.0, program format 6, reading by the English link grammar"
+out=$("$M" version); has "version" "$out" "meaning 10.0.0, program format 7, reading by the English link grammar"
 has "math: the CPU when the host chose none" "$out" "math cpu"
 # The engine's kernels on the math backend the host chose in CONFORMA_MATH (Conforma's chains, each taking the first of its
 # levels that is there): the level is named, and the program file and the answers are the CPU's.
@@ -195,12 +195,49 @@ awk 'BEGIN { srand(7); for (i = 0; i < 40000; i++) {
   printf "Town%d is located in Region%d. A kind%d is a kind%d. ", i, int(rand() * 900), i, int(rand() * 5000);
   if (i % 9 == 0) printf "\n" } }' > "$T/dense.txt"
 "$M" --repo "$R" --branch every ingest --commit-bytes 1000000 "$T/dense.txt" > "$T/every.out"
-out=$("$M" --repo "$R" --branch every info); has "no limit: every fact read is kept" "$out" "(0 let go)"
+out=$("$M" --repo "$R" --branch every info); lacks "no limit: every fact read is kept" "$out" "let go"
 has "no limit: said so" "$out" "no limit: every fact read is kept"
 out=$("$M" --repo "$R" --branch every verify); has "no limit: verify" "$out" "ok: "
 out=$("$M" --repo "$R" --branch every sources); has "no limit: provenance" "$out" "$(sha1sum "$T/dense.txt" | cut -c1-40)"
 if "$M" --repo "$R" --ratio 1000 info > "$T/r.txt" 2>&1; then bad "no option limits a file's size (--ratio)"
 else has "no option limits a file's size (--ratio)" "$(cat "$T/r.txt")" "no command --ratio"; fi
+
+# a branch that holds more than a section keeps sections (sections.conforma): files under their SHA-256, never rewritten, shared by the
+# branches that hold them, and the same facts and answers as in one file
+D="$T/sections"
+# one text, whose steps from kind to kind lie far apart
+awk 'BEGIN { srand(7); for (i = 0; i < 4000; i++) { k = i * 7919 % 4000 + 1;
+  printf "Town%d is located in Region%d. A kind%d is a kind%d. ", i, i * 31 % 900, k, int(rand() * k);
+  if (i % 9 == 0) printf "\n" } }' > "$T/spread.txt"
+"$M" --repo "$D" --branch every ingest "$T/spread.txt" > /dev/null
+"$M" --repo "$D" ingest --section 200 "$T/spread.txt" > "$T/sections.out"
+has "sections: told what was written" "$(cat "$T/sections.out")" " sections of "
+kept=$(find "$D/sections" -name '*.section' | wc -l)
+if [ "$kept" -gt 16 ] && [ "$(find "$D/sections" -name '*.index' | wc -l)" -eq 1 ]; then ok "sections: each a file, sixteen listed by an index"; else bad "sections: $kept files"; fi
+if [ -z "$(find "$D" -name '*.part' -o -name '*.making')" ]; then ok "sections: nothing half-made is left"; else bad "sections: half-made files are left"; fi
+for f in $(find "$D/sections" -type f); do n=$(basename "$f"); [ "$(sha256sum "$f" | cut -c1-64)" = "${n%.*}" ] || bad "sections: $f is not what its name says"; done
+"$M" --repo "$D" facts --fields | sort > "$T/in_sections"; "$M" --repo "$D" --branch every facts --fields | sort > "$T/in_one"
+if [ -s "$T/in_one" ] && cmp -s "$T/in_sections" "$T/in_one"; then ok "sections: the same facts at the same places as in one file"; else bad "sections: the same facts at the same places as in one file"; fi
+near=$(grep -o "Town1 is located in Region[0-9]*" "$T/spread.txt" | sed 's/.* //')
+for q in "ask kind77" "ask kind3999" "ask Region5" "path Town1 $near" "path kind500 kind3998" "impact Region5 2" "find ? is_located_in Region5" "space kind77"; do
+  set -- $(printf '%s' "$q"); [ "$1" = find ] && set -- find "?" "is located in" Region5
+  cut=$("$M" --repo "$D" "$@"); whole=$("$M" --repo "$D" --branch every "$@")
+  if [ -n "$whole" ] && [ "$cut" = "$whole" ]; then ok "sections: $q answers as in one file"; else bad "sections: $q answers as in one file"; fi
+done
+out=$(printf 'ask\tkind77\nask\tRegion5\n' | "$M" --repo "$D" serve); has "sections: serve answers" "$out" "kind77 be "
+out=$("$M" --repo "$D" verify); has "sections: verify reads each" "$out" "ok: section "; has "sections: and the index" "$out" "ok: index "
+out=$("$M" --repo "$D" sources); has "sections: provenance" "$out" "$(sha1sum "$T/spread.txt" | cut -c1-40)"
+out=$("$M" --repo "$D" facts 5); has "sections: the first facts, and how many more" "$out" " more"
+"$M" --repo "$D" branch side > /dev/null; "$M" --repo "$D" --branch side put tests/texts/world.txt > /dev/null
+if [ "$(find "$D/sections" -name '*.section' | wc -l)" -eq "$kept" ]; then ok "sections: a branch of a branch shares its sections"; else bad "sections: a branch of a branch shares its sections"; fi
+"$M" --repo "$D" export "$T/sections.meaning" > /dev/null; "$M" --repo "$T/elsewhere" import "$T/sections.meaning" > /dev/null
+if [ "$("$M" --repo "$T/elsewhere" facts --fields | sort | cmp - "$T/in_one" && echo same)" = same ]; then ok "sections: export and import"; else bad "sections: export and import"; fi
+"$M" --repo "$D" delete-branch main > /dev/null
+has "sections: tidy keeps what another branch names" "$("$M" --repo "$D" tidy)" "removed 0 files"
+"$M" --repo "$D" delete-branch side > /dev/null
+has "sections: tidy removes what none names" "$("$M" --repo "$D" tidy)" " 0 kept"
+one=$(find "$T/elsewhere/sections" -name '*.section' | head -1); printf x >> "$one"
+if "$M" --repo "$T/elsewhere" verify > "$T/v.txt" 2>&1; then bad "sections: a changed one is found"; else has "sections: a changed one is found" "$(cat "$T/v.txt")" "not those its name says"; fi
 
 # what is asked wrongly is refused, with what is wrong with it, and what has no store or no such file is an error
 refused() {   # NAME PATTERN ARGUMENT...
@@ -240,7 +277,7 @@ out=$("$M" keygen); has "keygen without a file prints both keys" "$out" "secret 
 tr 'a-f' 'A-F' < "$T/key" > "$T/key.capitals"
 "$M" --repo "$R" --branch capitals --key "$T/key.capitals" put tests/texts/world.txt > /dev/null
 out=$("$M" --repo "$R" --branch capitals --trust "$pub" info); has "a key in capitals is the same key" "$out" "signer     $pub (trusted)"
-out=$("$M" --repo "$T/options" ingest --commit-bytes 100 --max-segment 1000 --batch 2 --track-max 100000 tests/texts/world.txt tests/texts/second.txt)
+out=$("$M" --repo "$T/options" ingest --commit-bytes 100 --max-segment 1000 --batch 2 --section 100000 tests/texts/world.txt tests/texts/second.txt)
 has "ingest: the options of streaming" "$out" "wrote $T/options/main.meaning"
 out=$("$M" --repo "$T/options" info); has "ingest: a version on the way, which the last one names" "$out" "from 2 sources"; lacks "ingest: and names" "$out" "previous   none"
 if [ "$("$M" --repo "$T/options" facts | cut -f1 | sort -u)" = "$("$M" --repo "$R" facts | cut -f1 | sort -u)" ]; then ok "ingest: the facts are those read without them"; else bad "ingest: the facts are those read without them"; fi
@@ -267,7 +304,7 @@ fi
 f=tests/fineweb/larger.json
 if ! sample "$f"; then echo "skip $f: no sample in this build (make fineweb-cache)"; else
   L="$T/larger"
-  out=$("$M" --repo "$L" ingest --rows "$f"); has "larger: every fact read is kept" "$out" " 0 let go;"
+  out=$("$M" --repo "$L" ingest --rows "$f"); lacks "larger: every fact read is kept" "$out" "let go"
   printf '%s\n' "$out" | tail -1 | cut -d: -f2-
   out=$("$M" --repo "$L" verify); has "larger: verify" "$out" "ok: "
   "$M" --repo "$L" facts --fields > "$T/larger.facts"

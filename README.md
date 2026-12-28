@@ -2,8 +2,8 @@
 
 Text in, its meaning out. The meaning engine reads text and keeps only what it means: the names of the things it names and
 the facts it states between them, each with where it was read (the source's SHA-1 and the offset of its sentence). No
-sentence, no word and no wording is kept. What it keeps is one program file per branch holding every fact it read (no limit
-is put on its size: 10.7 MB of FineWeb-Edu gives a program of 3.1 MB, 1/3.5 of the text);
+sentence, no word and no wording is kept. What it keeps is a program: files that hold every fact it read, and only grow by more of them
+(no limit is put on their size: 10.7 MB of FineWeb-Edu gives a program of 3.1 MB, 1/3.5 of the text);
 running the program works out what follows from them, which is never stored.
 
 The engine is a [Conforma](https://github.com/svr-net/conforma) program (`src/engine/*.conforma`), compiled ahead of time by
@@ -13,7 +13,7 @@ the page. It reads text by Conforma's grammar of English, linked by its `std:lin
 `grammar/words.txt`, compiled into it as tables when it is built. The only C++ of its own splits a datasets-server answer into its
 texts (`src/bridge.cpp`, through Conforma's `extern`).
 
-Release 9.0.0, program format 6, built with Conforma 4.1.0. Every release passes the quality gate of `tests/quality` (below),
+Release 10.0.0, program format 7, built with Conforma 4.2.0. Every release passes the quality gate of `tests/quality` (below),
 and carries its report.
 
 ## How it works
@@ -58,9 +58,8 @@ and carries its report.
 2. **Stream.** A source is read 64 KiB at a time and cut into parts of at most 64 KiB, each ending at a line end or, in a line longer
    than 32 KB, where a sentence ends for certain (not after "Mr.");
    64 parts are read together on every thread (`par_collect`). The SHA-1 of the source's text is worked out as it streams
-   by. Every fact read is kept, and memory stays bounded however long the source: past twice `--track-max` facts (16,777,216
-   by default; the page holds at most 1,048,576, as its WebAssembly memory stops at 2 GiB) the facts that come first in a
-   fixed order are kept. That cap is the only reason a fact is let go.
+   by. Every fact read is kept, and memory stays bounded however long the source: once it holds 524,288 facts, what was read so far is
+   written as a section, a file that is never written again, and memory starts anew with the next text (see "Sections" below).
    Once a sentence says what a short form stands for, by its letters ("the Climate Action Fund (CAF)", "obstructive sleep apnea
    (OSA)"), the facts of the sentences after it name that and not the short form, from one part to the next and to the end of that
    text: of 731 short forms given in 10.7 MB of web pages 43 stand for different things in different pages. The fact that says so
@@ -75,7 +74,7 @@ and carries its report.
    and a CRC-32; the names and facts are columns compressed with DEFLATE; a SHA-256 digest ends it, and an Ed25519 signature
    when a key is given. It holds every fact read, each with the byte offset of its sentence: no limit is put on its size,
    and none can be asked for, so that meaning and reasoning have all the text said; the file is as small as those facts make
-   it. Files that releases before 4.6 held to a size (`--ratio N`) may store the 2^g-byte window a sentence starts in (its
+   it. A branch that has sections names them in its own file, which holds what was read after them. Files that releases before 4.6 held to a size (`--ratio N`) may store the 2^g-byte window a sentence starts in (its
    grain g, at most 12: 4 KiB); they are read, and written again with that grain.
 5. **Run.** Running a program places its names in a Conforma space of nested spheres
    (`space Meaning { dim: 16, model: spherical, channels: grade, ... }`). The tree is the kinds. What is stated of
@@ -129,8 +128,8 @@ and carries its report.
    `src/engine/held.conforma`): the first question reads the file and puts every name, wording, figure, date and fact in, and
    from then on a question finds the facts it is about there, by the space's edges and by what lies in what. A command that
    answers one question puts in only what that one needs, picked by lists of the facts by name and by kind, and leaves the space
-   empty: putting all of it in takes longer than the answer is worth. `Held` does the same for a program of more than
-   524,288 facts, as a page's memory stops at 2 GiB. The answers are the same both ways, which the tests check, as no answer depends on
+   empty: putting all of it in takes longer than the answer is worth. `Held` does the same for a branch in
+   sections, of which a question reads the facts that name what it is about. The answers are the same both ways, which the tests check, as no answer depends on
    what else is in the space or on where anything was placed. What a question needs of the whole program besides (what lies in
    what, what each kind says is done) is compiled from the facts first (`src/engine/compiled.conforma`), the same every time; no
    file holds it. A doing is one doing whichever way the text says it: "bacteria
@@ -162,21 +161,51 @@ and carries its report.
 | Record | Holds |
 |---|---|
 | `CFMEANING`, format | the header |
-| `H` | 0 (the ratio a file was held to by releases before 4.6); the bytes of text read, the parts, the facts read and let go; the counts of names, facts and sources; the previous version's digest; the grain of the offsets |
+| `H` | 0 (the ratio a file was held to by releases before 4.6); the bytes of text read, the parts, the facts read and let go (0 since 10.0.0); the counts of names, facts and sources; the previous version's digest; the grain of the offsets |
 | `S` | each source: the SHA-1 of its text, its length, the SHA-256 of the grammar that read it, and where the texts in it that say a fact start (a dataset's rows), as differences |
 | `N` | the names in byte order, front-coded, each marked kind or individual |
 | `R` | the kinds of fact, each once (the grammar's path and words), in byte order |
 | `F` | the facts, each once for every text that says it, as columns: runs of one kind, objects and subjects as differences, flags (denied, hedged), source and offset, values and dates; the objects, subjects and offsets as byte planes (each byte place of the numbers apart, for DEFLATE) |
+| `P` | (a branch with sections) the files that hold what was read before: the SHA-256 of each section, or of an index of sections, its size and its counts |
 | `E` | the SHA-256 of every byte before it |
 | `K` | (signed versions) the signer's Ed25519 public key and its signature of the digest |
 
 A file that fails a check (a CRC, the digest, the signature, the order of names, a fact written twice, a count) is refused
 whole. A file written before 6.0.0 may hold the space its facts expand into (a `G` record before `E`): it is passed over, and
-gone when the branch is next written. Files of formats 4 (before 5.2.0) and 5 (before 8.0.0) are read: they hold the first place of each fact alone
+gone when the branch is next written. A file with a `P` record is of format 7, any other of format 6, which releases from 8.0.0 on read
+too. Files of formats 4 (before 5.2.0) and 5 (before 8.0.0) are read: they hold the first place of each fact alone
 and not where the rows of a dataset start, so that all rows count as one text until the source is read again; and the sources of
 format 4 name no grammar. Files of formats 1 to 3 hold the relations of a rule reader this release does not have, and are refused with the
 advice to read their sources again. The SHA-256 is checked once over the whole file; a record's CRC is checked only when it fails. A branch's file is written beside it, forced to the device and renamed over it, so a reader sees one version or the
 next; each version names the digest of the one it replaced.
+
+## Sections
+
+A text can be larger than any memory, so a branch is not one file that is read and written whole. What was read first lies in
+sections, what was read last in the branch's own file:
+
+- **A section** is a program file like any other, `sections/<first two digits>/<SHA-256>.section`. It holds 524,288 facts or a little more (as
+  many as a question's space holds whole), ends where a text ends, and is never written again. A single text that says more than twice as many,
+  such as a book of 40 MB or a corpus in one plain file, is cut between two of its sentences.
+- **Reading more** adds to the branch's own file, and once that is full it becomes the next section. Nothing written before is read or
+  written again, so a branch grows by what is added, however large it is.
+- **A question** needs only the facts that name what it asks about, and then, step by step, those that say what that lies in or what lies in
+  it, until none says more. An index for each 16 sections says which sections name a thing, and whether they say what it lies in or what lies
+  in it, so that a walk up or down opens only the sections where it goes on. An index of 16 indexes takes their place, and so on. The facts
+  found are joined to one program, each with the text it is of, and the question is asked of that as of any other.
+- **Every section has an actor**, and so has every index. It is there as soon as it is asked: it reads and unpacks its file for the first
+  question and answers the next from memory, which stays true, as a section is never written again. A question asks all the sections it
+  needs at once, so they are read on all threads, and takes the answers in the order of the sections, so that what it finds does not depend
+  on which was first. At most four full sections are being read at once, and at most 128 MiB of them stay unpacked: each says with its
+  answer what it holds, and those that answered longest ago are let go when there is no more room.
+- **Many machines** can read at once, each its own texts into a branch of its own; `merge` joins such branches by listing their sections.
+- **Two branches** that hold the same section share its file, and so do two stores put into one. `tidy` removes the sections that no branch
+  names, and nothing else removes one; run it when nothing is being read into the store.
+- **`export`** writes the branch's files as one after another, and `import` puts them back.
+
+A question looks into at most 4,096 files for each name it asks about, and joins at most 524,288 facts. When there is more, the answer ends by
+saying how many files it looked in and how many more name the thing. `entities`, `findings` and `find` with "?" at both ends go through the
+files one by one, each by itself. The line of `ask` that says what a name crosses in the space tells only of names the question came to.
 
 ## The executable
 
@@ -184,10 +213,10 @@ next; each version names the digest of the one it replaced.
 meaning [--threads N] [--repo DIR] [--branch NAME] [--file FILE] [--key FILE] [--trust KEYS] COMMAND [ARGS]
   put [--grammar SHA256] [FILE|-]
                               one source into the branch
-  ingest [--rows] [--commit-bytes N] [--max-segment N] [--batch N] [--track-max N] [--grammar SHA256] [FILE...|-]
+  ingest [--rows] [--commit-bytes N] [--max-segment N] [--batch N] [--section N] [--grammar SHA256] [FILE...|-]
                               sources streamed in; with --rows each FILE is a datasets-server answer (FineWeb-Edu's /rows
                               or /filter) and its source the texts of its rows; with --grammar, read by the grammar the
-                              store keeps under that SHA-256
+                              store keeps under that SHA-256; --section is the facts a section holds (524,288; tests use fewer)
   info | verify | sources | facts [--fields] [N] | entities [N] | findings [N]
   ask NAME [--limit N] | path A B | impact NAME [HOPS] [--limit N] | space [NAME] [--limit N]
   find SUBJECT KIND OBJECT [--limit N]
@@ -197,11 +226,12 @@ meaning [--threads N] [--repo DIR] [--branch NAME] [--file FILE] [--key FILE] [-
                               impact NAME [HOPS [LIMIT]], find S K O [LIMIT], findings [LIMIT], path A B, space [NAME [LIMIT]]), each
                               answered from the program read once and held whole in the space, then a line "."
   branches | branch NAME [FROM] | delete-branch NAME | merge NAME | export [FILE] | import [FILE|-]
+  tidy                        the sections that no branch of the store names are removed
   keygen [FILE] | version
 ```
 
-The store is `--repo` (default `$MEANING_REPO`, else `./.meaning`): one `<branch>.meaning` per branch, the grammars
-that read their sources, each once as `<SHA-256>.grammar`, the words each goes with, once as `<SHA-256>.words`, and nothing else. The
+The store is `--repo` (default `$MEANING_REPO`, else `./.meaning`): one `<branch>.meaning` per branch, the sections the branches name in
+`sections/`, the grammars that read their sources, each once as `<SHA-256>.grammar`, the words each goes with, once as `<SHA-256>.words`, and nothing else. The
 program files hold no words and a grammar holds templates; the words of the language are in the words file. Both are kept so that a source
 can be read again by the grammar that read it. Each source names its grammar (`sources`, `info`), a grammar its words, and `verify`
 checks that the store keeps each that the branch's sources name and that its bytes are what its name says. `MEANING_GRAMMAR` names the
@@ -263,7 +293,7 @@ through `meaning.js`, which only moves strings and bytes across. A source is fed
 engine keeps what it read, never the text: a small state, a log of the facts of the parts read since its program was last
 brought up to date, and that program, brought up to date once the log holds 16 MiB. So a piece takes as long however much
 came before it. The page shows how much of a file it has read. A file named `.json` or `.jsonl` is read as rows (the
-`"text"` values). Each branch's program file is kept in the browser's IndexedDB. A branch's program is
+`"text"` values). The files of each branch are kept in the browser's IndexedDB, a section once. A branch's program is
 decoded by its first question and kept for the next ones, until the branch is written again. The page draws the space a question runs in
 (`space`): the spheres inside one another by the links Conforma's space keeps;
 clicking a sphere shows what holds it (`over`) and what it holds (`under`), and goes on into its own space. Of a branch with
@@ -277,56 +307,73 @@ puts the same sentences and questions to the site's engine and fails when a fact
 
 ## Measured
 
-Release 9.0.0, the native executable, 4 processors, `ingest --rows`, with nothing else running, and 8.5.0 in turn with it (two runs each of the
-first text, one of the others):
+Release 10.0.0, the native executable, 4 processors, `ingest --rows`, with nothing else running; the times and memory of 9.0.0 were measured
+earlier on the same day (two runs each of the first text, one of the others):
 
-| Text | Read and written | 8.5.0 | Peak memory | 8.5.0 | Program bytes | Of the text | Facts kept | Names | Let go |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 2,021,245 bytes of FineWeb-Edu | 12.0 and 16.0 s | 20.2 and 20.5 s | 378 and 405 MiB | 644 MiB | 620,492 | 1/3.3 | 53,515 | 30,848 | 0 |
-| 3,068,561 bytes: 6 documents of 449 to 641 KB | 26.7 s | 40.7 s | 532 MiB | 755 MiB | 848,677 | 1/3.6 | 79,537 | 40,722 | 0 |
-| 10,700,241 bytes of FineWeb-Edu | 68.0 s | 102.2 s | 748 MiB | 770 MiB | 3,083,142 | 1/3.5 | 283,622 | 131,309 | 0 |
+| Text | Read and written | 9.0.0 | Peak memory | 9.0.0 | Bytes of the files | Of the text | Facts kept | Names |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 2,021,245 bytes of FineWeb-Edu | 10.8 and 10.9 s | 12.0 and 16.0 s | 392 and 414 MiB | 378 and 405 MiB | 620,492 | 1/3.3 | 53,515 | 30,848 |
+| 3,068,571 bytes: 6 documents of 449 to 641 KB | 29.4 s | 26.7 s | 575 MiB | 532 MiB | 848,678 | 1/3.6 | 79,537 | 40,722 |
+| 10,700,241 bytes of FineWeb-Edu | 63.4 s | 68.0 s | 726 MiB | 748 MiB | 3,083,142 | 1/3.5 | 283,622 | 131,309 |
+| 62,337,678 bytes of FineWeb-Edu: 3 sections and the branch's own file | 391.8 s | not run | 988 MiB | not run | 17,752,221 | 1/3.5 | 1,627,840 | 712,758, counted in each file |
 
-It keeps 7 to 11% more facts of the same texts than 8.5.0 (49,687, 71,748 and 265,230), so its files are 7 to 9% larger.
+The facts are those of 9.0.0. A few that a text says twice are now placed where it says them first; 9.0.0 placed them at the second.
 
-| | 9.0.0 | 8.5.0 |
+**Memory does not grow with the text.** It holds the part that is not yet a section, and what the readers of the four threads work with.
+With sections of 40,000 facts the same 62.3 MB kept 240 to 394 MiB in use in each of six minutes, by the average of the minute, as much in the fifth as in
+the first; the process had some 500 MiB and at most 862. With sections of the usual size it has up to a section's 524,288 facts more.
+
+| | 10.0.0 | 9.0.0 |
 |---|---:|---:|
-| The executable, without the grammar | 4,649,008 bytes | 4,579,344 bytes |
-| Its start (`meaning version`, the median of 20, three times) | 3.0 to 4.3 ms | 3.0 to 3.4 ms |
-| The page's engine (WebAssembly), compressed | 1,402,378 bytes | 1,358,067 bytes |
-| The grammar | 1,257,124 bytes | 3,449,245 bytes |
-| Its words | 539,043 bytes | in the grammar |
+| The executable, without the grammar | 5,054,640 bytes | 4,649,008 bytes |
+| Its start (`meaning version`, the median of 20, three times) | 3.4 to 3.5 ms | 3.0 to 4.3 ms |
+| The page's engine (WebAssembly), compressed | 1,562,186 bytes | 1,402,378 bytes |
+| The grammar | 1,257,124 bytes | the same |
+| Its words | 539,043 bytes | the same |
 
 A store keeps the grammar and its words once, 1.8 MB together, however many texts and branches it holds.
 
-`meaning serve` holds the whole program in the space. On the 10.7 MB, each question 6 times, in 3 processes, each release on the program it
-wrote:
+**A branch in one file.** `meaning serve` holds the whole program in the space. On the 10.7 MB, each question 6 times, in 3 processes:
 
-| Question to `serve` | 9.0.0 | 8.5.0 |
+| Question to `serve` | 10.0.0 | 9.0.0 |
 |---|---:|---:|
-| the program read and put in the space, before the first answer | 3.2 s | 3.4 to 3.7 s |
-| `ask dog`, `ask bacterium`, `ask city`, `ask leadership` | 2 to 16 ms | 1 to 17 ms |
-| `path dog animal`, `path cat animal` | 0.5 to 0.7 ms | 0.5 to 0.6 ms |
-| `impact water`, `impact bacterium`, `impact smoking` | 0.3 to 0.9 ms | 0.4 to 1.8 ms |
-| `find ? cause cancer`, `find bacterium cause ?`, `find ? is toxic`, `find ? produces oil` | 0.5 to 6 ms | 0.3 to 6 ms |
-| `findings`, and `findings` again | 201 to 208 ms, then under 1 ms | 438 to 532 ms, then under 1 ms |
-| Peak memory | 348 to 369 MiB | 292 to 300 MiB |
+| the program read and put in the space, before the first answer | 3.0 to 3.1 s | 3.2 s |
+| `ask dog`, `ask bacterium`, `ask city`, `ask leadership` | 2 to 19 ms | 2 to 16 ms |
+| `path dog animal`, `path cat animal` | 0.6 to 0.7 ms | 0.5 to 0.7 ms |
+| `impact water`, `impact bacterium`, `impact smoking` | 0.2 to 0.9 ms | 0.3 to 0.9 ms |
+| `find ? cause cancer`, `find bacterium cause ?`, `find ? is toxic`, `find ? produces oil` | 0.5 to 6 ms | 0.5 to 6 ms |
+| `findings`, and `findings` again | 219 to 300 ms, then under 1 ms | 201 to 208 ms, then under 1 ms |
+| Peak memory | 360 to 362 MiB | 348 to 369 MiB |
 
 A question in a process of its own (`ask water`, `ask dog`, `ask leadership`, `path dog animal`, `impact water`, `find ? cause cancer`,
-`find ? is toxic`, `findings`) puts in only its part and takes 0.8 to 1.0 s and 140 to 154 MiB on that program (the median of 3 each;
-8.5.0 0.6 to 0.9 s and 119 to 129 MiB: 9.0.0 loads the words file first, as the engine holds no word forms). So holding the program pays
-from about the fifth question on.
+`find ? is toxic`, `findings`) puts in only its part and takes 0.8 to 1.0 s and 145 to 158 MiB on that program (the median of 3 each).
+So holding the program pays from about the fifth question on.
 
-In the page's engine (WebAssembly, one thread, under Node.js, two runs) the first question to the 10.7 MB program takes 5.9 s, at 368 and
-390 MiB, and the next ones 3 to 24 ms, the first `findings` 0.3 s. A program made up to hold
-524,288 facts, the most held whole, took 27 s and 728 MiB with 7.3.0; one of 550,832, asked part by part, 2.7 s for the first question and 12
-to 77 ms for the next.
+**A branch in sections.** On the 62.3 MB, three runs of twelve questions one after another to `serve`, and of single questions each in a process of
+its own:
 
-On a program of 1,800,156 facts 6.0.0 took 3.4 to 4.0 s for `ask` and `path` at 492 to 728 MiB; 7.0.0 and later are not measured there.
+| Question | To `serve` | In a process of its own | Its peak memory |
+|---|---:|---:|---:|
+| `ask water`, the first question asked | 1.2 to 1.3 s | 1.2 s | 318 to 319 MiB |
+| `ask water` again | 0.5 to 0.6 s | | |
+| `ask photosynthesis` | 0.11 to 0.14 s | 0.8 to 0.9 s | 286 to 317 MiB |
+| `impact water` | 0.6 s | 1.3 to 1.4 s | 341 to 349 MiB |
+| `find ? causes cancer` | 0.3 to 0.4 s | 1.0 to 1.3 s | 321 to 334 MiB |
+| `path water cancer` | 0.14 to 0.15 s | 0.8 to 1.0 s | 294 to 309 MiB |
+| `ask person`, the slowest of the others | 1.0 s | | |
 
-- **Speed:** 115 to 168 KB/s on the 4 processors, the long documents the slowest, and 75 to 105 for 8.5.0 in turn with it. At those rates of
-  web text 50 GB would take three to five days. Not run beyond 11.8 MB: not verified. The page's engine (WebAssembly) read 1,000,000 bytes
-  in 21.4 and 22.9 s at 222 and 228 MiB on one thread under Node.js; 8.5.0's took 30 to 35 s at 571 to 587 MiB on another day. In a browser it
-  reads on up to 4 threads more, and the page stays usable: over 300 KB its longest pause was 28 ms, where 8.5.0's stood still for 6.4 s.
+After the twelve `serve` held 349 to 362 MiB. The three sections are not enough for an index, so each question asks them all. The same text cut into 40
+sections of 40,000 facts, 32 of them listed by two indexes, takes 1/3.2 of the text, as a name is held once in each section that says something
+of it; the same questions took 0.05 to 1.3 s and at most 282 MiB. How long a question takes on thousands of sections: not verified.
+
+In the page's engine (WebAssembly, one thread, under Node.js, two runs) the first question to the 10.7 MB program takes 5.5 s, at 386 and
+392 MiB, and the next ones 3 to 19 ms, the first `findings` 0.2 s (9.0.0 5.9 s, at 368 and 390 MiB).
+
+- **Speed:** 104 to 187 KB/s on the 4 processors, the long documents the slowest; 159 KB/s over the 62.3 MB. At that rate 50 GB would take 3.6
+  days on such a machine, and 50 TB ten years: a text of that size is read in parts by many machines, and their branches joined by `merge`,
+  which takes over the sections as they are. Not run beyond 62.3 MB: not verified. The page's engine (WebAssembly) read 1,000,000 bytes in 20.8 and
+  21.0 s at 224 and 229 MiB on one thread under Node.js. In a browser it reads on up to 4 threads more, and the page stays usable: over
+  300 KB its longest pause was 28 ms (9.0.0).
 - **Long headings:** a table of contents of 231 words, nearly all capitalized, is one sentence no linkage links whole:
   reading it alone takes 8 s and 605 MiB (measured with 6.2.0).
 
@@ -340,10 +387,10 @@ checks of what is read, what follows and what is found, and reads back sentences
 WordNet. CI deploys and releases only after it passes, and the release carries its report (`quality-<version>.md`). It fails when a check
 fails or a number falls below `tests/quality/baseline.txt`.
 
-Release 9.0.0 on the three sets. 8.5.0 is scored on the same sentences, with the facts judged for 9.0.0 listed, so that both are scored the
-same way:
+Release 10.0.0 on the three sets. It reads as 9.0.0 does, by the same grammar, and its numbers are the same. 8.5.0 is scored on the same
+sentences, with the facts judged for 9.0.0 listed, so that both are scored the same way:
 
-| Set | Sentences | Precision 9.0.0 | Precision 8.5.0 | Recall 9.0.0 | Recall 8.5.0 |
+| Set | Sentences | Precision 10.0.0 | Precision 8.5.0 | Recall 10.0.0 | Recall 8.5.0 |
 |---|---:|---:|---:|---:|---:|
 | Held out | 150 | 78.3% (397 of 507) | 75.4% (362 of 480) | 80.1% (121 of 151) | 74.2% (112 of 151) |
 | In whole documents of 449 to 641 KB | 117 | 67.0% (234 of 349) | 70.1% (211 of 301) | 67.6% (50 of 74) | 63.5% (47 of 74) |
@@ -356,7 +403,7 @@ same way:
   117 sentences (D088, D097, D100, D112) give 30 of the 115, and gave 3 of the 90. Without the four it is 72.7%, and 69.8% with 8.5.0. What is
   misread in them was not looked at and the grammar was not changed for them, as this set and the held-out one are never used for that.
 - **From facts to sentences and back:** 35 sentence patterns state known facts by how they are made ("Farmers need foods such as {as}, {bs},
-  and {cs}."). Filled with the 8,180 common nouns and 2,501 verbs of WordNet, 9.0.0 finds 99.0% of the 299,954 facts they state and 8.5.0 96.5%;
+  and {cs}."). Filled with the 8,180 common nouns and 2,501 verbs of WordNet, 10.0.0 finds 99.0% of the 299,954 facts they state and 8.5.0 96.5%;
   99.8% and 99.5% of the facts read are stated. The weakest pattern is a list of verbs ("Farmers buy bricks, sell tiles, and ..."), 96.0%. The
   table is in every release's report. It says that these kinds of sentence are read whatever the word, not how good the reader is on real
   text.
@@ -372,7 +419,7 @@ same way:
   that two of them write differently.
 - **What is missed:** 30 of the 151 required facts of the held-out set, and 118 of the 728 of the development set.
 
-What follows was measured with earlier releases, which read by another grammar, and not again with 9.0.0:
+What follows was measured with earlier releases, which read by another grammar, and not again since:
 
 - **Which word a phrase belongs to:** where the grammar allows both the verb and the noun before it, the definitions tell one of them in
   79% of 113 such places in web text (89), and rightly in 84% of those (75). The places were drawn from texts of FineWeb-Edu and judged when the definitions were

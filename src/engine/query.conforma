@@ -119,24 +119,56 @@ def tenths_str(tenths: Int) -> String {
   return str(tenths / 10) + "." + str(tenths % 10);
 }
 
+// What a branch holds, its own program written in a file of `own` bytes and its sections, in few words.
+def holds_text(p: Program, sections: List<Section>, own: Int) -> String {
+  let all = with_sections(p, sections, own);
+  return str(own) + " bytes" + match (len(sections) > 0) { true => ", and " + sections_str(sections), false => "", } + " for " +
+         str(all.text_bytes) + " bytes of text (" + ratio_str(all.text_bytes, all.size) + "), " + str(all.facts) + " facts, " +
+         str(all.names) + " names" + match (len(sections) > 0) { true => " (counted in each)", false => "", };
+}
+
+// A program and the sections before it added up.
+def with_sections(p: Program, sections: List<Section>, own: Int) -> Section {
+  var all = Section([], 0, p.text_bytes, p.parts, p.read, len(p.names), len(p.facts), p.repeats, len(p.sources), own);
+  for one in sections {
+    all = all.plus(one);
+  }
+  return all;
+}
+
+def sections_str(sections: List<Section>) -> String {
+  var size = 0;
+  var count = 0;
+  for one in sections {
+    size += one.size;
+    count += max(1, one.over);
+  }
+  return match (count == 1) { true => "1 section of ", false => str(count) + " sections of ", } + str(size) + " bytes";
+}
+
 def info_text(l: Loaded, file_bytes: Int, trusted: List<Bytes>) -> String {
   let p = l.program;
+  let all = with_sections(p, l.sections, file_bytes);
   var kinds = 0;
   for n in p.names {
     if (n.kind) {
       kinds += 1;
     }
   }
-  var out = "bytes      " + str(file_bytes) + "\n";
-  out += "text       " + str(p.text_bytes) + " bytes read from " + str(len(p.sources)) + " sources in " + str(p.parts) + " parts\n";
+  var out = "bytes      " + str(file_bytes) + match (len(l.sections) > 0) { true => ", and " + sections_str(l.sections), false => "", } + "\n";
+  out += "text       " + str(all.text_bytes) + " bytes read from " + str(all.sources) + " sources in " + str(all.parts) + " parts\n";
   if (l.head.ratio > 0) {
-    out += "ratio      " + ratio_str(p.text_bytes, file_bytes) + " (held to 1/" + str(l.head.ratio) + " by a release before 4.6)\n";
+    out += "ratio      " + ratio_str(all.text_bytes, all.size) + " (held to 1/" + str(l.head.ratio) + " by a release before 4.6)\n";
   } else {
-    out += "ratio      " + ratio_str(p.text_bytes, file_bytes) + " (no limit: every fact read is kept)\n";
+    out += "ratio      " + ratio_str(all.text_bytes, all.size) + " (no limit: every fact read is kept)\n";
   }
-  out += "facts      " + str(len(p.facts)) + " kept of " + str(p.read) + " read (" + str(p.let_go) + " let go)" +
-         match (p.repeats > 0) { true => ", " + str(p.repeats) + " more places where another text says one", false => "", } + "\n";
-  out += "names      " + str(len(p.names)) + " (" + str(kinds) + " kinds, " + str(len(p.names) - kinds) + " individuals)\n";
+  out += "facts      " + str(all.facts) + " kept of " + str(all.read) + " read" +
+         match (p.let_go > 0) { true => " (" + str(p.let_go) + " let go by a release before 10.0)", false => "", } +
+         match (all.again > 0) { true => ", " + str(all.again) + " more places where another text says one", false => "", } + "\n";
+  out += "names      " + match (len(l.sections) > 0) {
+    true => str(all.names) + ", counted in each section",
+    false => str(len(p.names)) + " (" + str(kinds) + " kinds, " + str(len(p.names) - kinds) + " individuals)",
+  } + "\n";
   out += "offsets    " + match (l.head.grain == 0) { true => "to the byte", false => "to " + str(1 << l.head.grain) + " bytes (grain " + str(l.head.grain) + ")", } + "\n";
   out += "digest     " + hex(l.digest) + "\n";
   var zero = true;
@@ -164,12 +196,12 @@ def info_text(l: Loaded, file_bytes: Int, trusted: List<Bytes>) -> String {
   return out;
 }
 
-// The sources: each one's number, the SHA-1 of its text, its bytes and the SHA-256 of the grammar that read it ("-" for none).
-def sources_text(p: Program) -> String {
+// Sources: each one's number, from `first` on, the SHA-1 of its text, its bytes and the SHA-256 of the grammar that read it ("-" for none).
+def sources_text(sources: List<Source>, first: Int) -> String {
   var out = "";
-  for i in 0 .. len(p.sources) {
-    let s = p.sources[i];
-    out += str(i) + "\t" + hex(s.sha1) + "\t" + str(s.bytes) + "\t" + match (len(s.grammar) > 0) { true => hex(s.grammar), false => "-", } +
+  for i in 0 .. len(sources) {
+    let s = sources[i];
+    out += str(first + i) + "\t" + hex(s.sha1) + "\t" + str(s.bytes) + "\t" + match (len(s.grammar) > 0) { true => hex(s.grammar), false => "-", } +
            "\n";
   }
   return out;
@@ -180,7 +212,6 @@ def facts_text(p: Program, limit: Int) -> String {
   var n = 0;
   for f in p.in_text_order() {
     if (n >= limit) {
-      out += "... " + str(p.held() - n) + " more\n";
       break;
     }
     out += p.gate_str(f.fact) + "\t" + p.where_str(f.where) + "\n";
@@ -209,12 +240,12 @@ def fields_text(p: Program, limit: Int) -> String {
 }
 
 struct Count {
-  id: Int,
+  name: Named,
   n: Int,
 }
 
-// The names the most facts name, the most first.
-def entities_text(p: Program, most: Int) -> String {
+// How many facts name each name.
+def Program.uses(p: Program) -> List<Int> {
   var uses: List<Int> = [];
   for i in 0 .. len(p.names) {
     uses.append(0);
@@ -230,15 +261,29 @@ def entities_text(p: Program, most: Int) -> String {
       _ => {}
     }
   }
+  return uses;
+}
+
+// The names the most facts name, the most first.
+def Program.most_named(p: Program, most: Int) -> List<Count> {
+  let uses = p.uses();
   var cs: List<Count> = [];
   for i in 0 .. len(p.names) {
-    cs.append(Count(i, uses[i]));
+    cs.append(Count(p.names[i], uses[i]));
   }
-  let names = p.names;
-  sort_by(inout cs, fn(a: Count, b: Count) -> Bool => a.n > b.n || (a.n == b.n && names[a.id].name < names[b.id].name));
+  return first_of(cs, most);
+}
+
+def first_of(counts: List<Count>, most: Int) -> List<Count> {
+  var cs = counts;
+  sort_by(inout cs, fn(a: Count, b: Count) -> Bool => a.n > b.n || (a.n == b.n && a.name.name < b.name.name));
+  return slice(cs, 0, min(most, len(cs)));
+}
+
+def counts_text(cs: List<Count>) -> String {
   var out = "";
-  for i in 0 .. min(most, len(cs)) {
-    out += str(cs[i].n) + "\t" + p.names[cs[i].id].name + "\t" + kind_word(p.names[cs[i].id]) + "\n";
+  for c in cs {
+    out += str(c.n) + "\t" + c.name.name + "\t" + kind_word(c.name) + "\n";
   }
   return out;
 }
@@ -1148,6 +1193,17 @@ def Run.path(inout run: Run, p: Program, c: Compiled, a: String, b: String) -> R
 // bacteria to the infection), then the same from those, and so on: each with the hop it was reached at and the fact that
 // reached it.
 def Run.impact(inout run: Run, p: Program, c: Compiled, name: String, hops: Int, limit: Int) -> Result<String, String> with actor_io {
+  let r = try run.reached(p, c, name, hops, limit);
+  return Ok(r.said);
+}
+
+// The lines of `impact`, and the names they are about, the one asked for first.
+struct Reached {
+  said: String,
+  names: List<Int>,
+}
+
+def Run.reached(inout run: Run, p: Program, c: Compiled, name: String, hops: Int, limit: Int) -> Result<Reached, String> with actor_io {
   let ids = c.asked(p, name);
   if (len(ids) == 0) {
     return Err("no name " + name + " in the program");
@@ -1213,7 +1269,7 @@ def Run.impact(inout run: Run, p: Program, c: Compiled, name: String, hops: Int,
     }
     front = next;
   }
-  return Ok(out);
+  return Ok(Reached(out, keys(seen)));
 }
 
 // ---------------------------------------------------------------- findings
@@ -1731,49 +1787,4 @@ def Run.drawn(inout run: Run, p: Program, c: Compiled, name: String, most: Int) 
   return Ok(out + leaves + "spheres\t" + str(placed) + "\t" + str(at) + "\nentries\t" + str(entries) + "\t" + str(edges) +
             "\nlens\t" + str(lens) +
             "\t" + str(stated_n) + "\t" + str(unplaced) + "\n");
-}
-
-// ---------------------------------------------------------------- one question alone
-
-// Each question of a program that is not held: what it needs put in the space, the answer, and the space empty again.
-def ask_text(p: Program, c: Compiled, name: String, limit: Int) -> Result<String, String> with actor_io {
-  var r = Run.part(p, c);
-  let out = r.ask(p, c, name, limit);
-  r.answered();
-  return out;
-}
-
-def found_text(p: Program, c: Compiled, subject: String, kind: String, object: String, limit: Int) -> Result<String, String> with actor_io {
-  var r = Run.part(p, c);
-  let out = r.find(p, c, subject, kind, object, limit);
-  r.answered();
-  return out;
-}
-
-def path_text(p: Program, c: Compiled, a: String, b: String) -> Result<String, String> with actor_io {
-  var r = Run.part(p, c);
-  let out = r.path(p, c, a, b);
-  r.answered();
-  return out;
-}
-
-def impact_text(p: Program, c: Compiled, name: String, hops: Int, limit: Int) -> Result<String, String> with actor_io {
-  var r = Run.part(p, c);
-  let out = r.impact(p, c, name, hops, limit);
-  r.answered();
-  return out;
-}
-
-def findings_of(p: Program, c: Compiled) -> List<String> with actor_io {
-  var r = Run.part(p, c);
-  let out = r.findings(p, c);
-  r.answered();
-  return out;
-}
-
-def space_text(p: Program, c: Compiled, name: String, most: Int) -> Result<String, String> with actor_io, approx_route {
-  var r = Run.part(p, c);
-  let out = r.drawn(p, c, name, most);
-  renew(Meaning);   // with no name, the whole program was put in
-  return out;
 }

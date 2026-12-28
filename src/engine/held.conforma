@@ -4,7 +4,8 @@
 // and the space's index alone says which facts it is about: the names, the kinds of link, the figures and the dates are its
 // entries and every fact is an edge of it. Nothing of this is stored in the file. A process that answers one question (each other
 // command of `meaning`) reads the file itself and puts in only what that question needs, as is done here for a program of more
-// than WHOLE facts.
+// than WHOLE facts. Of a branch with sections the files are held by actors of their own, and each question asks them for the texts it is
+// about (asking.conforma).
 
 import "program.conforma";
 import "file.conforma";
@@ -13,16 +14,20 @@ import "expand.conforma";
 import "compiled.conforma";
 import "world.conforma";
 import "query.conforma";
+import "ingest.conforma";
+import "sections.conforma";
+import "asking.conforma";
 
-// The most facts of a program held in the space whole, well within the 2 GiB a page's memory stops at: as WebAssembly that many
-// took 27 seconds to put in and 728 MiB in all (275,416 facts 12.7 seconds and 509 MiB). A larger program is asked part by part
-// instead, with the same answers.
-const WHOLE = 1 << 19;
+// The most facts of a program held in the space whole, as many as a section holds, well within the 2 GiB a page's memory stops at: as
+// WebAssembly that many took 27 seconds to put in and 728 MiB in all (275,416 facts 12.7 seconds and 509 MiB). A larger program is
+// asked part by part instead, with the same answers.
+const WHOLE = SECTION;
 
 // A program file read and compiled (compiled.conforma) once for the questions that follow it: again only when it is no longer
 // the file held (its digest differs), and its findings worked out once, when they are first asked for.
 struct Kept {
   path: String,
+  files: Files,        // of a branch with sections: its own file as it is, and what follows of no program
   digest: Bytes,       // the digest the file held was written with; empty when nothing is held
   program: Program,
   compiled: Compiled,
@@ -30,10 +35,11 @@ struct Kept {
 }
 
 def Kept.none() -> Kept {
-  return Kept("", [], Program.empty(), compile_program(Program.empty()), None);
+  return Kept("", Files("", [], [], []), [], Program.empty(), compile_program(Program.empty()), None);
 }
 
-// The program file at `path` read and compiled, unless it is the one held, which was at `held` with the digest `digest`.
+// The program file at `path` read and compiled, unless it is the one held, which was at `held` with the digest `digest`. The store it
+// is a branch of is the directory it is in.
 def newer(path: String, held: String, digest: Bytes) -> Result<Option<Kept>, String> with io {
   if (path == held && len(digest) > 0) {
     match (digest_in(path)) {
@@ -45,9 +51,14 @@ def newer(path: String, held: String, digest: Bytes) -> Result<Option<Kept>, Str
       Err(e) => {}   // told below, by reading the file
     }
   }
-  let l = try decode_at(try program_bytes(path), path);
+  let data = try program_bytes(path);
+  let files = try files_in(directory_of(path), data, path);
+  if (len(files.sections) > 0) {
+    return Ok(Some(Kept(path, files, files.digest, Program.empty(), compile_program(Program.empty()), None)));
+  }
+  let l = try decode_at(data, path);
   let c = compile_program(l.program);
-  return Ok(Some(Kept(path, l.digest, l.program, c, None)));
+  return Ok(Some(Kept(path, Files("", [], [], []), l.digest, l.program, c, None)));
 }
 
 // The program file at `path` held, and the whole of it in the space, unless it is already.
@@ -56,7 +67,9 @@ def ready(path: String, inout kept: Kept, inout run: Run) -> Result<Unit, String
     Some(k) => {
       let_go(inout run);
       kept = k;
-      run = run_of(kept.program, kept.compiled, WHOLE);
+      if (len(kept.files.sections) == 0) {
+        run = run_of(kept.program, kept.compiled, WHOLE);
+      }
     }
     None => {}
   }
@@ -85,50 +98,23 @@ actor Held [pinned: true] {
     return Ok();
   }
 
-  on Ask(path: String, name: String, limit: Int) -> Result<String, String> with io, actor_io {
+  on Answer(path: String, q: Question) -> Result<String, String> with io, actor_io, approx_route {
     try ready(path, inout kept, inout run);
-    let answer = run.ask(kept.program, kept.compiled, name, limit);
-    run.answered();
-    return answer;
-  }
-
-  on Find(path: String, subject: String, kind: String, object: String, limit: Int) -> Result<String, String> with io, actor_io {
-    try ready(path, inout kept, inout run);
-    let answer = run.find(kept.program, kept.compiled, subject, kind, object, limit);
-    run.answered();
-    return answer;
-  }
-
-  on Impact(path: String, name: String, hops: Int, limit: Int) -> Result<String, String> with io, actor_io {
-    try ready(path, inout kept, inout run);
-    let answer = run.impact(kept.program, kept.compiled, name, hops, limit);
-    run.answered();
-    return answer;
-  }
-
-  on Findings(path: String, limit: Int) -> Result<String, String> with io, actor_io {
-    try ready(path, inout kept, inout run);
-    if (is_none(kept.found)) {
-      let found = run.findings(kept.program, kept.compiled);
-      run.answered();
-      kept.found = Some(found);
+    if (len(kept.files.sections) > 0) {
+      return kept.files.answer(q);
     }
-    return Ok(findings_text(kept.program, kept.compiled, unwrap_or(kept.found, []), limit));
-  }
-
-  on Path(path: String, a: String, b: String) -> Result<String, String> with io, actor_io {
-    try ready(path, inout kept, inout run);
-    let answer = run.path(kept.program, kept.compiled, a, b);
-    run.answered();
-    return answer;
-  }
-
-  // The space drawn: all of it, or the part a question about `name` finds its answer in.
-  on Draw(path: String, name: String, most: Int) -> Result<String, String> with io, actor_io, approx_route {
-    try ready(path, inout kept, inout run);
-    let answer = run.drawn(kept.program, kept.compiled, name, most);
-    run.answered();
-    return answer;
+    match (q) {
+      Against(limit) => {
+        if (is_none(kept.found)) {
+          let found = run.findings(kept.program, kept.compiled);
+          run.answered();
+          kept.found = Some(found);
+        }
+        return Ok(findings_text(kept.program, kept.compiled, unwrap_or(kept.found, []), limit));
+      }
+      _ => {}
+    }
+    return run.answer(kept.program, kept.compiled, q);
   }
 
   // What is held let go, the space with it.
@@ -143,4 +129,5 @@ actor Held [pinned: true] {
 // hold both in memory.
 def forget_held() with actor_io {
   let _ = await Held("main") ? Forget();
+  let _ = await OpenFiles("main") ? Forget();
 }

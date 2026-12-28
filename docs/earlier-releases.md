@@ -5,13 +5,66 @@ report. These are kept as they were written with each release: the texts, sizes 
 
 ## Time, memory and size
 
+Release 9.0.0, the native executable, 4 processors, `ingest --rows`, with nothing else running, and 8.5.0 in turn with it (two runs each of the
+first text, one of the others):
+
+| Text | Read and written | 8.5.0 | Peak memory | 8.5.0 | Program bytes | Of the text | Facts kept | Names | Let go |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 2,021,245 bytes of FineWeb-Edu | 12.0 and 16.0 s | 20.2 and 20.5 s | 378 and 405 MiB | 644 MiB | 620,492 | 1/3.3 | 53,515 | 30,848 | 0 |
+| 3,068,571 bytes: 6 documents of 449 to 641 KB | 26.7 s | 40.7 s | 532 MiB | 755 MiB | 848,677 | 1/3.6 | 79,537 | 40,722 | 0 |
+| 10,700,241 bytes of FineWeb-Edu | 68.0 s | 102.2 s | 748 MiB | 770 MiB | 3,083,142 | 1/3.5 | 283,622 | 131,309 | 0 |
+
+It keeps 7 to 11% more facts of the same texts than 8.5.0 (49,687, 71,748 and 265,230), so its files are 7 to 9% larger.
+
+| | 9.0.0 | 8.5.0 |
+|---|---:|---:|
+| The executable, without the grammar | 4,649,008 bytes | 4,579,344 bytes |
+| Its start (`meaning version`, the median of 20, three times) | 3.0 to 4.3 ms | 3.0 to 3.4 ms |
+| The page's engine (WebAssembly), compressed | 1,402,378 bytes | 1,358,067 bytes |
+| The grammar | 1,257,124 bytes | 3,449,245 bytes |
+| Its words | 539,043 bytes | in the grammar |
+
+A store keeps the grammar and its words once, 1.8 MB together, however many texts and branches it holds.
+
+`meaning serve` holds the whole program in the space. On the 10.7 MB, each question 6 times, in 3 processes, each release on the program it
+wrote:
+
+| Question to `serve` | 9.0.0 | 8.5.0 |
+|---|---:|---:|
+| the program read and put in the space, before the first answer | 3.2 s | 3.4 to 3.7 s |
+| `ask dog`, `ask bacterium`, `ask city`, `ask leadership` | 2 to 16 ms | 1 to 17 ms |
+| `path dog animal`, `path cat animal` | 0.5 to 0.7 ms | 0.5 to 0.6 ms |
+| `impact water`, `impact bacterium`, `impact smoking` | 0.3 to 0.9 ms | 0.4 to 1.8 ms |
+| `find ? cause cancer`, `find bacterium cause ?`, `find ? is toxic`, `find ? produces oil` | 0.5 to 6 ms | 0.3 to 6 ms |
+| `findings`, and `findings` again | 201 to 208 ms, then under 1 ms | 438 to 532 ms, then under 1 ms |
+| Peak memory | 348 to 369 MiB | 292 to 300 MiB |
+
+A question in a process of its own (`ask water`, `ask dog`, `ask leadership`, `path dog animal`, `impact water`, `find ? cause cancer`,
+`find ? is toxic`, `findings`) puts in only its part and takes 0.8 to 1.0 s and 140 to 154 MiB on that program (the median of 3 each;
+8.5.0 0.6 to 0.9 s and 119 to 129 MiB: 9.0.0 loads the words file first, as the engine holds no word forms). So holding the program pays
+from about the fifth question on.
+
+In the page's engine (WebAssembly, one thread, under Node.js, two runs) the first question to the 10.7 MB program takes 5.9 s, at 368 and
+390 MiB, and the next ones 3 to 24 ms, the first `findings` 0.3 s. A program made up to hold
+524,288 facts, the most held whole, took 27 s and 728 MiB with 7.3.0; one of 550,832, asked part by part, 2.7 s for the first question and 12
+to 77 ms for the next.
+
+On a program of 1,800,156 facts 6.0.0 took 3.4 to 4.0 s for `ask` and `path` at 492 to 728 MiB; 7.0.0 and later are not measured there.
+
+- **Speed:** 115 to 168 KB/s on the 4 processors, the long documents the slowest, and 75 to 105 for 8.5.0 in turn with it. At those rates of
+  web text 50 GB would take three to five days. Not run beyond 11.8 MB: not verified. The page's engine (WebAssembly) read 1,000,000 bytes
+  in 21.4 and 22.9 s at 222 and 228 MiB on one thread under Node.js; 8.5.0's took 30 to 35 s at 571 to 587 MiB on another day. In a browser it
+  reads on up to 4 threads more, and the page stays usable: over 300 KB its longest pause was 28 ms, where 8.5.0's stood still for 6.4 s.
+- **Long headings:** a table of contents of 231 words, nearly all capitalized, is one sentence no linkage links whole:
+  reading it alone takes 8 s and 605 MiB (measured with 6.2.0).
+
 Release 8.5.0, the native executable, 4 processors, `ingest --rows`, with nothing else running, and 8.4.0 in turn with it (two runs each of the
 first text, one of the others):
 
 | Text | Read and written | 8.4.0 | Peak memory | 8.4.0 | Program bytes | Of the text | Facts kept | Names | Let go |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | 2,021,245 bytes of FineWeb-Edu | 14.9 and 15.4 s | 14.2 and 15.8 s | 644 MiB | 613 and 616 MiB | 578,796 | 1/3.5 | 49,687 | 29,106 | 0 |
-| 3,068,561 bytes: 6 documents of 449 to 641 KB | 41.9 s | 44.8 s | 821 MiB | 827 MiB | 794,284 | 1/3.9 | 71,749 | 37,940 | 0 |
+| 3,068,571 bytes: 6 documents of 449 to 641 KB | 41.9 s | 44.8 s | 821 MiB | 827 MiB | 794,284 | 1/3.9 | 71,749 | 37,940 | 0 |
 | 10,700,241 bytes of FineWeb-Edu | 99.0 s | 100.1 s | 810 MiB | 754 MiB | 2,882,099 | 1/3.7 | 265,230 | 124,337 | 0 |
 
 It keeps 2% fewer facts of the same texts than 8.4.0 (50,613, 73,100 and 269,938), as it reads fewer wrongly (below).
@@ -60,7 +113,7 @@ first text, one of the others):
 | Text | Read and written | 8.3.0 | Peak memory | 8.3.0 | Program bytes | Of the text | Facts kept | Names | Let go |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | 2,021,245 bytes of FineWeb-Edu | 21.7 and 22.3 s | 21.5 and 23.1 s | 613 MiB | 613 MiB | 583,212 | 1/3.5 | 50,613 | 29,072 | 0 |
-| 3,068,561 bytes: 6 documents of 449 to 641 KB | 54.7 s | 60.0 s | 791 MiB | 751 MiB | 802,646 | 1/3.8 | 73,100 | 37,971 | 0 |
+| 3,068,571 bytes: 6 documents of 449 to 641 KB | 54.7 s | 60.0 s | 791 MiB | 751 MiB | 802,646 | 1/3.8 | 73,100 | 37,971 | 0 |
 | 10,700,241 bytes of FineWeb-Edu | 122.0 s | 124.0 s | 803 MiB | 774 MiB | 2,910,245 | 1/3.7 | 269,938 | 124,127 | 0 |
 
 8.4.0 reads as 8.3.0 does: the three files are the same byte for byte. The machine is shared and was slower than earlier that day, when
@@ -110,7 +163,7 @@ Release 8.3.0, the native executable, 4 processors, `ingest --rows`, with nothin
 | Text | Read and written | Peak memory | Program bytes | Of the text | Facts kept | Names | Let go |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | 2,021,245 bytes of FineWeb-Edu | 19.0 to 21.3 s (3 runs) | 613 MiB | 583,212 | 1/3.5 | 50,613 | 29,072 | 0 |
-| 3,068,561 bytes: 6 documents of 449 to 641 KB | 41.8 s (1 run) | 877 MiB | 802,646 | 1/3.8 | 73,100 | 37,971 | 0 |
+| 3,068,571 bytes: 6 documents of 449 to 641 KB | 41.8 s (1 run) | 877 MiB | 802,646 | 1/3.8 | 73,100 | 37,971 | 0 |
 | 10,700,241 bytes of FineWeb-Edu | 93.4 and 106.0 s (2 runs) | 756 and 769 MiB | 2,910,245 | 1/3.7 | 269,938 | 124,127 | 0 |
 
 In turn on the same machine 8.2.0 read the 2 MB in 20.2 to 20.6 s (3 runs), the six documents in 41.8 s and the 10.7 MB in 91.4 and
