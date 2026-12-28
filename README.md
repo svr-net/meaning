@@ -311,6 +311,9 @@ puts the same sentences and questions to the site's engine and fails when a fact
 
 ## Measured
 
+10.1.0 changes the page and not the engine: the executable's numbers here are 10.0.0's, and the page's in a browser, at the end, are
+10.1.0's.
+
 Release 10.0.0, the native executable, 4 processors, `ingest --rows`, with nothing else running; the times and memory of 9.0.0 were measured
 earlier on the same day (two runs each of the first text, one of the others):
 
@@ -373,11 +376,21 @@ of it; the same questions took 0.05 to 1.3 s and at most 282 MiB. How long a que
 In the page's engine (WebAssembly, one thread, under Node.js, two runs) the first question to the 10.7 MB program takes 5.5 s, at 386 and
 392 MiB, and the next ones 3 to 19 ms, the first `findings` 0.2 s (9.0.0 5.9 s, at 368 and 390 MiB).
 
+In a browser (Chromium, 4 processors, the page and its engine in workers), 10.1.0 and 10.0.0 in turn, two runs each:
+
+| In the page | 10.1.0 | 10.0.0 |
+|---|---:|---:|
+| 1,000,000 bytes of the long documents read, with 3 workers | 8.8 s | 8.7 and 8.9 s |
+| the longest the page stood still meanwhile | 9 and 13 ms | 11 and 15 ms |
+| after a reload, the first question to them | 0.5 s | 0.9 s |
+| after a reload, the first question to the program of the 10.7 MB | 5.8 and 6.0 s | 6.2 and 6.4 s |
+| after a reload, `ask photosynthesis` of the 62.3 MB in sections | 2.1 and 2.2 s | 2.0 and 2.1 s |
+| `meaning.js` | 162 lines | 278 lines |
+
 - **Speed:** 104 to 187 KB/s on the 4 processors, the long documents the slowest; 159 KB/s over the 62.3 MB. At that rate 50 GB would take 3.6
   days on such a machine, and 50 TB ten years: a text of that size is read in parts by many machines, and their branches joined by `merge`,
   which takes over the sections as they are. Not run beyond 62.3 MB: not verified. The page's engine (WebAssembly) read 1,000,000 bytes in 20.8 and
-  21.0 s at 224 and 229 MiB on one thread under Node.js. In a browser it reads on up to 4 threads more, and the page stays usable: over
-  300 KB its longest pause was 28 ms (9.0.0).
+  21.0 s at 224 and 229 MiB on one thread under Node.js; in a browser it reads on up to 4 threads more.
 - **Long headings:** a table of contents of 231 words, nearly all capitalized, is one sentence no linkage links whole:
   reading it alone takes 8 s and 605 MiB (measured with 6.2.0).
 
