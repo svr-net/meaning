@@ -1003,19 +1003,12 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   check("a fact read again is one fact", len(twice.facts) == len(p0.facts), str(len(twice.facts)) + " against " + str(len(p0.facts)));
 
   // ---- read in pieces as read whole: the same facts, places and SHA-1
-  var r = Reading.start(0);
   var pieces = Program.empty();
   let b = bytes(WORLD);
-  var pos = 0;
   var small = o;
   small.max_segment = 300;
   small.batch = 2;
-  while (pos < len(b)) {
-    let to = min(len(b), pos + 7);
-    try r.feed_into(inout pieces, g, slice(b, pos, to), false, small);
-    pos = to;
-  }
-  let got = try r.finish(inout pieces, g, small);
+  let got = try read_pieces(inout pieces, g, b, 7, small);
   check("incremental reading gives the same SHA-1", got.sha1 == p0.sources[0].sha1 && pieces.sources == [got], hex(got.sha1));
   check("incremental reading gives the same facts", lines_of(pieces) == lines_of(p0), str(lines_of(pieces)));
   check("parts are cut at most max_segment", pieces.parts >= len(b) / 300, str(pieces.parts) + " parts");
@@ -1036,19 +1029,17 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
                "{\"row_idx\":1,\"row\":{\"text\":\"A dog is a mammal. \\u00c9cole\"}}]}";
   var rows = o;
   rows.rows = true;
-  var rr = Reading.start(0);
   var rp = Program.empty();
   let ab = bytes(answer);
-  pos = 0;
-  while (pos < len(ab)) {
-    let to = min(len(ab), pos + 5);
-    try rr.feed_into(inout rp, g, slice(ab, pos, to), false, rows);
-    pos = to;
-  }
-  try rr.feed_into(inout rp, g, [], true, rows);
-  let rsrc = try rr.finish(inout rp, g, rows);
+  let rsrc = try read_pieces(inout rp, g, ab, 5, rows);
   let joined = "A poodle is a dog.\nIt \"barks\".\n\nA dog is a mammal. \u{C9}cole";
-  check("rows: the source is the rows' texts", rsrc.sha1 == sha1(bytes(joined)) && rp.sources == [rsrc] && rr.texts == 2, str(rr.texts) + " texts");
+  check("rows: the source is the rows' texts", rsrc.sha1 == sha1(bytes(joined)) && rp.sources == [rsrc] && rp.starts == [[32]],
+        str(rp.starts));
+  var no_rows = Program.empty();
+  let textless = read_pieces(inout no_rows, g, bytes("{\"rows\":[]}"), 100, rows);
+  check("rows: an answer without a text is an error", is_err(textless), str(textless));
+  let half = read_pieces(inout no_rows, g, slice(ab, 0, 70), 100, rows);
+  check("rows: an answer that ends inside a text is an error", is_err(half), str(half));
   // ---- short forms: what each stands for, from where a text says so to its end
   let fund_text = "The Climate Action Fund (CAF) supports farmers. The CAF was founded in 1990. " + WORLD + " CAF opposes tariffs.";
   let funds = try read_text(g, fund_text, o);
@@ -1372,9 +1363,7 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   check("what is kept does not depend on how parts are read together", b1.let_go > 0 && lines_of(b1) == lines_of(b64),
         str(len(b1.facts)) + " against " + str(len(b64.facts)));
   var again = try read_text(g, big, bounded);
-  var r2 = Reading.start(len(again.sources));
-  try r2.feed_into(inout again, g, bytes(big), true, bounded);
-  let src2 = try r2.finish(inout again, g, bounded);
+  let src2 = try read_pieces(inout again, g, bytes(big), 1 << 30, bounded);
   var elsewhere = 0;
   for g in keys(again.facts) {
     if (again.facts[g].source != 0) {

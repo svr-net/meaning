@@ -57,7 +57,7 @@ const ARC: Float = 0.3;                 // how far from its world's centre a fig
 const STEM_BALL: Float = 0.03;          // a stem's radius, 0.84 from the centre of its world
 const DOING_BALL: Float = 0.0006;       // a doing's, 0.021 from the centre of its stem's
 const JOINS = "=";                      // before the label of an edge between two names of which a text's use is told apart
-const EDGE_BATCH = 65536;               // edges put in the space in one message
+const EDGE_BATCH = 65536;               // facts put in the space in one message
 
 // What a run holds beside the space: the trees it placed, and the wordings, which are more than their entries say. The other entries
 // are references into the program and say what they stand for themselves (`end_at`): a name by its number, a figure and a date by
@@ -178,7 +178,7 @@ def drawn(text: String) -> Vec {
   var v: Vec = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
   var h = fnv1a(bytes(text));
   for half in 0 .. 2 {
-    h = fnv1a_more(h, pack(u64(half)));   // eight rounds more, so that the last letter reaches every bit
+    h = fnv1a_more(h, [u8(half)]);   // a round more, so that the last letter reaches further
     for k in 0 .. 8 {
       v[half * 8 + k] = float(int((h >> (8 * k)) & 255)) / 127.5 - 1.0;
     }
@@ -287,6 +287,46 @@ def Run.entry(r: Run, n: Int) -> String {
   return match (n >= 0 && (r.whole() || has(r.names, n))) { true => entry_of(n), false => "", };
 }
 
+// Where a name that holds no other goes: about the middle of the spheres of what the texts say it is, and the entries of those
+// (none: no tree has it).
+struct Home {
+  centre: Vec,
+  within: List<String>,
+}
+
+def Run.home(r: Run, p: Program, n: Int) -> Home {
+  var t = 0;
+  while (t < len(r.trees) && !has(r.trees[t].tree.parents, n)) {
+    t += 1;
+  }
+  if (t == len(r.trees)) {
+    return Home([], []);
+  }
+  var slots: List<Int> = [];
+  for h in r.trees[t].tree.parents_of(n) {
+    for s in r.trees[t].lifted(h) {
+      if (!contains(slots, s)) {
+        slots.append(s);
+      }
+    }
+  }
+  var c: Vec = r.trees[t].slots[slots[0]].centre;
+  if (len(slots) == 1) {
+    let word = r.seed(p, n);
+    c = near(c, word, r.trees[t].slots[slots[0]].radius * (0.22 + 0.17 * drawn(word)[0]));
+  } else {
+    var sum: Vec = c * 0.0;
+    for s in slots {
+      sum = sum + r.trees[t].slots[s].centre;
+    }
+    let m = norm(sum);
+    if (m > 1e-12) {
+      c = sum * (1.0 / m);
+    }
+  }
+  return Home(c, collect(slots, fn(s: Int) => r.trees[t].slots[s].name));
+}
+
 // The names, and uses of names, that have no entry yet put in as points. A name of a tree is a point where the spheres of what holds it overlap: it
 // is proposed in its holder, short of where the spheres it holds are proposed, or, with more holders, where their centres point
 // together, and Conforma puts it where it lies in as many of them as it can (`fit_caps` with a radius of 0), chosen by where they
@@ -294,10 +334,7 @@ def Run.entry(r: Run, n: Int) -> String {
 // place, is a point between the worlds, in none of them.
 def Run.put_names(inout r: Run, p: Program, ids: List<Int>) with actor_io {
   r.begin();
-  var free: List<Int> = [];
-  var names: List<Int> = [];
-  var centres: List<Vec> = [];
-  var withins: List<List<String>> = [];
+  var fresh: List<Int> = [];
   for n in ids {
     if (r.whole()) {
       if (any(r.trees, fn(g: Geometry) => has(g.of, n))) {   // put in once, all of them: those that hold others are in already
@@ -309,43 +346,22 @@ def Run.put_names(inout r: Run, p: Program, ids: List<Int>) with actor_io {
       }
       r.names[n] = true;
     }
-    var t = 0;
-    while (t < len(r.trees) && !has(r.trees[t].tree.parents, n)) {
-      t += 1;
-    }
-    if (t == len(r.trees)) {
-      free.append(n);
+    fresh.append(n);
+  }
+  // where each belongs, worked out on every thread
+  let homes = par_collect(fresh, fn(n: Int) => r.home(p, n));
+  var free: List<Int> = [];
+  var names: List<Int> = [];
+  var centres: List<Vec> = [];
+  var withins: List<List<String>> = [];
+  for i in 0 .. len(fresh) {
+    if (len(homes[i].within) == 0) {
+      free.append(fresh[i]);
       continue;
     }
-    var slots: List<Int> = [];
-    for h in r.trees[t].tree.parents_of(n) {
-      for s in r.trees[t].lifted(h) {
-        if (!contains(slots, s)) {
-          slots.append(s);
-        }
-      }
-    }
-    var c: Vec = r.trees[t].slots[slots[0]].centre;
-    if (len(slots) == 1) {
-      let word = r.seed(p, n);
-      c = near(c, word, r.trees[t].slots[slots[0]].radius * (0.22 + 0.17 * drawn(word)[0]));
-    } else {
-      var sum: Vec = c * 0.0;
-      for s in slots {
-        sum = sum + r.trees[t].slots[s].centre;
-      }
-      let m = norm(sum);
-      if (m > 1e-12) {
-        c = sum * (1.0 / m);
-      }
-    }
-    var within: List<String> = [];
-    for s in slots {
-      within.append(r.trees[t].slots[s].name);
-    }
-    names.append(n);
-    centres.append(c);
-    withins.append(within);
+    names.append(fresh[i]);
+    centres.append(homes[i].centre);
+    withins.append(homes[i].within);
   }
   var at = 0;
   while (at < len(names)) {
@@ -460,15 +476,17 @@ def Run.put_links(inout r: Run, p: Program, c: Compiled, labels: List<String>) w
   if (len(around) > 0) {
     insert_caps(Meaning, around, around_centres, collect(around, fn(d: String) => DOING_BALL));
   }
-  var centres: List<Vec> = [];
+  let centres = par_collect(labels, fn(label: String) -> Vec {
+    let w = r.wordings[label];
+    let its_doing = near(r.stems[w.doing.stem], doing_entry(w.doing), 0.7 * STEM_BALL);
+    return near(its_doing, w.text(p.kinds[w.rel]), 0.5 * DOING_BALL);
+  });
   var withins: List<List<String>> = [];
   var tags: List<List<String>> = [];
   for label in labels {
     let w = r.wordings[label];
     let d = doing_entry(w.doing);
     let k = p.kinds[w.rel];
-    let its_doing = near(r.stems[w.doing.stem], d, 0.7 * STEM_BALL);
-    centres.append(near(its_doing, w.text(k), 0.5 * DOING_BALL));
     withins.append([match (r.doings[d] == d) { true => d, false => w.doing.stem, }]);
     var its: List<String> = [];
     for link in split(k.path, " ") {
@@ -486,14 +504,17 @@ def Run.put_links(inout r: Run, p: Program, c: Compiled, labels: List<String>) w
 
 // The spheres of stems put in, by their entries.
 def Run.put_stems(inout r: Run, all: List<String>) with actor_io {
+  var seen: Map<String, Bool> = map();
   var stems: List<String> = [];
-  var centres: List<Vec> = [];
   for s in all {
-    if (!has(r.stems, s)) {
-      r.stems[s] = near(axis(0, -1.0), s, 0.7 * WORLD_RADIUS);
+    if (!has(r.stems, s) && !has(seen, s)) {
+      seen[s] = true;
       stems.append(s);
-      centres.append(r.stems[s]);
     }
+  }
+  let centres = par_collect(stems, fn(s: String) => near(axis(0, -1.0), s, 0.7 * WORLD_RADIUS));
+  for i in 0 .. len(stems) {
+    r.stems[stems[i]] = centres[i];
   }
   put_in(stems, centres, STEM_BALL, collect(stems, fn(s: String) => [LINKS]), []);
 }
@@ -637,39 +658,33 @@ def Run.put(inout r: Run, p: Program, c: Compiled, facts: List<Int>) with actor_
     }
     r.put_names(p, names);
   }
+  // what each fact puts in is worked out on every thread, EDGE_BATCH facts at a time
   var said: List<String> = [];         // the wordings that are new
-  for i in fresh {
-    let w = c.wording(p, p.fact(i));
-    let label = w.label();
-    if (!has(r.wordings, label)) {
-      r.wordings[label] = w;
-      said.append(label);
+  for part in parted(fresh) {
+    let labels = par_collect(part, fn(i: Int) => c.wording(p, p.fact(i)).label());
+    for k in 0 .. len(part) {
+      if (!has(r.wordings, labels[k])) {
+        r.wordings[labels[k]] = c.wording(p, p.fact(part[k]));
+        said.append(labels[k]);
+      }
     }
   }
   r.put_links(p, c, said);
   r.put_values(p, fresh);
-  var froms: List<String> = [];
-  var tos: List<String> = [];
-  var labels: List<String> = [];
-  for i in fresh {
-    let g = p.fact(i);
-    if (g.o == Ent(g.s)) {
-      continue;
+  for part in parted(fresh) {
+    var froms: List<String> = [];
+    var tos: List<String> = [];
+    var labels: List<String> = [];
+    for es in par_collect(part, fn(i: Int) => r.edges(p, p.fact(i), c.wording(p, p.fact(i)))) {
+      for e in es {
+        froms.append(e[0]);
+        labels.append(e[1]);
+        tos.append(e[2]);
+      }
     }
-    for e in r.edges(p, g, c.wording(p, g)) {
-      froms.append(e[0]);
-      labels.append(e[1]);
-      tos.append(e[2]);
-    }
-    if (len(froms) >= EDGE_BATCH) {
+    if (len(froms) > 0) {
       insert_edges(Meaning, froms, tos, labels);
-      froms = [];
-      tos = [];
-      labels = [];
     }
-  }
-  if (len(froms) > 0) {
-    insert_edges(Meaning, froms, tos, labels);
   }
 }
 
@@ -690,9 +705,25 @@ def Run.as_used(r: Run, p: Program, g: Gate) -> List<Gate> {
   return out;
 }
 
-// The edges that say a fact put in, so worded: each the entry it comes from, its wording's, and the entry it goes to.
+// Numbers of facts, EDGE_BATCH at a time.
+def parted(facts: List<Int>) -> List<List<Int>> {
+  var out: List<List<Int>> = [];
+  var at = 0;
+  while (at < len(facts)) {
+    let end = min(len(facts), at + EDGE_BATCH);
+    out.append(slice(facts, at, end));
+    at = end;
+  }
+  return out;
+}
+
+// The edges that say a fact put in, so worded: each the entry it comes from, its wording's, and the entry it goes to. A fact
+// from a name to itself has none.
 def Run.edges(r: Run, p: Program, g: Gate, w: Wording) -> List<List<String>> {
   var out: List<List<String>> = [];
+  if (g.o == Ent(g.s)) {
+    return out;
+  }
   let all = r.as_used(p, g);
   for used in all {
     out.append(r.edge(used, w));

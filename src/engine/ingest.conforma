@@ -1,7 +1,8 @@
-// Reading sources into a program, in bounded memory however large a source is. A source is read 64 KiB at a time; its text
-// is cut into parts of at most `max_segment` bytes, each ending where a line or a sentence ends when there is one; parts are
-// read by the grammar's reader `batch` at a time, on every thread of the machine (`par_collect`), and their facts added to the
-// program in the order of the text. Every fact read is kept, but memory stays bounded however much text comes: past twice
+// Reading sources into a program, in bounded memory however large a source is. Three steps, none of which holds what the next
+// one works on, so that each goes on while the others do (feeding.conforma, meaning.js): a source comes 64 KiB at a time and its
+// text is cut into parts of at most `max_segment` bytes, each ending where a line or a sentence ends when there is one (Reading);
+// parts are read by the grammar's reader `batch` at a time, on every thread of the machine (facts_of); and their facts are added
+// to the program in the order of the text (Adding). Every fact read is kept, but memory stays bounded however much text comes: past twice
 // `track_max` facts the program keeps the first `track_max` in its order (Program.bound): that bound is the only reason a
 // fact is let go, as no limit is put on the file. Nothing of the text is kept: a part is let go once read. The source is
 // known by the SHA-1 of its text, worked out as it streams by.
@@ -29,10 +30,8 @@ def Options.standard() -> Options {
   return Options(rows: false, max_segment: 65536, batch: 64, track_max: 16777216, grammar: []);
 }
 
-// A source being read: its text cut into parts as it comes, not read yet. What the parts give goes into a program the
-// caller holds (Reading.read_parts, Reading.finish): the reading itself holds no facts, so it stays small between pieces.
+// A source's text cut into parts as it comes, not read yet: it holds no facts, so it stays small between pieces.
 struct Reading {
-  source: Int,            // the number its facts are placed in: the program's next source
   sha: Sha1,              // the SHA-1 of its text so far
   pending: Bytes,         // its text not cut into parts yet
   base: Int,              // where `pending` starts in its text
@@ -40,7 +39,26 @@ struct Reading {
   bases: List<Int>,       // where each starts in its text
   raw: Bytes,             // with rows: bytes of the answer not scanned yet
   texts: Int,             // with rows: the rows read so far
-  starts: List<Int>,      // with rows: where the texts of those whose parts are not read yet start in its text
+  starts: List<Int>,      // with rows: where the texts of those whose parts are not taken yet start in its text
+}
+
+// Parts taken to be read together, and where they lie.
+struct Batch {
+  parts: List<String>,
+  places: Places,
+}
+
+// Where the parts of a batch lie in their source's text: where each starts, where the texts that start in them do, and where the
+// part after them will start.
+struct Places {
+  bases: List<Int>,
+  starts: List<Int>,
+  next: Int,
+}
+
+// What adds the facts of a source's parts to a program, batch after batch in the order of the text.
+struct Adding {
+  source: Int,            // the number its facts are placed in: the program's next source
   shorts: Shorts,         // what the short forms of the text stand for
 }
 
@@ -145,10 +163,13 @@ def Shorts.written_out(inout s: Shorts, facts: List<Read>, base: Int, next: Int)
   return out;
 }
 
-// A reading whose facts go into source number `source` of the program they are added to (its number of sources so far).
-def Reading.start(source: Int) -> Reading {
-  return Reading(source: source, sha: Sha1.start(), pending: [], base: 0, parts: [], bases: [], raw: [], texts: 0, starts: [],
-                 shorts: Shorts([], map()));
+def Reading.start() -> Reading {
+  return Reading(sha: Sha1.start(), pending: [], base: 0, parts: [], bases: [], raw: [], texts: 0, starts: []);
+}
+
+// Adding to source number `source` of a program: its number of sources so far.
+def Adding.start(source: Int) -> Adding {
+  return Adding(source, Shorts([], map()));
 }
 
 // Whether a sentence ends for certain with the space at `k` of a text: a full stop is before it, and a word of five small letters or
@@ -232,25 +253,36 @@ struct Piece {
   facts: List<Read>,
 }
 
-// The facts of each part of a text (packed: List<Read>), the parts read together (on every thread: `par_collect`).
-def facts_of(g: Grammared, parts: List<String>) -> List<Bytes> {
-  return par_collect(parts, fn(s: String) -> Bytes => read_facts_packed(g, s));
+// The facts of each part of a text (packed: List<Read>), the parts read together (on every thread: `par_collect`). The reader
+// meets their words first, each once, and keeps them with their templates for the parts after.
+def facts_of(inout g: Grammared, parts: List<String>) -> Result<List<Bytes>, String> {
+  try g.links.meet(parts);
+  return Ok(par_collect(parts, fn(s: String) -> Bytes => read_facts_packed(g, s)));
 }
 
-// The parts cut so far with the facts read in them (facts_of), in the order of the text; the reading lets them go.
-def Reading.take_pieces(inout r: Reading, facts: List<Bytes>) -> Result<List<Piece>, String> {
-  var out: List<Piece> = [];
-  for i in 0 .. len(facts) {
-    let next = match (i + 1 < len(facts)) { true => r.bases[i + 1], false => r.base, };
-    let base = r.bases[i];
-    let read: List<Read> = try unpack(facts[i]);
-    let said = r.shorts.written_out(read, base, next);
-    out.append(Piece(base, keep(r.starts, fn(x: Int) => x >= base && x < next), said));
-  }
-  let read_to = r.base;
-  r.starts = keep(r.starts, fn(x: Int) => x >= read_to);
+// The parts cut so far, to be read together; the reading lets them go.
+def Reading.batch(inout r: Reading) -> Batch {
+  let next = r.base;
+  let b = Batch(r.parts, Places(r.bases, keep(r.starts, fn(x: Int) => x < next), next));
+  r.starts = keep(r.starts, fn(x: Int) => x >= next);
   r.parts = [];
   r.bases = [];
+  return b;
+}
+
+// The parts of the source's next batch, each with the facts read in it (facts_of), in the order of the text.
+def Adding.pieces(inout a: Adding, places: Places, facts: List<Bytes>) -> Result<List<Piece>, String> {
+  for x in places.starts {
+    a.shorts.starts.append(x);
+  }
+  var out: List<Piece> = [];
+  for i in 0 .. len(facts) {
+    let next = match (i + 1 < len(facts)) { true => places.bases[i + 1], false => places.next, };
+    let base = places.bases[i];
+    let read: List<Read> = try unpack(facts[i]);
+    let said = a.shorts.written_out(read, base, next);
+    out.append(Piece(base, keep(places.starts, fn(x: Int) => x >= base && x < next), said));
+  }
   return Ok(out);
 }
 
@@ -268,19 +300,13 @@ def Program.add_piece(inout p: Program, piece: Piece, source: Int, o: Options) {
   p.bound(o.track_max);
 }
 
-// The facts of the parts cut so far added to the program.
-def Reading.add_facts(inout r: Reading, inout p: Program, facts: List<Bytes>, o: Options) -> Result<Unit, String> {
-  let pieces = try r.take_pieces(facts);
+// The facts of the source's next batch added to the program.
+def Adding.add(inout a: Adding, inout p: Program, places: Places, facts: List<Bytes>, o: Options) -> Result<Unit, String> {
+  let pieces = try a.pieces(places, facts);
   for piece in pieces {
-    p.add_piece(piece, r.source, o);
+    p.add_piece(piece, a.source, o);
   }
   return Ok();
-}
-
-// The parts cut so far, read with the grammar's reader and added to the program.
-def Reading.read_parts(inout r: Reading, inout p: Program, g: Grammared, o: Options) -> Result<Unit, String> {
-  let facts = facts_of(g, r.parts);
-  return r.add_facts(inout p, facts, o);
 }
 
 // Bytes of the source's text.
@@ -293,7 +319,7 @@ def Reading.take(inout r: Reading, data: Bytes, o: Options) {
 }
 
 // A piece of the source as it comes: its text, or with rows, bytes of the answer. It is cut into parts, which wait to be
-// read (Reading.read_parts, or facts_of and Reading.take_pieces).
+// taken (Reading.batch).
 def Reading.feed(inout r: Reading, data: Bytes, last: Bool, o: Options) -> Result<Unit, String> {
   if (!o.rows) {
     r.take(data, o);
@@ -312,7 +338,6 @@ def Reading.feed(inout r: Reading, data: Bytes, last: Bool, o: Options) -> Resul
       piece.append(b);
     }
     let start = r.base + len(r.pending) + len(piece) - len(t);
-    r.shorts.starts.append(start);
     r.starts.append(start);
     r.take(piece, o);
     r.texts += 1;
@@ -321,66 +346,51 @@ def Reading.feed(inout r: Reading, data: Bytes, last: Bool, o: Options) -> Resul
   return Ok();
 }
 
-// A piece of the source fed, and the parts read once there are `batch` of them.
-def Reading.feed_into(inout r: Reading, inout p: Program, g: Grammared, data: Bytes, last: Bool,
-                      o: Options) -> Result<Unit, String> {
-  try r.feed(data, last, o);
-  if (len(r.parts) >= o.batch) {
-    try r.read_parts(inout p, g, o);
-  }
-  return Ok();
-}
-
 // The end of the source: the rest of its text cut, and the source it was (the SHA-1 of its text, its bytes and the grammar
 // that read it).
-def Reading.end(inout r: Reading, o: Options) -> Source {
+def Reading.end(inout r: Reading, o: Options) -> Result<Source, String> {
+  if (o.rows) {
+    try r.feed([], true, o);
+    if (len(r.raw) > 0) {
+      return Err("the answer ends inside a row's text");
+    }
+    if (r.texts == 0) {
+      return Err("no row with a text (not a datasets-server answer?)");
+    }
+  }
   r.cut(o.max_segment, true);
   let sha1 = r.sha.finish();
-  return Source(sha1, r.sha.taken, o.grammar);
+  return Ok(Source(sha1, r.sha.taken, o.grammar));
 }
 
-// The source read to its end into the program: its last parts read and the source placed among the program's sources.
-def Reading.finish(inout r: Reading, inout p: Program, g: Grammared, o: Options) -> Result<Source, String> {
-  let src = r.end(o);
-  try r.read_parts(inout p, g, o);
-  p.place_source(r.source, src);
+// A source given whole read into a program, `piece` bytes of it at a time, one step after another (a test's; the executable and
+// the page let the steps go on beside each other: feeding.conforma, meaning.js).
+def read_pieces(inout p: Program, g: Grammared, source: Bytes, piece: Int, o: Options) -> Result<Source, String> {
+  var reader = g;
+  var r = Reading.start();
+  var a = Adding.start(len(p.sources));
+  var at = 0;
+  while (at < len(source)) {
+    let to = min(len(source), at + piece);
+    try r.feed(slice(source, at, to), false, o);
+    at = to;
+    if (len(r.parts) >= o.batch) {
+      let b = r.batch();
+      let facts = try facts_of(inout reader, b.parts);
+      try a.add(inout p, b.places, facts, o);
+    }
+  }
+  let src = try r.end(o);
+  let b = r.batch();
+  let facts = try facts_of(inout reader, b.parts);
+  try a.add(inout p, b.places, facts, o);
+  p.place_source(a.source, src);
   return Ok(src);
 }
 
 // A whole source in one string (a test): what it gives, as a program of its own.
 def read_text(g: Grammared, source: String, o: Options) -> Result<Program, String> {
   var p = Program.empty();
-  var r = Reading.start(0);
-  try r.feed_into(inout p, g, bytes(source), true, o);
-  let src = try r.finish(inout p, g, o);
+  let _ = try read_pieces(inout p, g, bytes(source), 1 << 30, o);
   return Ok(p);
-}
-
-// A file (or the standard input, "-") read to its end into the program, 64 KiB at a time: the source it was.
-def read_file(inout p: Program, g: Grammared, path: String, o: Options) -> Result<Source, String> with io {
-  var f = stdin();
-  if (path != "-") {
-    f = try open(path);
-  }
-  var r = Reading.start(len(p.sources));
-  while (true) {
-    let chunk = try read(f, 65536);
-    if (len(chunk) == 0) {
-      break;
-    }
-    try r.feed_into(inout p, g, chunk, false, o);
-  }
-  if (o.rows) {
-    try r.feed_into(inout p, g, [], true, o);
-    if (len(r.raw) > 0) {
-      return Err(path + ": the answer ends inside a row's text");
-    }
-    if (r.texts == 0) {
-      return Err(path + ": no row with a text (not a datasets-server answer?)");
-    }
-  }
-  if (path != "-") {
-    try close(f);
-  }
-  return r.finish(inout p, g, o);
 }

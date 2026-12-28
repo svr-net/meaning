@@ -2,14 +2,19 @@
 // `conforma build --target wasm --lib src/engine/lib.conforma`). It only moves strings and bytes across, in order: every
 // question is answered by the engine, a Conforma program. Used by index.html and tests/wasm_test.mjs.
 //
+// In a browser nothing waits for the engine: it runs in a worker of its own, and the parts of a text are read by engines in more
+// workers (as many as the machine has processors to spare, at most READERS), several parts at once, while the first engine adds
+// what they read and answers questions. Workers send each other bytes and share nothing. Under Node.js, and where a page may
+// start no worker, one engine does it all, on the caller's thread.
+//
 // loadMeaning({ base, persist, grammar }) -> the engine. The engine reads text with a grammar of English (en.grammar beside
 // meaning-core.js, grammar/README.md), or given as bytes (grammar); each source it reads names the grammar's SHA-256. In a
 // browser the grammar is kept in IndexedDB under its SHA-256 (en.grammar.sha256 beside it names the one the site has), so it
 // is downloaded once per grammar, not once a visit.
 //   put(branch, source, { rows, progress }) streams a source in (a string, Uint8Array, Blob, ReadableStream or (async)
-//     iterable of pieces), a mebibyte at a time: the engine keeps what it read between pieces, never the text, and a piece
-//     takes as long however much came before it. With rows, the source is JSON whose "text" values are the text (a
-//     datasets-server answer, or JSON lines). progress(bytes) is called after each piece. fold (a test's): the bytes of
+//     iterable of pieces), 64 KiB at a time: the engine keeps what it read between pieces, never the text, and a piece
+//     takes as long however much came before it. Questions are answered meanwhile, from the branch as it was. With rows, the source is JSON whose "text" values are the text (a
+//     datasets-server answer, or JSON lines). progress(bytes) says how much of it has been read. fold (a test's): the bytes of
 //     facts the engine logs before it brings its program up to date (0: its own). Gives the line the engine wrote.
 //   info, verify, sources, facts, entities, findings, ask, path, impact: the engine's answers, as text (each a Promise).
 //   find(branch, subject, kind, object): the facts that say it, '?' or '' for any of the three; object may be a figure, a
@@ -22,7 +27,8 @@
 //   math names the backend the engine's kernels run on ('cpu', 'shared', 'gpu' or 'qpu'; Conforma's chains fall back to the
 //   levels that are there); version() ends with the level that took them. In a browser with WebGPU, 'gpu' and 'qpu' run them
 //   on the browser's GPU, and the engine's functions give Promises: so every method here gives a Promise, whatever runs.
-const PIECE = 1 << 20;
+const PIECE = 1 << 16;
+const READERS = 4;
 
 async function* pieces(source) {
   if (typeof source === 'string') source = new TextEncoder().encode(source);
@@ -57,6 +63,28 @@ async function loader(base, suffix) {
     });
   }
   return globalThis.conformaLoad;
+}
+
+// An engine in a worker of its own: each of its functions a message, and each answer a Promise.
+function worker(base, suffix, options) {
+  const at = new URL(base, location.href).href, text = JSON.stringify;
+  const w = new Worker(URL.createObjectURL(new Blob([`importScripts(${text(at + 'meaning-core.js' + suffix)});
+    const engine = conformaLoad({ ...${text(options)}, locateFile: f => ${text(at)} + f });
+    onmessage = async ({ data: [id, name, args] }) => {
+      try { const m = await engine; postMessage([id, args ? await m[name](...args) : m[name]]); } catch (e) { postMessage([id, null, String(e && e.message || e)]); }
+    };`], { type: 'text/javascript' })));
+  const asked = new Map();
+  let last = 0, dead = '';
+  const end = (id, how, value) => { const its = asked.get(id); asked.delete(id); its[how](value); };
+  w.onmessage = ({ data: [id, value, wrong] }) => wrong === undefined ? end(id, 'ok', value) : end(id, 'no', new Error(wrong));
+  w.onerror = e => { dead = e.message || 'the engine did not start'; for (const id of [...asked.keys()]) end(id, 'no', new Error(dead)); };
+  const ask = (name, args) => new Promise((ok, no) => {
+    if (dead) return no(new Error(dead));
+    asked.set(++last, { ok, no });
+    w.postMessage([last, name, args]);
+  });
+  // "async" is no function: whether the engine's kernels run on the browser's GPU
+  return new Proxy({}, { get: (t, name) => name === 'then' ? undefined : name === 'async' ? ask(name) : (...args) => ask(name, args) });
 }
 
 // The grammar's bytes: en.grammar beside the library, from the file under Node.js; in a browser the one kept in IndexedDB
@@ -117,8 +145,19 @@ const plainly = m => {
 
 export async function loadMeaning(opts = {}) {
   const base = opts.base || './';
-  const load = opts.loader || await loader(base, opts.suffix || '');
-  const m = plainly(await load(opts.math ? { ...(opts.moduleOptions || {}), math: opts.math } : (opts.moduleOptions || {})));
+  const suffix = opts.suffix || '', math = opts.math ? { math: opts.math } : {};
+  let m = null, gpu = false;
+  const apart = typeof window !== 'undefined' && typeof Worker !== 'undefined' && opts.worker !== false;
+  if (apart) {
+    m = worker(base, suffix, math);
+    gpu = await m.async.catch(e => { if (/no math backend/.test(e.message)) throw e; m = null; });
+  }
+  const own = !m;
+  if (own) {
+    m = await (await loader(base, suffix))(math);
+    gpu = m.async;
+  }
+  m = plainly(m);
   const persist = opts.persist === undefined ? (typeof indexedDB !== 'undefined' ? 'idb' : null) : opts.persist;
   const db = persist === 'idb' ? idb() : null;
   // The branches saved in IndexedDB are handed to the engine when each is first used, not when the engine loads: loading
@@ -134,36 +173,56 @@ export async function loadMeaning(opts = {}) {
   };
   const on = fn => async (branch, ...rest) => { await ready(branch); return fn(branch, ...rest); };
   const keep = async branch => { if (db) await db.put(branch, await m.export_program(branch)); };
-  let grammar = null;  // loaded into the engine once, before the first source is read, and kept in IndexedDB
-  const withGrammar = async () => {
-    if (!grammar) {
-      grammar = (async () => {
-        if (opts.grammar) return m.grammar(opts.grammar);
-        const g = await grammarBytes(base, opts.suffix || '', db);
-        const digest = await m.grammar(g.bytes);
-        if (g.want && digest !== g.want) throw new Error('en.grammar is not the grammar en.grammar.sha256 names: its SHA-256 is ' + digest);
-        if (db && !g.kept) await db.put(digest, g.bytes, 'grammars');
-        return digest;
-      })();
-    }
-    try { return await grammar; } catch (e) { grammar = null; throw e; }
+  // The engines that read parts of a text, each with the grammar: the one engine itself, or one more started, up to `most`, when
+  // a part comes and the others are at work.
+  const readers = [], most = own ? 1 : Math.max(1, Math.min(READERS, (navigator.hardwareConcurrency || 2) - 1));
+  let bytes = null, digest = null;
+  const grammar = async () => {  // its bytes, loaded once, and kept in IndexedDB
+    if (bytes) return;
+    const g = opts.grammar ? { bytes: opts.grammar, kept: true } : await grammarBytes(base, suffix, db);
+    digest = await start(g.bytes);
+    if (g.want && digest !== g.want) throw new Error('en.grammar is not the grammar en.grammar.sha256 names: its SHA-256 is ' + digest);
+    if (!own) await m.read_by(digest);
+    if (db && !g.kept) await db.put(digest, g.bytes, 'grammars');
+    bytes = g.bytes;
+  };
+  const start = async data => {
+    const its = own ? m : plainly(worker(base, suffix, {}));
+    const loaded = Promise.resolve(its.grammar(data));
+    const one = { its, loaded, at_work: 0 };
+    readers.push(one);
+    try { return await loaded; } catch (e) { readers.splice(readers.indexOf(one), 1); throw e; }
+  };
+  const read = async parts => {
+    let r = readers.reduce((a, b) => b.at_work < a.at_work ? b : a);
+    if (r.at_work && readers.length < most) { start(bytes).catch(() => {}); r = readers[readers.length - 1]; }
+    r.at_work++;
+    try {
+      const fits = await r.loaded.then(() => true, () => false);  // no room for one more: the first reads it too
+      return await (fits ? r : readers[0]).its.read_parts(parts);
+    } finally { r.at_work--; }
   };
   let queue = Promise.resolve();
   const inOrder = fn => (queue = queue.then(fn, fn));  // one write at a time, in the order asked
 
   return {
-    gpu: !!m.async,  // the kernels run on the browser's GPU (WebGPU)
+    gpu: !!gpu,  // the kernels run on the browser's GPU (WebGPU)
     version: async () => m.version(),
     put: (branch, source, { rows = false, progress = null, fold = 0 } = {}) => inOrder(async () => {
       await ready(branch);
-      await withGrammar();
+      await grammar();
       await m.reading_start(branch, rows, fold);
       let fed = 0;
-      for await (const piece of pieces(source)) {
-        await m.reading_feed(piece);
-        fed += piece.length;
-        if (progress) progress(fed);
-      }
+      const reading = [];  // the parts being read, in the order of the text, each with the bytes up to its end
+      const add = async () => { const [facts, to] = reading.shift(); await m.reading_add(await facts); if (progress) progress(to); };
+      const hand = async parts => {
+        if (parts.length) { const facts = read(parts); facts.catch(() => {}); reading.push([facts, fed]); }
+        while (reading.length > 2 * most) await add();
+      };
+      for await (const piece of pieces(source)) { fed += piece.length; await hand(await m.reading_cut(piece)); }
+      await hand(await m.reading_last());
+      while (reading.length) await add();
+      if (progress) progress(fed);
       const line = await m.reading_end();
       await keep(branch);
       return line;

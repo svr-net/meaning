@@ -40,13 +40,23 @@ std::string whole(const char* path) {
 
 const std::uint8_t* bytes(const std::string& s) { return reinterpret_cast<const std::uint8_t*>(s.data()); }
 
+/// The parts a call cut off a text (or its error), read, and their facts added: whether all went well.
+bool read(std::size_t cut) {
+  const std::string parts = told(cut);
+  if (!error().empty()) return false;
+  if (parts.empty()) return true;
+  const std::string facts = told(read_parts(bytes(parts), parts.size()));
+  return error().empty() && reading_add(bytes(facts), facts.size());
+}
+
 /// A source put into a branch in pieces of `piece` bytes, its program brought up to date past each `fold` bytes read.
 std::string put(const std::string& branch, const std::string& text, std::size_t piece, bool rows = false, std::int64_t fold = 0) {
   if (!reading_start(branch.data(), branch.size(), rows, fold)) return "error: " + error();
   for (std::size_t at = 0; at < text.size(); at += piece) {
     const std::string part = text.substr(at, piece);
-    if (!reading_feed(bytes(part), part.size())) return "error: " + error();
+    if (!read(reading_cut(bytes(part), part.size()))) return "error: " + error();
   }
+  if (!read(reading_last())) return "error: " + error();
   return told(reading_end());
 }
 
@@ -64,8 +74,8 @@ int main(int argc, char** argv) {
   check("the grammar is taken", told(grammar(bytes(words), words.size())).size() == 64);
   const std::string more = "x";
   delete_branch("nothing", 7);
-  has("a piece with no reading begun is refused", (reading_feed(bytes(more), 1), error()), "no reading");
   has("put, in pieces", put(m, world, 100), "sha1 ");
+  has("a piece with no reading begun is refused", told(reading_cut(bytes(more), 1)), "no reading");
   has("facts", told(facts(m.data(), m.size(), 1000)), "poodle be dog");
   has("ask", told(ask(m.data(), m.size(), poodle.data(), poodle.size(), 50)), "poodle be animal");
   has("a name the program does not hold", told(ask(m.data(), m.size(), "xyzzy", 5, 50)), "no name xyzzy");
@@ -88,6 +98,31 @@ int main(int argc, char** argv) {
   put("unfolded", longer, 65536);
   check("a reading brought up to date as it goes gives the same program",
         told(verify("folded", 6)) == told(verify("unfolded", 8)));
+  // two batches cut before the first is read, by an engine told which grammar reads them: read in another order, added in theirs
+  const std::string half = longer.substr(0, 140000);
+  const std::string rest = longer.substr(140000);
+  const std::string digest = told(grammar(bytes(words), words.size()));
+  check("the grammar of the parts is named", read_by(digest.data(), digest.size()), error());
+  check("a name that is no SHA-256 is refused", !read_by("xyz", 3) && !error().empty());
+  check("a reading begins", reading_start("ahead", 5, false, 0), error());
+  const std::string first = told(reading_cut(bytes(half), half.size()));
+  const std::string next = told(reading_cut(bytes(rest), rest.size()));
+  const std::string last = told(reading_last());
+  has("a reading does not end before its facts are added", told(reading_end()), "were not added");
+  check("a reading begins again", reading_start("ahead", 5, false, 0), error());
+  has("nor before its text is cut to its end", told(reading_end()), "reading_last");
+  check("a reading begins once more", reading_start("ahead", 5, false, 0), error());
+  has("facts no part waits for are refused", (reading_add(bytes(first), first.size()), error()), "waits for these facts");
+  (void)reading_cut(bytes(half), half.size());
+  (void)reading_cut(bytes(rest), rest.size());
+  (void)reading_last();
+  const std::string said_last = told(read_parts(bytes(last), last.size()));
+  const std::string said_next = told(read_parts(bytes(next), next.size()));
+  const std::string said_first = told(read_parts(bytes(first), first.size()));
+  check("the facts are added in the order of the text", reading_add(bytes(said_first), said_first.size()) &&
+        reading_add(bytes(said_next), said_next.size()) && reading_add(bytes(said_last), said_last.size()), error());
+  has("the reading ends", told(reading_end()), "sha1 ");
+  check("the program is the same", told(verify("ahead", 5)) == told(verify("unfolded", 8)), told(verify("ahead", 5)));
   put("other", second, second.size());
   check("merge", told(merge_branch(m.data(), m.size(), "other", 5)).rfind("error", 0) != 0, error());
   has("branches", told(list_branches()), "other");

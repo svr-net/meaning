@@ -115,6 +115,13 @@
 - "test coverage must be 95%" (settled as: of the lines of the engine's own sources, `src/engine/*.conforma`, that its tests run,
   counted by gcov by the program's own lines (`conforma build --lines`), the generated tables of words left out; the Dockerfile's
   `coverage` target fails below it, and a release waits for it)
+- "introduce caching by precomiled templateing" (settled as: a template of the grammar is opened when a word first needs it, and the
+  reader keeps each word it has met with its templates from one part of a text to the next)
+- "use virtual actors and fused kernels to improve performance", then "it is more async nature that we would need in order to blocking
+  interactions and eventually it will run on gpu simulated qpu with many cores" (settled as: a step that has work goes on while the
+  others do. Reading a source is three steps that hand their work on as messages: its text is cut, its parts are read on all threads,
+  and their facts are added and versions written; the program is the same to the byte. In a browser the engine runs in a worker, and
+  more workers read parts of a text at once, so that the page never stands still and questions are answered while it reads)
 
 The specification these add up to, as confirmed with the owner:
 

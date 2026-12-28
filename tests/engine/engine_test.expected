@@ -107,6 +107,8 @@ ok a long line is cut where a sentence ends, not after "Ms.", in parts of 76
 ok a long line is cut where a sentence ends, not after "Ms.", in parts of 80
 ok a long line is cut where a sentence ends, not after "Ms.", in parts of 90
 ok rows: the source is the rows' texts
+ok rows: an answer without a text is an error
+ok rows: an answer that ends inside a text is an error
 ok short forms: after a text says what one stands for, its facts name that
 ok short forms: from one part of a text to the next
 ok short forms: each text says for itself, from there on, in parts of 65536

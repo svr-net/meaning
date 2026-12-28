@@ -22,6 +22,7 @@ First Families Collection (accessed October 3, 2016).
 + UN -- condemn -- attack
 ~ attack -- on -- indigenous people
 ~ attack -- 's -- Brazil
+~ attack -- on -- indigenous peoples
 
 == S004 4011593422
 Irish, Italian and German followed employment opportunities to “Beekman Town.”
@@ -69,12 +70,17 @@ Using location data from the app, epidemiologists mapping the outbreak would ver
 ~ use -- of -- Internet protocol suite
 ~ WAN -- be -- network
 ~ ♦The Internet -- be -- global worldwide tech enabled system
+~ WAN -- be -- closely interconnected computer network
+~ system -- of -- closely interconnected computer network
+~ LAN,MAN -- be -- computer network
+~ LAN,MAN -- be -- closely interconnected computer network
 
 == S009 1211487665
 Lennart Moller in his book, The Exodus Case, and further explored in the 2001 documentary The Exodus Revealed.
 ~ documentary -- be -- The Exodus Revealed | documentary -- be -- Exodus Revealed | 2001 documentary -- be -- The Exodus Revealed
 ~ Lennart Moller -- in -- book
 ~ book -- be -- The Exodus Case | book -- be -- Exodus Case
+~ Lennart Moller -- in -- The Exodus Case
 
 == S010 3964305484
 includes data on the racial characteristics of the Hispanic population.
@@ -140,6 +146,9 @@ So how could we create an algorithmic random number generator?
 == S018 7091105638
 After the break, check out a video of the Tek 520A Oscilloclock.
 ~ video -- of -- Tek 520A Oscilloclock
+~ video -- of -- Oscilloclock
+~ video -- of -- Tek 520a
+~ Oscilloclock -- be -- Tek 520a
 
 == S019 10421187319
 When the European Space Agency’s (ESA) Philae lander plopped onto a comet late last year it was a big deal.
@@ -174,6 +183,7 @@ Augustine of Hippo, and also brought to light many theories, such as In this ess
 ~ theory -- of -- Double Effect
 ~ effect -- of -- situational ethics
 ~ Augustine -- of -- Hippo
+~ theory -- justify -- killing
 
 == S024 1057458120
 Accordingly, Sun ascended to the thirty-third Heaven, where was the palace of the god.
@@ -258,6 +268,7 @@ Thus if Stojkovic and colleagues are correct then astronomers might be able to u
 
 == S036 9407946189
 Berkeley George, Canbe, existence, Logic (modal see Modality), Nomenclature (see also Notation Terminology), meaning of Real, Reality, Reasoning (probable see also Probability), Tendency, Wouldbe
+~ meaning -- of -- Real
 
 == S037 663779874
 glumes and lower lemma herbaceous; glumes 5-7-veined, awned just below apex, shorter than spikelet,
@@ -287,6 +298,7 @@ This story about preschool coaching was produced by The Hechinger Report, a nonp
 ~ story -- be produced by -- nonprofit impartial information group
 ~ inequality -- in -- schooling
 ~ nonprofit impartial information group -- be centered on -- inequality
+~ nonprofit impartial information group -- be centered on -- innovation
 
 == S041 9683209436
 A variety of products and strategies are typically required and are always best administered by licensed professionals.
@@ -334,6 +346,7 @@ The "New Woman" fully emerged with the third generation in the early twentieth c
 ~ social reform effort -- of -- previous two generation | social reform effort -- of -- previous generation | social reform effort -- of -- generation
 ~ New Woman -- emerge due to -- social reform effort | New Woman -- emerge due to -- political and social reform effort
 ~ political and social reform effort -- of -- generation
+~ political and social reform effort -- of -- previous two generation
 
 == S049 6089050573
 - Freedom of speech is fundamental —
@@ -403,6 +416,7 @@ Today's modern round brilliant cut is a result of the evolution of diamond cutti
 ~ result -- of -- evolution
 ~ evolution -- of -- diamond cutting
 ~ modern round brilliant cut -- be result of -- evolution | round brilliant cut -- be result of -- evolution | brilliant cut -- be result of -- evolution
+~ modern round brilliant cut -- 's -- today
 
 == S061 5376679042
 Thomas’ enjoyed a popularity among the people.
@@ -413,6 +427,7 @@ Thomas’ enjoyed a popularity among the people.
 == S062 7016277347
 On this week's habitat podcast we sit down with Tyler Ross to discuss the management of public lands.
 ~ management -- of -- public land
+~ habitat podcast -- 's -- week
 
 == S063 1956455386
 The crawler has tank-like tracks instead of wheels and tires, and is powered by two 2750-horse diesel engines.
@@ -493,6 +508,8 @@ Between the 17th and 19th centuries, the capital operated an extensive system of
 ~ substantial charge -- upon -- traveller | charge -- upon -- traveller
 ~ capital -- operate between -- 17th and 19th century
 ~ use -- of -- route
+~ toll gate -- be responsible for impose upon -- traveller
+~ capital -- operate between -- 19th century
 
 == S073 2474318285
 I also couldn’t grab the photo directly.
@@ -503,6 +520,10 @@ Young children often exhibit only nonspecific symptoms, such as irritability, dr
 + nonspecific symptom -- such as -- irritability | symptom -- such as -- irritability
 + nonspecific symptom -- such as -- drowsiness | symptom -- such as -- drowsiness
 + nonspecific symptom -- such as -- poor feeding | symptom -- such as -- poor feeding | nonspecific symptom -- such as -- feeding | symptom -- such as -- feeding
+~ only nonspecific symptom -- such as -- irritability
+~ only nonspecific symptom -- such as -- poor feeding
+~ young child -- exhibit -- only nonspecific symptom
+~ only nonspecific symptom -- such as -- drowsiness
 
 == S075 1174596650
 Alvarez integrated a professional team that completed a Vulnerability Assessment study for a major local hospital in Southeast Florida [For a summary description of the study please click of the following link CONSULTING25], to assist in consultations between the hospital and Miami-Dade County Emergency Management officials relative to hurricane evacuation criteria.
@@ -516,6 +537,7 @@ Alvarez integrated a professional team that completed a Vulnerability Assessment
 ~ CONSULTING25 -- be -- link
 ~ consultation -- between -- Miami-Dade County Emergency Management official
 ~ CONSULTING25 -- be -- following link
+~ professional team -- complete -- Vulnerability Assessment
 
 == S076 9925331673
 Minneapolis, MN: Lerner Publications Co., 1989.
@@ -537,11 +559,14 @@ The ability of Glasspool and Gastaldo to date wildfires has generated the headli
 - A bronze looped-socketed spearhead in the collection dates to the Bronze Age between 1,400 – 900 BC.
 + bronze looped-socketed spearhead -- date to -- Bronze Age | looped-socketed spearhead -- date to -- Bronze Age | spearhead -- date to -- Bronze Age
 ~ bronze looped-socketed spearhead -- in -- collection | looped-socketed spearhead -- in -- collection | spearhead -- in -- collection
+~ bronze looped-socketed spearhead -- date between -- 900 BC
 
 == S079 9743077614
 A cardholder can have a zero balance by paying off her balance in full each month, or by not using the card and therefore, never having a balance to pay.
 + cardholder -- can have -- zero balance | cardholder -- can have -- balance
 ~ cardholder -- not use -- card
+~ zero balance -- by pay off -- balance
+~ zero balance -- not by use -- card
 
 == S080 5631375879
 While the country is now veering toward legalization of cannabis.
@@ -555,6 +580,7 @@ You will explore an appropriate "focus company" in each chapter, applying accoun
 ~ real-world experience -- with -- financial data
 ~ context -- of -- specific financial information
 ~ context -- of -- business strategy
+~ business strategy -- 's -- company
 
 == S082 1036577105
 In the shallow scenario, the jets result from thunderstorms and other sun-driven events on the visible surface of the gas giant.
@@ -579,6 +605,9 @@ In addition to cost, though, reliability and scalability are big issues.
 
 == S085 2843447389
 In this course you'll learn goal-focused intervals and over 50 dynamic exercises and drills to create extensive and intensive training formats.
+~ dynamic exercise -- be learnt to create -- extensive and intensive training format
+~ goal-focused interval -- be learnt to create -- extensive and intensive training format
+~ drill -- be learnt to create -- extensive and intensive training format
 
 == S086 7222121722
 Hardin was born June 2, 1831 to John Larue Helm and Lucinda Barbour Hardin in Bardstown, Kentucky.
@@ -618,6 +647,7 @@ Computer graphics make the site easier to understand by presenting archaeologica
 + computer graphics -- make -- site | computer graphic -- make -- site
 ~ computer graphics -- make by present -- archaeological finding | computer graphic -- make by present -- archaeological finding
 ~ computer graphics -- present in -- accurate format | computer graphic -- present in -- format
+~ archaeological finding -- in -- easily comprehensible but historically accurate format
 
 == S092 1855462577
 So, they don’t escape the cats when exposed to cat odour later on,” said lead researcher Vera Voznesenskaya.
@@ -650,6 +680,7 @@ Repentance means turning from sin to the finished work of Christ by faith.
 ~ repentance -- mean -- turning
 ~ finished work -- of -- Christ | work -- of -- Christ
 ~ repentance -- mean turn to -- finished work | repentance -- mean turn to -- work
+~ turning -- from -- sin
 
 == S098 1537115557
 This effort uses a systems approach across a broad array of spatial scales, timescales, and scientific disciplines.
@@ -687,6 +718,11 @@ Data on tobacco sales were first available at the end of the last century, and e
 O. macropus grows to 15 cm in mantle length with the long arms exceeding 1 m.
 ~ O. macropus -- grow to -- 15
 ~ long arm -- exceed -- 1
+~ O. macropus -- grow in -- mantle length
+~ cm -- in -- mantle length
+~ O. macropus -- grow with -- long arm
+~ O. macropus -- grow to -- cm
+~ long arm -- exceed -- m
 
 == S103 9423024773
 Exif was prepared by the Technical Standardization Committee on AV & IT Storage Systems and Equipment and is Published by the Japan Electronics and Information Technology Industries Association (JEITA ).
@@ -734,6 +770,7 @@ Point forming the W side of the entrance to Alice Creek in Port Lockroy, lying o
 ~ W side -- of -- Wiencke Island | side -- of -- Wiencke Island
 ~ Wiencke Island -- in -- Palmer Archipelago
 ~ point -- lie on -- W side | point -- lie on -- side
+~ entrance -- in -- Port Lockroy
 
 == S111 5580804359
 Alexander Turnbull Library, Masterton Historical Society Collection
@@ -758,6 +795,7 @@ Protection of civilians in armed conflict
 
 == S116 8137761577
 - slide 3 of 4
+~ slide 3 -- of -- 4
 
 == S117 8484196768
 From early afternoon until about 15:30 they move from the eastern basin to the western end of the lake.
@@ -801,6 +839,8 @@ To detect a bed bug infestation, try using double sided carpet tape around the e
 ~ post -- of -- bed
 ~ carpet tape -- around -- edge
 ~ carpet tape -- around -- post
+~ double sided carpet tape -- around -- edge
+~ double sided carpet tape -- around -- post
 
 == S124 1238582346
 "Like many such direct actions, it was both practical and improbable.
@@ -836,6 +876,7 @@ This class will start by describing the process of using CAD software, from conc
 During the process of churning, the mount Meru started sinking.
 ~ process -- of -- churning
 ~ Meru -- be -- mount
+~ Meru -- start -- sinking
 
 == S132 6222897147
 Woodworking has undergone a significant transformation over the years thanks to CNC technology.
@@ -849,9 +890,11 @@ The research suggests that the way individuals view time can determine economic 
 + individual -- view -- time
 + way -- can determine -- economic success | way -- can determine -- success
 + way -- can determine -- spending habit | way -- can determine -- habit
+~ way individuals view time -- may can determine -- spending habit
 
 == S134 8954089696
 To learn more about the Nokota Horse and its history, visit NokotaHorse.org.
+~ history -- 's -- Nokota Horse
 
 == S135 6109652180
 For purposes of this book, a “secure program” is a program that sits on a security boundary, taking input from a source that does not have the same access rights as the program.
@@ -909,6 +952,9 @@ By way of some explanation Jordan Noone, USC Viterbi alumni, former lead of the 
 ~ former lead -- of -- USC Rocket Propulsion Lab | lead -- of -- USC Rocket Propulsion Lab
 ~ co-founder -- of -- Relativity Space | CTO -- of -- Relativity Space
 ~ Relativity Space -- be -- 3d printing-powered space exploration technology startup
+~ CTO -- of -- Relativity
+~ Relativity -- be -- 3d printing-powered space exploration technology startup
+~ co-founder -- of -- Relativity
 
 == S141 4925344809
 A predominant religion in Shanghai is Mahayana Buddhism, and Taoism is also followed by many Shanghai residents.
@@ -927,6 +973,7 @@ This study increases our integrated understanding of sRNA evolution and its pote
 ~ association -- between -- sRNA expression | association -- between -- different sRNA expression
 ~ genomic architecture -- such as -- srna derivation
 ~ organismal complexity -- such as -- association
+~ association -- between -- functionality
 
 == S143 3898846433
 He is a part-time doctor, medical writer, and novelist.
@@ -962,6 +1009,8 @@ This self-medication can, unfortunately, escalate into dependency, underscoring 
 ~ risky pathway -- to -- substance abuse | pathway -- to -- substance abuse
 ~ early diagnosis -- for -- ADHD
 ~ critical need -- to prevent -- risky pathway
+~ and appropriate treatment strategy -- for -- ADHD
+~ critical need -- for -- and appropriate treatment strategy
 
 == S148 9125929594
 Temptations to majoritarian democracy will crop up periodically.
@@ -985,3 +1034,5 @@ Even Firdausī's (940–1020) celebrated Shāhnāma (Book of Kings), the nationa
 ~ national epic -- of -- Persian
 ~ Firdausī -- be born -- 940
 ~ Firdausī -- die -- 1020
+~ celebrated Shāhnāma -- be -- book
+~ Shāhnāma -- be -- book

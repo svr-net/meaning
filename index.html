@@ -181,9 +181,14 @@ const $ = id => document.getElementById(id);
 const out = $('out');
 const show = (text, title) => { out.textContent = (title ? title + '\n' : '') + text; };
 // `failed`: where an error is told, beside what was pressed: under the buttons of Try it, or of the space
+// Several things may go on at once, as the engine reads in workers of its own: the status names them all. fn(says): says(text)
+// changes what it says of itself.
+const doing = [];
+const status = () => { $('status').textContent = doing.map(d => d.what).join(', '); };
 const busy = async (what, fn, failed = text => show(text, 'error')) => {
-  $('status').textContent = what;
-  try { await fn(); } catch (e) { failed(String(e.message || e)); } finally { $('status').textContent = ''; }
+  const one = { what };
+  doing.push(one); status();
+  try { await fn(text => { one.what = text; status(); }); } catch (e) { failed(String(e.message || e)); } finally { doing.splice(doing.indexOf(one), 1); status(); }
 };
 const buttons = [...document.querySelectorAll('button')];
 for (const b of buttons) b.disabled = true;   // nothing answers before the engine is loaded
@@ -204,21 +209,23 @@ async function listBranches() {
 await listBranches();
 $('status').textContent = '';
 
-$('put').onclick = () => busy('reading', async () => { show(await meaning.put(branch(), $('text').value), 'put'); await listBranches(); });
-$('file-in').onchange = e => busy('reading', async () => {
-  const f = e.target.files[0];
-  const mib = n => (n / 1048576).toFixed(0) + ' MiB';
-  const progress = fed => { $('status').textContent = 'reading ' + f.name + ': ' + mib(fed) + ' of ' + mib(f.size); };
-  if (f) show(await meaning.put(branch(), f, { rows: /\.jsonl?$/i.test(f.name), progress }), 'put ' + f.name);
+// A source read into the branch. Questions go on meanwhile, answered from the branch as it was: what was read is told above the
+// answer to one asked since.
+const takeIn = (name, source, options = {}) => busy('reading', async says => {
+  const into = branch(), before = out.textContent, mib = n => (n / 1048576).toFixed(1) + ' MiB';
+  const progress = fed => says(`reading ${name || 'the text'}: ${mib(fed)}` + (options.size ? ' of ' + mib(options.size) : ''));
+  const line = await meaning.put(into, await source(), { rows: options.rows, progress });
+  show(line + (out.textContent === before ? '' : '\n\n' + out.textContent), 'put ' + (name || 'into ' + into));
   await listBranches();
-});
+}, why => show(why, 'error'));
+$('put').onclick = () => takeIn('', () => $('text').value);
+$('file-in').onchange = e => { const f = e.target.files[0]; if (f) takeIn(f.name, () => f, { rows: /\.jsonl?$/i.test(f.name), size: f.size }); };
 for (const [id, file] of [['fw-rows', 'rows.json'], ['fw-large', 'large.json']]) {
-  $(id).onclick = () => busy('streaming ' + file, async () => {
+  $(id).onclick = () => takeIn(file, async () => {
     const r = await fetch('./fineweb/' + file);
     if (!r.ok || Number(r.headers.get('content-length') || 100) < 100) throw new Error('this build has no FineWeb-Edu sample');
-    show(await meaning.put(branch(), r.body, { rows: true }), 'put ' + file);
-    await listBranches();
-  });
+    return r.body;
+  }, { rows: true });
 }
 // The kinds of question: what each takes, what it says, and how it is asked. One is chosen at a time, and asked at once.
 const field = id => $(id).value.trim();
@@ -470,16 +477,13 @@ function pick(n) {
 }
 // What a button of this section does is told beside it: that it is drawing, what was drawn, or why nothing was.
 const told = (text, fn) => { $('space-note').textContent = text; return busy('drawing', fn, why => { $('space-note').textContent = why; }); };
-const drawing = async (from, name = '') => {
-  if (!(await meaning.branches()).includes(from)) {
-    $('space-note').textContent = `Branch ${from} has nothing in it yet, so there is nothing to draw. Put a text or a file into it under Try it, or start with the text that is there: `;
-    const go = Object.assign(document.createElement('button'), { textContent: 'Put that text and draw it' });
-    go.onclick = () => told('Reading the text...', async () => { show(await meaning.put(from, $('text').value), 'put'); await listBranches(); drawSpace(await meaning.space(from, '', most()), from); });
-    $('space-note').append(go);
-    return;
-  }
-  await told(`Drawing ${name || 'branch ' + from}... A large branch can take a minute or more.`, async () => drawSpace(await meaning.space(from, name, most()), from, name));
-};
+const drawing = (from, name = '') => told(`Drawing ${name || 'branch ' + from}... A large branch can take a minute or more.`, async () => {
+  if ((await meaning.branches()).includes(from)) return drawSpace(await meaning.space(from, name, most()), from, name);
+  $('space-note').textContent = `Branch ${from} has nothing in it yet, so there is nothing to draw. Put a text or a file into it under Try it, or start with the text that is there: `;
+  const go = Object.assign(document.createElement('button'), { textContent: 'Put that text and draw it' });
+  go.onclick = () => told('Reading the text...', async () => { show(await meaning.put(from, $('text').value), 'put'); await listBranches(); drawSpace(await meaning.space(from, '', most()), from); });
+  $('space-note').append(go);
+});
 let across = innerWidth;
 addEventListener('resize', () => { if (drawn && innerWidth !== across) { across = innerWidth; paint(); } });   // turned, or a window made wider
 const drawExample = async () => {

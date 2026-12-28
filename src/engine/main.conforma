@@ -48,6 +48,7 @@ import "std:text";
 import "program.conforma";
 import "file.conforma";
 import "ingest.conforma";
+import "feeding.conforma";
 import "expand.conforma";
 import "query.conforma";
 import "compiled.conforma";
@@ -192,9 +193,9 @@ struct GrammarFile {
 
 // The grammar the reader reads with (grammar/README.md): the one the store keeps under `chosen` (a SHA-256 in hexadecimal),
 // when one is chosen; else the file MEANING_GRAMMAR names, else the one the Dockerfile puts beside the executable it builds;
-// without either, the grammar the store keeps that read the last of the branch's sources read by one (`p`: the branch's
-// program).
-def reading_grammar(repo: String, p: Program, chosen: String) -> Result<GrammarFile, String> with io {
+// without either, the grammar the store keeps that read the last of the branch's sources read by one (`named`: the grammars its
+// sources name, in their order).
+def reading_grammar(repo: String, named: List<Bytes>, chosen: String) -> Result<GrammarFile, String> with io {
   if (chosen != "") {
     var digest: Bytes = [];
     match (from_hex(chosen)) {
@@ -213,14 +214,8 @@ def reading_grammar(repo: String, p: Program, chosen: String) -> Result<GrammarF
     let data = try read_all(path);
     return Ok(GrammarFile(data, sha256(data)));
   }
-  let kept = grammars_of(p);
-  if (is_none(env("MEANING_GRAMMAR")) && len(kept) > 0) {
-    var last = kept[0];
-    for s in p.sources {
-      if (len(s.grammar) > 0) {
-        last = s.grammar;
-      }
-    }
+  if (is_none(env("MEANING_GRAMMAR")) && len(named) > 0) {
+    let last = named[len(named) - 1];
     return Ok(GrammarFile(try stored_grammar(repo, last), last));
   }
   return Err("no grammar at " + path + ": the reader needs en.grammar (docker build --target tools); set MEANING_GRAMMAR " +
@@ -263,38 +258,28 @@ def ingest(c: Cli, a: List<String>) -> Result<Unit, String> with io, actor_io {
     inputs = ["-"];
   }
   let start = clock_ns();
-  var p = Program.empty();
-  var previous = try c.store.load_into(inout p);
+  let named = try await Keeper("main") ? Open(c.store);
   // the grammar kept in the store before any version names it
-  let g = try reading_grammar(c.store.repo, p, chosen);
+  let g = try reading_grammar(c.store.repo, named, chosen);
   let reader = try load_grammar(g.data);
   try keep_grammar(c.store.repo, g.data, g.digest);
   o.grammar = g.digest;
+  let _ = await Keeper("main") ? Start(o);
+  let _ = await Reader("main") ? Take(reader);
   var since = 0;
   var read = 0;
-  var file: Bytes = [];
   for k in 0 .. len(inputs) {
-    let path = inputs[k];
-    let facts_before = len(p.facts);
-    let read_before = p.read;
-    let parts_before = p.parts;
-    let src = try read_file(inout p, reader, path, o);
-    print("read " + path + ": " + str(src.bytes) + " bytes, " + str(p.parts - parts_before) + " parts, " + str(p.read - read_before) +
-          " facts read, " + str(len(p.facts) - facts_before) + " new, sha1 " + hex(src.sha1));
+    let src = try read_file(inputs[k], o);
     since += src.bytes;
     read += src.bytes;
-    // a version on the way; the last is written after the loop
+    // a version on the way; the last is written at the end
     if (since >= commit_bytes && k + 1 < len(inputs)) {
-      file = try c.store.commit(inout p, previous);
-      previous = file_digest(file);
+      Reader("main") ! Write();
       since = 0;
     }
   }
-  file = try c.store.commit(inout p, previous);
-  let ms = (clock_ns() - start) / 1000000;
-  print("wrote " + c.store.path() + ": " + str(len(file)) + " bytes for " + str(p.text_bytes) + " bytes of text (" + ratio_str(p.text_bytes, len(file)) +
-        "), " + str(len(p.facts)) + " facts, " + str(len(p.names)) + " names, " + str(p.let_go) + " let go; " + str(read) + " bytes read in " +
-        str(ms) + " ms");
+  let said = try await Reader("main") ? Finish();
+  print(said + "; " + str(read) + " bytes read in " + str((clock_ns() - start) / 1000000) + " ms");
   return Ok();
 }
 
