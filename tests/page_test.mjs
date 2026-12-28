@@ -171,25 +171,43 @@ try {
   const cut = await page.evaluate(async () => {
     const { loadMeaning } = await import(new URL('meaning.js', location.href)), m = await loadMeaning();
     const text = Array.from({ length: 400 }, (_, i) => `Town${i} is a town. Town${i} is located in Region${i % 20}. Region${i % 20} is a region.`).join('\n');
-    const kept = branch => new Promise((ok, no) => {
-      const r = indexedDB.open('meaning');
+    const kept = () => new Promise((ok, no) => {
+      const r = indexedDB.open('conforma meaning-core');
       r.onerror = no;
       r.onsuccess = () => {
-        const q = r.result.transaction('sections').objectStore('sections').getAllKeys(IDBKeyRange.bound(branch + '/', branch + '0'));
+        const q = r.result.transaction('files').objectStore('files').getAllKeys();
         q.onsuccess = () => { r.result.close(); ok(q.result); };
       };
     });
     const told = await m.put('page-cut', text, { section: 100 });
-    await m.put('page-gone', text, { section: 100 });
-    const both = (await kept('page-gone')).length;
+    const before = await kept();
+    await m.put('page-gone', text.replaceAll('Town', 'Village'), { section: 100 });
+    const both = (await kept()).length;
     await m.deleteBranch('page-gone');
-    return { told, kept: await kept('page-cut'), both, gone: await kept('page-gone'), ask: await m.ask('page-cut', 'Region3') };
+    return { told, before, both, after: await kept(), ask: await m.ask('page-cut', 'Region3') };
   });
-  check('a branch of sections is kept file by file', cut.told.includes(' sections of ') && cut.kept.length > 3 && cut.kept.every(k => /^page-cut\/sections\/..\/[0-9a-f]{64}\.(section|index)$/.test(k)), cut.told + ' ' + cut.kept.slice(0, 3).join(' '));
-  check('its sections go with a branch', cut.both === cut.kept.length && cut.gone.length === 0, cut.both + ' ' + cut.gone.length);
+  check('a branch of sections is kept file by file', cut.told.includes(' sections of ') && cut.before.includes('/store/page-cut.meaning') && cut.before.filter(k => /^\/store\/sections\/..\/[0-9a-f]{64}\.(section|index)$/.test(k)).length > 3, cut.told + ' ' + cut.before.join(' '));
+  check('its sections go with a branch', cut.both > cut.before.length + 3 && cut.after.join() === cut.before.join(), cut.both + ' ' + cut.after.join(' '));
 
-  // The page again in the same browser: the branch saved in IndexedDB is listed at once and answers as before, handed to
-  // the engine when it is first asked; the grammar and its words come from IndexedDB, kept under their SHA-256, not downloaded again.
+  // A branch as a release up to 10.0.0 kept it, in a database of its own: the page's next visit has it in the store.
+  await page.evaluate(async () => {
+    const { loadMeaning } = await import(new URL('meaning.js', location.href)), m = await loadMeaning({ persist: null });
+    await m.put('page-old', 'A heron is a bird. A bird is an animal.');
+    const file = await m.exportProgram('page-old');
+    await new Promise((ok, no) => {
+      const r = indexedDB.open('meaning', 3);
+      r.onupgradeneeded = () => { for (const s of ['programs', 'sections', 'grammars']) r.result.createObjectStore(s); };
+      r.onerror = no;
+      r.onsuccess = () => {
+        const t = r.result.transaction('programs', 'readwrite');
+        t.objectStore('programs').put(file, 'page-old');
+        t.oncomplete = () => { r.result.close(); ok(); };
+      };
+    });
+  });
+
+  // The page again in the same browser: the branch saved in IndexedDB is listed at once and answers as before, its file read when
+  // it is first asked; the grammar and its words come from IndexedDB, kept under their SHA-256, not downloaded again.
   const fetched = [];
   page.on('request', r => fetched.push(new URL(r.url()).pathname.replace(/^.*\//, '')));
   const t0 = Date.now();
@@ -202,6 +220,10 @@ try {
   await page.fill('#branch', 'page-test');
   const again = await press(page, 'ask');
   check('a saved branch answers after a reload as before', again === cpuAsk, again.slice(0, 400));
+  await page.fill('#branch', 'page-old');
+  await page.fill('#name', 'heron');
+  const older = await press(page, 'ask');
+  check('a branch kept by an earlier release is carried over', listed.includes('page-old') && older.includes('heron be animal'), listed.join(' ') + ' ' + older.slice(0, 300));
   await page.fill('#branch', 'page-cut');
   await page.fill('#name', 'Region3');
   const sectioned = await press(page, 'ask');

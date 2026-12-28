@@ -76,7 +76,7 @@ COPY grammar/compile.conforma grammar/types.conforma grammar/phrases.txt grammar
 COPY src/engine/english.conforma src/engine/grammar.conforma src/engine/spheres.conforma src/engine/
 RUN /opt/conforma/bin/conforma build grammar/compile.conforma -o /compile && \
     /compile --threads 4 /en.links /en.stems /wordnet grammar/phrases.txt /en.grammar /en.words
-# The grammar's SHA-256, beside it on the site: the page keeps it in IndexedDB under it, and its words, which it names, and downloads each
+# The grammar's SHA-256, beside it on the site: the page keeps it in its store under it, and its words, which it names, and downloads each
 # only when it changes.
 RUN for f in en.grammar en.words; do sha256sum /$f | cut -c1-64 > /$f.sha256; done
 

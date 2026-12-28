@@ -13,7 +13,7 @@ the page. It reads text by Conforma's grammar of English, linked by its `std:lin
 `grammar/words.txt`, compiled into it as tables when it is built. The only C++ of its own splits a datasets-server answer into its
 texts (`src/bridge.cpp`, through Conforma's `extern`).
 
-Release 10.0.0, program format 7, built with Conforma 4.2.0. Every release passes the quality gate of `tests/quality` (below),
+Release 10.1.0, program format 7, built with Conforma 4.3.0. Every release passes the quality gate of `tests/quality` (below),
 and carries its report.
 
 ## How it works
@@ -289,11 +289,15 @@ starts from what lies in a name by one text, and `findings` holds a denial only 
 ## The page
 
 `index.html` runs the same Conforma program compiled to WebAssembly (`src/engine/lib.conforma`, `export def` functions)
-through `meaning.js`, which only moves strings and bytes across. A source is fed in pieces of a mebibyte; between pieces the
-engine keeps what it read, never the text: a small state, a log of the facts of the parts read since its program was last
+through `meaning.js`, which names the engine's functions and cuts a source into the pieces they take: the workers the engine runs
+in, its calls as Promises and the store the browser keeps are Conforma's own (`conformaLoad({ workers, keep })`). A source is fed
+in pieces of 64 KiB; between pieces the engine keeps what it read, never the text: a small state, a log of the facts of the parts read since its program was last
 brought up to date, and that program, brought up to date once the log holds 16 MiB. So a piece takes as long however much
 came before it. The page shows how much of a file it has read. A file named `.json` or `.jsonl` is read as rows (the
-`"text"` values). The files of each branch are kept in the browser's IndexedDB, a section once. A branch's program is
+`"text"` values). The store is kept in the browser's IndexedDB from one visit to the next, each file once: the branches, their
+sections, and the grammar and its words under their SHA-256, as the command's store holds them. A kept file is read when a question
+needs it, not when the page opens; branches that a release up to 10.0.0 kept are carried over at the first visit. Two pages open at once
+each have the store as it was when they loaded: read into a branch from one of them at a time. A branch's program is
 decoded by its first question and kept for the next ones, until the branch is written again. The page draws the space a question runs in
 (`space`): the spheres inside one another by the links Conforma's space keeps;
 clicking a sphere shows what holds it (`over`) and what it holds (`under`), and goes on into its own space. Of a branch with
@@ -306,6 +310,9 @@ passes between them, how long each takes, and what the design does not do. It re
 puts the same sentences and questions to the site's engine and fails when a fact, an answer or the file's size differs.
 
 ## Measured
+
+10.1.0 changes the page and not the engine: the executable's numbers here are 10.0.0's, and the page's in a browser, at the end, are
+10.1.0's.
 
 Release 10.0.0, the native executable, 4 processors, `ingest --rows`, with nothing else running; the times and memory of 9.0.0 were measured
 earlier on the same day (two runs each of the first text, one of the others):
@@ -369,11 +376,22 @@ of it; the same questions took 0.05 to 1.3 s and at most 282 MiB. How long a que
 In the page's engine (WebAssembly, one thread, under Node.js, two runs) the first question to the 10.7 MB program takes 5.5 s, at 386 and
 392 MiB, and the next ones 3 to 19 ms, the first `findings` 0.2 s (9.0.0 5.9 s, at 368 and 390 MiB).
 
+In a browser (Chromium, 4 processors, the page and its engine in workers), 10.1.0 and 10.0.0 in turn, two runs each:
+
+| In the page | 10.1.0 | 10.0.0 |
+|---|---:|---:|
+| 1,000,000 bytes of the long documents read, with 3 workers | 8.8 s | 8.7 and 8.9 s |
+| the longest the page stood still meanwhile | 9 and 13 ms | 11 and 15 ms |
+| after a reload, the first question to them | 0.5 s | 0.9 s |
+| after a reload, the first question to the program of the 10.7 MB | 5.8 and 6.0 s | 6.2 and 6.4 s |
+| after a reload, `ask photosynthesis` of the 62.3 MB in sections | 2.1 and 2.2 s | 2.0 and 2.1 s |
+| the engine, compressed (meaning-core.wasm, meaning-core.js) | 1,560,680 and 29,861 bytes | 1,562,186 and 25,791 bytes |
+| `meaning.js` | 162 lines | 278 lines |
+
 - **Speed:** 104 to 187 KB/s on the 4 processors, the long documents the slowest; 159 KB/s over the 62.3 MB. At that rate 50 GB would take 3.6
   days on such a machine, and 50 TB ten years: a text of that size is read in parts by many machines, and their branches joined by `merge`,
   which takes over the sections as they are. Not run beyond 62.3 MB: not verified. The page's engine (WebAssembly) read 1,000,000 bytes in 20.8 and
-  21.0 s at 224 and 229 MiB on one thread under Node.js. In a browser it reads on up to 4 threads more, and the page stays usable: over
-  300 KB its longest pause was 28 ms (9.0.0).
+  21.0 s at 224 and 229 MiB on one thread under Node.js; in a browser it reads on up to 4 threads more.
 - **Long headings:** a table of contents of 231 words, nearly all capitalized, is one sentence no linkage links whole:
   reading it alone takes 8 s and 605 MiB (measured with 6.2.0).
 
@@ -387,10 +405,10 @@ checks of what is read, what follows and what is found, and reads back sentences
 WordNet. CI deploys and releases only after it passes, and the release carries its report (`quality-<version>.md`). It fails when a check
 fails or a number falls below `tests/quality/baseline.txt`.
 
-Release 10.0.0 on the three sets. It reads as 9.0.0 does, by the same grammar, and its numbers are the same. 8.5.0 is scored on the same
+Release 10.1.0 on the three sets. It reads as 9.0.0 and 10.0.0 do, by the same grammar, and its numbers are the same. 8.5.0 is scored on the same
 sentences, with the facts judged for 9.0.0 listed, so that both are scored the same way:
 
-| Set | Sentences | Precision 10.0.0 | Precision 8.5.0 | Recall 10.0.0 | Recall 8.5.0 |
+| Set | Sentences | Precision 10.1.0 | Precision 8.5.0 | Recall 10.1.0 | Recall 8.5.0 |
 |---|---:|---:|---:|---:|---:|
 | Held out | 150 | 78.3% (397 of 507) | 75.4% (362 of 480) | 80.1% (121 of 151) | 74.2% (112 of 151) |
 | In whole documents of 449 to 641 KB | 117 | 67.0% (234 of 349) | 70.1% (211 of 301) | 67.6% (50 of 74) | 63.5% (47 of 74) |
@@ -403,7 +421,7 @@ sentences, with the facts judged for 9.0.0 listed, so that both are scored the s
   117 sentences (D088, D097, D100, D112) give 30 of the 115, and gave 3 of the 90. Without the four it is 72.7%, and 69.8% with 8.5.0. What is
   misread in them was not looked at and the grammar was not changed for them, as this set and the held-out one are never used for that.
 - **From facts to sentences and back:** 35 sentence patterns state known facts by how they are made ("Farmers need foods such as {as}, {bs},
-  and {cs}."). Filled with the 8,180 common nouns and 2,501 verbs of WordNet, 10.0.0 finds 99.0% of the 299,954 facts they state and 8.5.0 96.5%;
+  and {cs}."). Filled with the 8,180 common nouns and 2,501 verbs of WordNet, 10.1.0 finds 99.0% of the 299,954 facts they state and 8.5.0 96.5%;
   99.8% and 99.5% of the facts read are stated. The weakest pattern is a list of verbs ("Farmers buy bricks, sell tiles, and ..."), 96.0%. The
   table is in every release's report. It says that these kinds of sentence are read whatever the word, not how good the reader is on real
   text.

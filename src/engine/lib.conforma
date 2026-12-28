@@ -1,7 +1,8 @@
 // The engine as a library for the page: the functions JavaScript calls (`export def`), built by `conforma build --target wasm
 // --lib` into meaning-core.js and meaning-core.wasm. The store is a directory of the library's own files (in memory, as a
-// WebAssembly library's files are): /store/<branch>.meaning and /store/sections. The page keeps the files of each branch between
-// visits itself (stored_files, stored_file, put_back). A source comes in pieces: reading_start; reading_cut for each piece, and
+// WebAssembly library's files are): /store/<branch>.meaning and /store/sections, and beside them the grammars and their words, as the
+// page puts them there. The browser keeps the store from one visit to the next (conformaLoad's `keep`, meaning.js). A source comes in
+// pieces: reading_start; reading_cut for each piece, and
 // reading_last, which give the parts of its text to be read; read_parts, which any engine that has the grammar answers, so that
 // several read at once, each in a worker of its own; reading_add for the facts of each batch of parts, in the order they were cut;
 // reading_end.
@@ -471,33 +472,4 @@ def imported(s: Store, data: Bytes) -> Result<Unit, String> with io {
   try close(to);
   try remove_file(SAID);
   return write_file(s.path(), own);
-}
-
-// The files a branch is kept in, one a line, by their paths in the store, for a page to keep between visits: its sections, the indexes
-// that list them, and the branch's own, which is the last.
-export def stored_files(branch: String) -> String with io {
-  return ok_or_fail(paths_told(branch));
-}
-
-def paths_told(branch: String) -> Result<String, String> with io {
-  let f = try files_of(branch);
-  var out = "";
-  for path in try paths_of(REPO, f.sections) {
-    out += slice(path, len(REPO) + 1, len(path)) + "\n";
-  }
-  return Ok(out + branch + ".meaning\n");
-}
-
-export def stored_file(name: String) -> Bytes with io {
-  return bytes_or_fail(read_file(REPO + "/" + name));
-}
-
-// A file the page kept itself handed back as it was, when the branch is first used after a reload: the branch's own the last. Not read
-// through here: the question that loads it reads it and checks it (its records' CRC-32 and its digest), so that handing back a large
-// branch costs only its copy.
-export def put_back(name: String, data: Bytes) -> Bool with io {
-  let path = REPO + "/" + name;
-  done(make_dir(directory_of(path)));
-  done(write_file(path, data));
-  return true;
 }
