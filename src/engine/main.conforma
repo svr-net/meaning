@@ -61,10 +61,9 @@ import "sections.conforma";
 import "asking.conforma";
 import "held.conforma";
 
-// A message to the space fits up to 4,096 spheres (fit_caps), which can take more than the default 5 s on a slow machine
-// or in the page's WebAssembly: an answer may take 300 s.
-system { threads: all, ask_timeout: 300s }
-
+// How long one step waits for another: a year, as a step may take as long as it needs. At the end of a text of many sections each
+// of them is written under its name in one step (Growing.end), and a machine that sleeps in the middle goes on where it was.
+system { threads: all, ask_timeout: 31536000s }
 
 struct Cli {
   store: Store,
@@ -177,18 +176,18 @@ def Cli.files(c: Cli) -> Result<Files, String> with io {
 }
 
 def Cli.last_grammar(c: Cli) -> Result<Option<Bytes>, String> with io {
-  let l = try c.loaded();
-  return last_grammar(directory_of(c.path()), l.program, l.sections);
+  let sources = try sources_at(c.path());
+  return last_grammar(directory_of(c.path()), sources, try sections_at(c.path()));
 }
 
 // One question of the branch.
 def Cli.answer(c: Cli, q: Question) -> Result<Unit, String> with io, actor_io, approx_route {
-  let l = try c.loaded();
+  let f = try c.files();
   try c.know(try c.last_grammar());
-  if (len(l.sections) > 0) {
-    let f = try c.files();
+  if (len(f.sections) > 0) {
     print(try f.answer(q));
   } else {
+    let l = try decode_at(f.own, c.path());
     print(try l.program.answer(compile_program(l.program), q));
   }
   return Ok();

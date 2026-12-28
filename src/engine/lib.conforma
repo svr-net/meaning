@@ -465,7 +465,7 @@ def imported(s: Store, data: Bytes) -> Result<Unit, String> with io {
   let own = try unbundled(from, REPO);
   try close(from);
   try remove_file(SAID);
-  let its = Files(REPO, own, (try decode(own)).sections);
+  let its = try files_in(REPO, own, s.branch);
   let to = try create(SAID);
   let read_by = try its.verify(to);
   try close(to);

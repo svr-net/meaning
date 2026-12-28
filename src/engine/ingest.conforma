@@ -346,10 +346,6 @@ def Adding.cut(inout a: Adding, inout p: Program, at: Int) -> Full {
   p = Program.empty();
   p.grain = full.grain;
   full.starts[a.source] = keep(starts, fn(x: Int) => x < at);
-  if (at > a.from && !contains(starts, at)) {
-    full.cut_at(a.source, [at]);
-    p.cut_at(0, [at]);
-  }
   let open = at > a.from;
   if (open) {
     full.sources.append(stand_in(at - a.from));

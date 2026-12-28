@@ -3,11 +3,11 @@
 // and never written again: reading more only adds files, and a new version of a branch writes its own file alone, which holds less than
 // two sections' worth of facts and names the sections before it. Two branches that hold the same sections share the files.
 //
-// A section holds whole texts (ingest.conforma, Adding.add_piece), and what follows is what one text says, so a question needs of each
-// section only the texts that name what it asks about: those of all sections, and of the branch's own file, make the program it is
-// asked of (Files.gather, asking.conforma), which is compiled and put in the space as a branch without sections is. A question that goes
-// from name to name asks for the texts of the names it came to, and so on. A text that alone says more than two sections hold is cut in
-// two, and both files say where (Program.cuts): of such a text a question reads the facts it is about, and goes on from part to part.
+// A question needs of each section only the facts that name what it asks about, and those that say what that lies in or what lies in it,
+// step by step: those of all sections, and of the branch's own file, make the program it is asked of (Files.gather, asking.conforma),
+// which is compiled and put in the space as a branch without sections is. Each fact is there with the text it is of, as what
+// follows is what one text says. A section ends where a text ends (ingest.conforma, Adding.add_piece), but for a text that alone says more
+// than two sections hold.
 
 import "std:files";
 import "std:hash";
@@ -99,9 +99,10 @@ def keep_section(repo: String, p: Program, ended: Int) -> Result<Section, String
                     ended, len(data)));
 }
 
-// The grammar that read the last source of a branch that names one: of its program's or, when those name none, of its last section's.
-def last_grammar(repo: String, p: Program, sections: List<Section>) -> Result<Option<Bytes>, String> with io {
-  let its = keep(p.sources, fn(s: Source) => len(s.grammar) > 0);
+// The grammar that read the last source of a branch that names one: of the sources its own file has or, when those name none, of its last
+// section's.
+def last_grammar(repo: String, own: List<Source>, sections: List<Section>) -> Result<Option<Bytes>, String> with io {
+  let its = keep(own, fn(s: Source) => len(s.grammar) > 0);
   if (len(its) > 0) {
     return Ok(Some(its[len(its) - 1].grammar));
   }
@@ -109,7 +110,7 @@ def last_grammar(repo: String, p: Program, sections: List<Section>) -> Result<Op
     return Ok(None);
   }
   let count = fold(sections, 0, fn(n: Int, one: Section) => n + max(1, one.over));
-  return last_grammar(repo, try load_program(repo, try nth_section(repo, sections, count - 1)), []);
+  return last_grammar(repo, try sources_at(section_path(repo, try nth_section(repo, sections, count - 1))), []);
 }
 
 def load_program(repo: String, one: Section) -> Result<Program, String> with io {
@@ -121,20 +122,12 @@ def load_program(repo: String, one: Section) -> Result<Program, String> with io 
 // INDEXED sections are listed by an index (std:index), a file kept under its SHA-256 as they are, and INDEXED such indexes by one
 // that takes their place, and so on: a branch's file names few files however many sections there are, and a name is looked up in each
 // of those by a few reads. An index has a key for each name of its sections, marked with whether one of their texts says that it lies
-// in something (UP) or something in it (DOWN), so that a question goes only to the sections where the way it walks goes on; one for
-// each kind that a name says it is ("price" of "oil price"); and one for each source. A key is a part of a hash, so the names of a
-// section say for certain whether it holds one.
+// in something (UP) or something in it (DOWN), so that a question goes only to the sections where the way it walks goes on, and with whether
+// it is the name of a kind there (KIND); one for each kind that a name says it is ("price" of "oil price"); and one for each source. A key
+// is a part of a hash, so the names of a section say for certain whether it holds one.
 const INDEXED = 16;
-const KEY_BITS = 36;
-
-def hash_key(data: Bytes) -> Int {
-  let h = fnv1a(data);
-  return int((h ^ (h >> 32)) & ((u64(1) << KEY_BITS) - 1));
-}
-
-def name_key(name: String) -> Int {
-  return hash_key(bytes(lower(name)));
-}
+const KIND = 4;
+const MARK_BITS = 3;
 
 def source_key(s: Source) -> Int {
   return hash_key(concat(concat(s.sha1, s.grammar), bytes(str(s.bytes))));
@@ -179,7 +172,7 @@ def Program.keys_of(p: Program) -> Map<Int, Int> {
   for i in 0 .. len(p.names) {
     let n = p.names[i];
     let key = name_key(n.name);
-    out[key] = get_or(out, key, 0) | marks[i];
+    out[key] = get_or(out, key, 0) | marks[i] | match (n.kind) { true => KIND, false => 0, };
     if (n.kind) {
       for wider in wider_names(n.name) {
         let above = name_key(wider);
@@ -206,7 +199,7 @@ def index_over(repo: String, some: List<Section>) -> Result<Section, String> wit
     let p = try load_program(repo, some[i]);
     let marked = p.keys_of();
     let path = to + str(i);
-    try write_index(path, [some[i].record()], collect(keys(marked), fn(k: Int) => IndexEntry(k, 0, marked[k])), 2);
+    try write_index(path, [some[i].record()], collect(keys(marked), fn(k: Int) => IndexEntry(k, 0, marked[k])), MARK_BITS);
     from.append(path);
   }
   try merge_indexes(from, to);
@@ -251,29 +244,32 @@ def indexed(repo: String, rows: List<Section>) -> Result<List<Section>, String> 
   return Ok(out);
 }
 
-// The sections of some rows of a branch that hold a key marked with all of `mark`, `most` of them at most, in the order of the rows; of a
-// section that no index lists yet it is not known, so it is one of them.
-def having_key(repo: String, rows: List<Section>, asked: List<Int>, mark: Int, most: Int) -> Result<List<Section>, String> with io {
-  var out: List<Section> = [];
-  for row in rows {
-    if (row.over == 0) {
-      out.append(row);
-      continue;
-    }
-    let x = try open_index(section_path(repo, row));
-    var things: Map<Int, Bool> = map();
-    for key in asked {
-      for e in try x.having(key, most) {
-        if ((e.mark & mark) == mark) {
-          things[e.thing] = true;
-        }
+// What an index says of some keys: the sections it lists that hold one marked with all of `mark`, `most` of them at most, in their order
+// there; and of some other keys, which of them are kinds' names in any.
+struct IndexSays {
+  sections: List<Section>,
+  kinds: List<Bool>,
+}
+
+def index_says(path: String, asked: List<Int>, mark: Int, most: Int, also: List<Int>) -> Result<IndexSays, String> with io {
+  let x = try open_index(path);
+  var things: Map<Int, Bool> = map();
+  for key in asked {
+    for e in try x.having(key, most) {
+      if ((e.mark & mark) == mark) {
+        things[e.thing] = true;
       }
     }
-    var its = keys(things);
-    sort(inout its);
-    for thing in slice(its, 0, min(len(its), most)) {
-      out.append(section_of(try x.records(thing, 1)));
-    }
+  }
+  var its = keys(things);
+  sort(inout its);
+  var out = IndexSays([], []);
+  for thing in slice(its, 0, min(len(its), most)) {
+    out.sections.append(section_of(try x.records(thing, 1)));
+  }
+  for key in also {
+    let any_kind = any(try x.having(key, most), fn(e: IndexEntry) => (e.mark & KIND) != 0);
+    out.kinds.append(any_kind);
   }
   return Ok(out);
 }
@@ -393,9 +389,13 @@ def Growing.holds(inout g: Growing, src: Source) -> Result<Bool, String> with io
   if (has(unwrap(g.known), src)) {
     return Ok(true);
   }
-  for one in try having_key(g.repo, keep(g.kept, fn(s: Section) => s.over > 0), [source_key(src)], 0, INDEXED) {
-    if (contains(try sources_at(section_path(g.repo, one)), src)) {
-      return Ok(true);
+  for row in g.kept {
+    if (row.over > 0) {
+      for one in (try index_says(section_path(g.repo, row), [source_key(src)], 0, INDEXED, [])).sections {
+        if (contains(try sources_at(section_path(g.repo, one)), src)) {
+          return Ok(true);
+        }
+      }
     }
   }
   return Ok(false);

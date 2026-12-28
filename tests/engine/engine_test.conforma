@@ -907,8 +907,7 @@ def check_long(g: Grammared, o: Options) -> Result<Unit, String> with io, actor_
   let w = (try load_file(dir + "/whole.meaning")).program;
   let f = try files_at(dir + "/parts.meaning");
   let one = try f.program(2);
-  check("a cut text: a file says where", f.count() > 8 && len(w.cuts) == 0 && len(one.cuts) == 1 && len(one.cuts[0]) == 2 &&
-        one.cuts[0][0] < one.cuts[0][1] && (try decode(encode(one))).program.cuts == one.cuts, str(one.cuts) + " " + second);
+  check("a cut text: it lies in several files", f.count() > 8 && one.starts == [[]], str(f.count()) + " " + second);
   let compiled = compile_program(w);
   let last = compile_program(one);
   check("a cut text: of the questions it is asked of, a part alone says less", is_ok(w.answer(compiled, About("kind200", 50))) &&
@@ -929,8 +928,9 @@ def check_sections(g: Grammared, o: Options) -> Result<Unit, String> with io, ac
   let dir = "engine_test_sections";
   try make_dir(dir);
   try write_file(dir + "/towns", bytes(towns(400)));
-  try write_file(dir + "/world", bytes("{\"rows\":[{\"row\":{\"text\":\"" + WORLD + "\"}},{\"row\":{\"text\":\"Poodles like rivers.\"}}]}"));
-  let paths = [dir + "/towns", dir + "/world"];
+  try write_file(dir + "/world", bytes("{\"rows\":[{\"row\":{\"text\":\"" + WORLD + "\"}},{\"row\":{\"text\":\"Poodles like rivers.\"}},{\"row\":{\"text\":\"A ferry is a small river barge.\"}}]}"));
+  try write_file(dir + "/barges", bytes("{\"rows\":[{\"row\":{\"text\":\"A river barge carries coal.\"}}]}"));
+  let paths = [dir + "/barges", dir + "/towns", dir + "/world"];
   var rows = o;
   rows.rows = true;
   let whole = Store(dir, "whole", []);
@@ -956,14 +956,42 @@ def check_sections(g: Grammared, o: Options) -> Result<Unit, String> with io, ac
   let questions = [About("Town5", 50), About("Region3", 50), About("kind3", 50), About("Farmer4", 50), About("Marie Curie", 50), About("mammal", 50),
                    About("Mercury", 500), Saying("?", "located in", "Region3", 100), Saying("Farmer4", "founded", "?", 100), Saying("kind7", "is", "?", 50),
                    Saying("?", "is", "mammal", 50), Saying("Marie Curie", "?", "?", 50), Between("Town1", "Farmer1"), Between("Marie Curie", "Warsaw"),
-                   Between("poodle", "mammal"), From("Region3", 2, 400), From("France", 2, 50), From("mammal", 3, 50), Drawing("poodle", 50), Saying("mammal", "likes", "?", 50), From("mammal", 1, 50)];
+                   Between("poodle", "mammal"), From("Region3", 2, 400), From("France", 2, 50), From("mammal", 3, 50), Drawing("poodle", 50), Saying("mammal", "likes", "?", 50), From("mammal", 1, 50),
+                   About("ferry", 50)];
   for q in questions {
     let a = w.answer(compiled, q);
     let b = f.answer(q);
     check("sections: answered as one file answers: " + str(q), is_ok(a) && a == b, str(b));
   }
+  // every section has an actor, which holds it unpacked from one question to the next, until it is let go
+  let one = About("Region3", 50);
+  let before = f.answer(one);
+  let newest = SectionFile(section_path(dir, try nth_section(dir, f.sections, f.count() - 2)));
+  let holds = await OpenFiles("main") ? Size();
+  check("sections: a file that was asked is held, and counted", state_of(newest) == "active" && holds > 0, state_of(newest) + " " + str(holds));
+  let _ = await OpenFiles("main") ? Forget();
+  check("sections: once they are let go none is", state_of(newest) != "active" && (await OpenFiles("main") ? Size()) == 0, state_of(newest));
+  check("sections: and the answer is the same", is_ok(before) && f.answer(one) == before, str(before));
+  // where there is no room for all of them, those that answered longest ago go, and one is counted once however often it answers
+  let _ = await OpenFiles("main") ? Forget();
+  var active = 0;
+  for i in 0 .. f.count() - 1 {
+    let path = section_path(dir, try nth_section(dir, f.sections, i));
+    for turn in 0 .. 2 {
+      let _ = try await SectionFile(path) ? About(["Region3"], 0, []);
+      OpenFiles("main") ! Holds(path, ROOM / 3);   // as if each were a third of the room
+    }
+  }
+  let full = await OpenFiles("main") ? Size();
+  for i in 0 .. f.count() - 1 {
+    active += int(is_active(SectionFile(section_path(dir, try nth_section(dir, f.sections, i)))));
+  }
+  check("sections: no more of them are held than there is room for", full <= ROOM && active == 3 && is_active(newest), str(active) + " " + str(full));
+  check("sections: and one let go answers when it is asked again", f.answer(one) == before, "");
   check("sections: what one text says of what another says lies in a name is found", contains_text(try f.answer(Saying("mammal", "likes", "?", 50)), "poodle like river"),
         try f.answer(Saying("mammal", "likes", "?", 50)));
+  check("sections: and that a name is the name of a kind in another", contains_text(try f.answer(About("ferry", 50)), "small river barge, river barge"),
+        try f.answer(About("ferry", 50)));
   check("sections: a name no file holds is an error", is_err(f.answer(About("Atlantis", 5))) && is_err(f.answer(Between("Atlantis", "Paris"))), "");
   let any = try f.answer(Saying("?", "causes", "?", 5));
   check("sections: a question that names nothing is asked file by file", contains_text(any, "ercury cause damage") && contains_text(any, "each by itself"), any);
@@ -973,14 +1001,14 @@ def check_sections(g: Grammared, o: Options) -> Result<Unit, String> with io, ac
   // (a fact is counted in each section that says it)
   check("sections: names are counted in all files", contains_text(counts_text(w.most_named(1)), "\ttown\tkind\n") &&
         contains_text(try f.entities(3), "\ttown\tkind\n"), try f.entities(3));
-  check("sections: the grammar of the last source is found where it is", try last_grammar(dir, Program.empty(), own.sections) == try last_grammar(dir, w, []), "");
+  check("sections: the grammar of the last source is found where it is", try last_grammar(dir, [], own.sections) == try last_grammar(dir, w.sources, []), "");
   // the same sources read again, and into a branch that holds one of them
   let third = try put_into(parts, g, paths, cut);
   let after = try load_file(parts.path());
   check("sections: a source read again adds nothing", after.sections == own.sections && placed_lines(after.program) == placed_lines(own.program) &&
         after.program.sources == own.program.sources && after.program.text_bytes == own.program.text_bytes, third);
   let other = Store(dir, "other", []);
-  let fourth = try put_into(other, g, [paths[1]], cut);
+  let fourth = try put_into(other, g, [paths[2]], cut);
   let joined_with = try merged_into(other, after);
   let o2 = try files_at(other.path());
   let o3 = try load_file(other.path());
@@ -998,7 +1026,7 @@ def check_sections(g: Grammared, o: Options) -> Result<Unit, String> with io, ac
   let from = try open(dir + "/bundle");
   let got = try unbundled(from, dir + "/copy");
   try close(from);
-  let copied = Files(dir + "/copy", got, own.sections);
+  let copied = try files_in(dir + "/copy", got, "copy");
   let report = try create(dir + "/report");
   let read_by = try copied.verify(report);
   try close(report);

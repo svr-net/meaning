@@ -4,8 +4,8 @@
 // and the space's index alone says which facts it is about: the names, the kinds of link, the figures and the dates are its
 // entries and every fact is an edge of it. Nothing of this is stored in the file. A process that answers one question (each other
 // command of `meaning`) reads the file itself and puts in only what that question needs, as is done here for a program of more
-// than WHOLE facts. Of a branch with sections only its own file is held, and each question asks for the texts it is about
-// (asking.conforma).
+// than WHOLE facts. Of a branch with sections the files are held by actors of their own, and each question asks them for the texts it is
+// about (asking.conforma).
 
 import "program.conforma";
 import "file.conforma";
@@ -35,7 +35,7 @@ struct Kept {
 }
 
 def Kept.none() -> Kept {
-  return Kept("", Files("", [], []), [], Program.empty(), compile_program(Program.empty()), None);
+  return Kept("", Files("", [], [], []), [], Program.empty(), compile_program(Program.empty()), None);
 }
 
 // The program file at `path` read and compiled, unless it is the one held, which was at `held` with the digest `digest`. The store it
@@ -52,12 +52,13 @@ def newer(path: String, held: String, digest: Bytes) -> Result<Option<Kept>, Str
     }
   }
   let data = try program_bytes(path);
-  let l = try decode_at(data, path);
-  if (len(l.sections) > 0) {
-    return Ok(Some(Kept(path, Files(directory_of(path), data, l.sections), l.digest, Program.empty(), compile_program(Program.empty()), None)));
+  let files = try files_in(directory_of(path), data, path);
+  if (len(files.sections) > 0) {
+    return Ok(Some(Kept(path, files, files.digest, Program.empty(), compile_program(Program.empty()), None)));
   }
+  let l = try decode_at(data, path);
   let c = compile_program(l.program);
-  return Ok(Some(Kept(path, Files("", [], []), l.digest, l.program, c, None)));
+  return Ok(Some(Kept(path, Files("", [], [], []), l.digest, l.program, c, None)));
 }
 
 // The program file at `path` held, and the whole of it in the space, unless it is already.
@@ -128,4 +129,5 @@ actor Held [pinned: true] {
 // hold both in memory.
 def forget_held() with actor_io {
   let _ = await Held("main") ? Forget();
+  let _ = await OpenFiles("main") ? Forget();
 }

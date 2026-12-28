@@ -2,7 +2,7 @@
 // records of a saved space - a kind, a length, the payload and a CRC-32 of the three - after a header of a magic word and
 // the format's number. No JSON and no text: names are the only strings, and they are the things' names.
 //
-//   file      "CFMEANING", the format (one byte: 6, or 7 when it has the record C or P), then the records. Formats 4 and 5 are read
+//   file      "CFMEANING", the format (one byte: 6, or 7 when it has the record P), then the records. Formats 4 and 5 are read
 //             too: their facts have the first place each was read alone and each source is one text, as they do not say where a
 //             dataset's rows start; and the sources of format 4 name no grammar. Formats 1 to 3 held the relations of the rule reader of releases
 //             before 5.0, which this one does not have: their sources are to be read again
@@ -26,8 +26,6 @@
 //             subjects and the offsets are byte planes (format 1: varints, as `pack` writes a list of Int): the count, the
 //             width w (the bytes of the column's largest number), then w planes of one byte per number, the lowest byte
 //             first, so that DEFLATE sees each byte place of the numbers apart
-//   'C'       (only when a text was cut in two) pack(List<List<Int>>): of each source, where one of its texts was cut, the part before
-//             or after that place being in another file of the branch
 //   'P'       (only when the branch has sections) deflate(pack(List<Section>)): the files that hold what was read before what this
 //             one holds, in the order they were read, each a program file of its own named by its SHA-256 (sections.conforma)
 //   'G'       (only in files of releases before 6.0) the space the facts expand into, stored with them. Nothing in it is a
@@ -52,7 +50,7 @@ import "program.conforma";
 
 const MAGIC: String = "CFMEANING";
 const FORMAT = 7;
-const PLAIN = 6;                // the format a file without C and P is written in: releases from 8.0 on read it
+const PLAIN = 6;                // the format a file without P is written in: releases from 8.0 on read it
 const FIRST_FORMAT = 4;         // the oldest format this build reads: its sources name no grammar
 const MAX_GRAIN = 12;          // the coarsest offsets a file holds: the 4 KiB window a sentence starts in (before 4.6)
 
@@ -509,16 +507,13 @@ def encode_body(p: Program, sections: List<Section>) -> Bytes {
   }
 
   var out: Bytes = bytes(MAGIC);
-  out.append(match (len(p.cuts) + len(sections) > 0) { true => u8(FORMAT), false => u8(PLAIN), });
+  out.append(match (len(sections) > 0) { true => u8(FORMAT), false => u8(PLAIN), });
   put_record(inout out, "H", pack(Head(0, p.text_bytes, p.parts, p.read, p.let_go, names, p.held(), len(p.sources), p.previous,
                                        grain)));
   put_record(inout out, "S", squeezed(pack(source_rows(p))));
   put_record(inout out, "N", squeezed(pack_names(nc)));
   put_record(inout out, "R", squeezed(pack(o.kinds)));
   put_record(inout out, "F", squeezed(pack_facts(fc)));
-  if (len(p.cuts) > 0) {
-    put_record(inout out, "C", pack(p.cuts));
-  }
   if (len(sections) > 0) {
     put_record(inout out, "P", squeezed(pack(sections)));
   }
@@ -938,8 +933,16 @@ struct Decoded {
   signer: Bytes,
 }
 
-// A file's program decoded into `p` (which it replaces), so that a caller that keeps the program holds it once.
-def decode_into(data: Bytes, inout p: Program) -> Result<Decoded, String> {
+// A program file taken apart by its records, checked by the digest it was written with and by its signature.
+struct Checked {
+  rs: List<Record>,
+  format: Int,
+  sections: List<Section>,
+  digest: Bytes,
+  signer: Bytes,
+}
+
+def checked(data: Bytes) -> Result<Checked, String> {
   // Every record's CRC-32 is read only when something does not hold, so that what is reported is what a check of each record
   // finds first: the SHA-256 of the file checks what comes before E at once.
   var rs: List<Record> = [];
@@ -953,10 +956,9 @@ def decode_into(data: Bytes, inout p: Program) -> Result<Decoded, String> {
     }
   }
   let format = int(data[len(bytes(MAGIC))]);
-  // H, S, N, R, F; then C when a text was cut, and P when it names sections, or G in a file of a release before 6.0; then E; then K
-  // when signed
+  // H, S, N, R, F; then P when it names sections, or G in a file of a release before 6.0; then E; then K when signed
   var kinds = ["H", "S", "N", "R", "F"];
-  for kind in ["G", "C", "P"] {
+  for kind in ["G", "P"] {
     if (len(rs) > len(kinds) && rs[len(kinds)].kind == kind) {
       kinds.append(kind);
     }
@@ -997,7 +999,14 @@ def decode_into(data: Bytes, inout p: Program) -> Result<Decoded, String> {
       }
     }
   }
-  let c = try columns(rs, format);
+  return Ok(Checked(rs, format, sections, digest, signer));
+}
+
+// A file's program decoded into `p` (which it replaces), so that a caller that keeps the program holds it once.
+def decode_into(data: Bytes, inout p: Program) -> Result<Decoded, String> {
+  let k = try checked(data);
+  var c = try columns(k.rs, k.format);
+  try c.with_facts(k.rs[4], k.format);
   p = c.begun();
   // A file written before names were one in any case may hold two spellings of one name: they become one (`remap`, from a
   // name's number in the file to its number in the program), and so may two of its facts.
@@ -1012,46 +1021,117 @@ def decode_into(data: Bytes, inout p: Program) -> Result<Decoded, String> {
   }
   p.sources = c.sources;
   p.starts = c.starts;
-  p.cuts = c.cuts;
   to.sources = list.range(0, len(c.sources));
   try c.facts(inout p, inout to, None);
-  return Ok(Decoded(sections, c.head, digest, signer));
+  return Ok(Decoded(k.sections, c.head, k.digest, k.signer));
 }
 
-// Of the program file `data`, a section or a branch's own, the texts that name one of `about` or, with `way` UP or DOWN, that say what
-// one of them lies in or what lies in it, whole: every fact each of them says, so that what follows from what a text says of those
-// names follows here too. Of a text that was cut in two, which may be of any length, only the facts that say it: what they join is asked
-// for next (Files.named). A name is asked for in any case, and with it every
-// kind whose name says that it is one ("oil price" with "price"). Of the names in `also` only that the file has them is read: a name
-// says it is another where there is one. The file's records are checked by their CRC-32.
-def decode_about(data: Bytes, about: List<String>, way: Int, also: List<String>) -> Result<Program, String> {
+// A program file set up for the questions asked of it: its names, found by a word's key, and its facts, unpacked once a question
+// names one of them.
+struct Lookup {
+  columns: Columns,
+  format: Int,
+  facts: List<Record>,   // the record of its facts, until it is unpacked
+  keys: List<Int>,       // of each name, and of every word a kind's name ends with, the key and the name's number (NAME_BITS), ascending
+}
+
+// A name's key: a part of a hash, so the name itself says for certain. An index of sections has the same (sections.conforma).
+const KEY_BITS = 36;
+const NAME_BITS = 26;
+
+def hash_key(data: Bytes) -> Int {
+  let h = hash.fnv1a(data);
+  return int((h ^ (h >> 32)) & ((u64(1) << KEY_BITS) - 1));
+}
+
+def name_key(name: String) -> Int {
+  return hash_key(bytes(lower(name)));
+}
+
+// The file's records are checked by their CRC-32.
+def lookup_of(data: Bytes) -> Result<Lookup, String> {
   let rs = try records(data);
-  if (len(rs) < 6) {
+  if (len(rs) < 6 || rs[4].kind != "F") {
     return Err("a program has the records H, S, N, R, F, then E, then K when signed; this file has " + str(len(rs)) + " records");
   }
-  let c = try columns(rs, int(data[len(bytes(MAGIC))]));
-  var p = c.begun();
-  var asked: Map<String, Bool> = map();
+  let format = int(data[len(bytes(MAGIC))]);
+  let c = try columns(rs, format);
+  if (len(c.names) >> NAME_BITS > 0) {
+    return Err("more names than a question can be asked of");
+  }
+  var its: List<Int> = [];
+  for id in 0 .. len(c.names) {
+    let name = bytes(lower(c.names[id].name));
+    its.append(hash_key(name) << NAME_BITS | id);
+    if (c.names[id].kind) {
+      for i in 0 .. len(name) {
+        if (name[i] == 32) {
+          its.append(hash_key(slice(name, i + 1, len(name))) << NAME_BITS | id);
+        }
+      }
+    }
+  }
+  list.sort(inout its);
+  return Ok(Lookup(c, format, [rs[4]], its));
+}
+
+// The memory it takes, in bytes: a name is its text, longer ones apart from it, and whether it is a kind's.
+def Lookup.size(l: Lookup) -> Int {
+  let c = l.columns;
+  let names = fold(c.names, 0, fn(sum: Int, n: Named) => sum + 40 + match (len(n.name) > 15) { true => len(n.name) + 16, false => 0, });
+  let numbers = len(l.keys) + fold(c.starts, 0, fn(sum: Int, its: List<Int>) => sum + len(its)) + len(c.cols.runs) + len(c.cols.objs) +
+                len(c.cols.subs) + len(c.cols.srcs) + len(c.cols.ats) + len(c.cols.vals) + len(c.cols.years);
+  let facts = len(c.cols.kinds) + len(c.cols.flags) + fold(l.facts, 0, fn(sum: Int, r: Record) => sum + len(r.payload));
+  return names + 8 * numbers + facts;
+}
+
+// The numbers of the names that are `name`, in any case, or a kind of it by their own words.
+def Lookup.having(l: Lookup, name: String) -> List<Int> {
+  let key = name_key(name);
+  let asked = lower(name);
+  var out: List<Int> = [];
+  for i in count_to(l.keys, (key << NAME_BITS) - 1) .. count_to(l.keys, ((key + 1) << NAME_BITS) - 1) {
+    let id = l.keys[i] & ((1 << NAME_BITS) - 1);
+    let its = lower(l.columns.names[id].name);
+    if (its == asked || (l.columns.names[id].kind && ends_with(its, " " + asked))) {
+      out.append(id);
+    }
+  }
+  return out;
+}
+
+// Of a program file, a section or a branch's own, the facts that name one of `about` or, with `way` UP or DOWN, that say what
+// one of them lies in or what lies in it; what follows from them is asked for next, step by step (asking.conforma). A name is asked for in
+// any case, and with it every kind whose name says that it is one ("oil price" with "price"). Of the names in `also` only that the file
+// has them is read: a name says it is another where there is one.
+def Lookup.about(inout l: Lookup, about: List<String>, way: Int, also: List<String>) -> Result<Program, String> {
+  var p = l.columns.begun();
+  for name in also {
+    for id in l.having(name) {
+      let n = l.columns.names[id];
+      if (n.kind && n.name == name) {
+        p.name_id(n);
+      }
+    }
+  }
+  var wanted = Wanted(list.collect(l.columns.names, fn(n: Named) => false), way, list.collect(l.columns.kinds, fn(k: Kind) => k.lies()));
+  var any = false;
   for name in about {
-    asked[lower(name)] = true;
-  }
-  for n in c.names {
-    if (n.kind && list.contains(also, n.name)) {
-      p.name_id(n);
+    for id in l.having(name) {
+      wanted.names[id] = true;
+      any = true;
     }
   }
-  var texts = Texts(list.collect(c.names, fn(n: Named) => is_about(n, asked)), map(), map(), way, list.collect(c.kinds, fn(k: Kind) => k.lies()));
-  for s in 0 .. len(c.cuts) {
-    for at in c.cuts[s] {
-      texts.cut[c.text_of(s, at)] = true;
-    }
-  }
-  if (!list.contains(texts.names, true)) {
+  if (!any) {
     return Ok(p);
   }
-  var to = Numbers(none_yet(len(c.names)), none_yet(len(c.kinds)), none_yet(len(c.sources)));
-  try c.said_in(inout texts);
-  try c.facts(inout p, inout to, Some(texts));
+  let format = l.format;
+  for r in l.facts {
+    try l.columns.with_facts(r, format);
+  }
+  l.facts = [];
+  var to = Numbers(none_yet(len(l.columns.names)), none_yet(len(l.columns.kinds)), none_yet(len(l.columns.sources)));
+  try l.columns.facts(inout p, inout to, Some(wanted));
   return Ok(p);
 }
 
@@ -1059,29 +1139,12 @@ def none_yet(count: Int) -> List<Int> {
   return list.collect(list.range(0, count), fn(i: Int) => -1);
 }
 
-// Whether a name is one of those asked for, or a kind of one by its own words.
-def is_about(n: Named, asked: Map<String, Bool>) -> Bool {
-  let name = lower(n.name);
-  if (has(asked, name)) {
-    return true;
-  }
-  let b = bytes(name);
-  if (n.kind) {
-    for i in 0 .. len(b) {
-      if (b[i] == 32 && has(asked, slice(name, i + 1, len(b)))) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
-// What a program file holds, its records unpacked and checked against each other, but for the facts, which are still columns.
+// What a program file holds, its records unpacked and checked against each other; the facts are still columns, which stay empty until
+// they are needed (with_facts).
 struct Columns {
   head: Head,
   sources: List<Source>,
   starts: List<List<Int>>,
-  cuts: List<List<Int>>,
   names: List<Named>,
   kinds: List<Kind>,
   cols: FactCols,
@@ -1094,24 +1157,17 @@ struct Numbers {
   sources: List<Int>,
 }
 
-// Which of a file's texts are read when not all of them: those that name one of some names.
-struct Texts {
+// Which of a file's facts are read when not all of them: those that name one of some names.
+struct Wanted {
   names: List<Bool>,         // of each name of the file, whether it is one of those
-  said: Map<Int, Bool>,      // the texts that name one, each by its source and its place there (text_key)
-  cut: Map<Int, Bool>,       // the texts another file holds a part of, by the same key
   way: Int,                  // UP or DOWN: named by a fact that says what the name lies in or what lies in it; 0: by any
   lies: List<Int>,           // of each kind of the file, Kind.lies
 }
 
-// Whether a fact is what a file is asked for: one of the names, and the way asked for.
-def Texts.asks(t: Texts, f: FileFact) -> Bool {
+def Wanted.asks(t: Wanted, f: FileFact) -> Bool {
   let its = t.lies[f.rel];
   return (t.names[f.s] && (t.way == 0 || its == t.way)) ||
          match (f.o) { Ent(o) => t.names[o] && (t.way == 0 || (its != 0 && its != t.way)), _ => false, };
-}
-
-def text_key(source: Int, text: Int) -> Int {
-  return source << 40 | text;
 }
 
 def columns(rs: List<Record>, format: Int) -> Result<Columns, String> {
@@ -1119,7 +1175,6 @@ def columns(rs: List<Record>, format: Int) -> Result<Columns, String> {
   let rows = try sources_of(try inflated(rs[1]), format);
   let nc = try read_name_cols(try inflated(rs[2]));
   let file_kinds: List<Kind> = try unpack(try inflated(rs[3]));
-  let fc = try read_fact_cols(try inflated(rs[4]), format);
   if (len(head.previous) != 32) {
     return Err("the head's previous digest is not 32 bytes");
   }
@@ -1175,20 +1230,20 @@ def columns(rs: List<Record>, format: Int) -> Result<Columns, String> {
       return Err("kind " + str(k) + " is out of order or written twice");
     }
   }
-  let total = head.facts;
+  return Ok(Columns(head, sources, starts, names, file_kinds, FactCols([], [], [], [], [], [], [], [], [], [], [], [], [])));
+}
+
+// The facts' columns unpacked too, from their record.
+def Columns.with_facts(inout c: Columns, facts: Record, format: Int) -> Result<Unit, String> {
+  let fc = try read_fact_cols(try inflated(facts), format);
+  let total = c.head.facts;
   if (len(fc.kinds) != total || len(fc.subs) != total || len(fc.flags) != total || len(fc.srcs) != total || len(fc.ats) != total ||
       len(fc.runs) % 2 != 0 || len(fc.units) != len(fc.vals) || len(fc.attrs) != len(fc.vals) || len(fc.months) != len(fc.years) ||
       len(fc.days) != len(fc.years)) {
     return Err("the facts' columns do not hold " + str(total) + " facts");
   }
-  var cuts: List<List<Int>> = [];
-  if (len(rs) > 5 && rs[5].kind == "C") {
-    cuts = try unpack(rs[5].payload);
-    if (len(cuts) > len(sources)) {
-      return Err("texts cut of more sources than the file has");
-    }
-  }
-  return Ok(Columns(head, sources, starts, cuts, names, file_kinds, fc));
+  c.cols = fc;
+  return Ok();
 }
 
 // The empty program that a file's facts are read into: what was read to make the file, and how precise its offsets are.
@@ -1201,11 +1256,6 @@ def Columns.begun(c: Columns) -> Program {
   p.let_go = c.head.let_go;
   p.grain = c.head.grain;
   return p;
-}
-
-// Which text of the file's a place is in.
-def Columns.text_of(c: Columns, source: Int, at: Int) -> Int {
-  return text_key(source, count_to(c.starts[source], at));
 }
 
 // A fact as the columns give it, its names, kind and source by their numbers in the file.
@@ -1306,38 +1356,18 @@ def Columns.next(c: Columns, inout w: Walk) -> Result<Option<FileFact>, String> 
   return Ok(Some(FileFact(s, w.rel, o, int(c.cols.flags[i]), w.source, c.cols.ats[i] << c.head.grain)));
 }
 
-// The texts that say what is asked for.
-def Columns.said_in(c: Columns, inout texts: Texts) -> Result<Unit, String> {
-  var w = Walk.start();
-  while (true) {
-    match (try c.next(inout w)) {
-      Some(f) => {
-        if (texts.asks(f)) {
-          texts.said[c.text_of(f.source, f.at)] = true;
-        }
-      }
-      None => {
-        return Ok();
-      }
-    }
-  }
-  return Ok();
-}
-
-// The facts of the texts asked for (all of them, for None), put in the program; `to` says which number there a name, a kind or a source
-// has.
-def Columns.facts(c: Columns, inout p: Program, inout to: Numbers, texts: Option<Texts>) -> Result<Unit, String> {
-  let several = is_some(texts) || len(p.names) < len(to.names);   // one fact may come from two places in the file
+// The facts asked for (all of them, for None), put in the program; `to` says which number there a name, a kind or a source has.
+def Columns.facts(c: Columns, inout p: Program, inout to: Numbers, wanted: Option<Wanted>) -> Result<Unit, String> {
+  let several = is_some(wanted) || len(p.names) < len(to.names);   // one fact may come from two places in the file
   var before = Gate(-1, 0, Ent(-1), false, false);   // the fact put in before this one, and where it is said
   var before_at = Where(0, 0);
   var w = Walk.start();
   while (true) {
     match (try c.next(inout w)) {
       Some(f) => {
-        match (texts) {
+        match (wanted) {
           Some(t) => {
-            let key = c.text_of(f.source, f.at);
-            if (!has(t.said, key) || (has(t.cut, key) && !t.asks(f))) {
+            if (!t.asks(f)) {
               continue;
             }
           }
@@ -1347,9 +1377,6 @@ def Columns.facts(c: Columns, inout p: Program, inout to: Numbers, texts: Option
           to.sources[f.source] = len(p.sources);
           p.sources.append(c.sources[f.source]);
           p.starts.append(c.starts[f.source]);
-          if (f.source < len(c.cuts)) {
-            p.cut_at(to.sources[f.source], c.cuts[f.source]);
-          }
         }
         if (to.kinds[f.rel] < 0) {
           let id = p.kind_id(c.kinds[f.rel]);

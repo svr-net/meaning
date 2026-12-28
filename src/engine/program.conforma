@@ -70,8 +70,6 @@ struct Program {
   sources: List<Source>,
   starts: List<List<Int>>,           // of each source, where its texts after the first start, in order: a dataset's rows are a text
                                      // each, any other source is one text (in a file, those of the texts that say a fact)
-  cuts: List<List<Int>>,             // of each source, where one of its texts was cut in two, one part here and one in another file of
-                                     // the branch (sections.conforma)
   text_bytes: Int,   // the bytes of text read, every source together
   parts: Int,        // the parts the text was read in
   read: Int,         // the facts the reader gave, repeats included
@@ -106,7 +104,7 @@ def Program.empty() -> Program {
   for i in 0 .. 32 {
     zero.append(0);
   }
-  return Program(names: [], ids: map(), kinds: [], kind_ids: map(), facts: map(), again: map(), repeats: 0, sources: [], starts: [], cuts: [],
+  return Program(names: [], ids: map(), kinds: [], kind_ids: map(), facts: map(), again: map(), repeats: 0, sources: [], starts: [],
                  text_bytes: 0, parts: 0, read: 0, let_go: 0, previous: zero, grain: 0);
 }
 
@@ -233,21 +231,6 @@ def Program.text_starts(inout p: Program, source: Int, start: Int) {
   if (start > 0) {
     p.starts[source].append(start);
   }
-}
-
-// Places where texts of a source were cut, beside those known.
-def Program.cut_at(inout p: Program, source: Int, ats: List<Int>) {
-  if (len(ats) == 0) {
-    return;
-  }
-  while (len(p.cuts) <= source) {
-    p.cuts.append([]);
-  }
-  p.cuts[source] = both_in_order(p.cuts[source], ats);
-}
-
-def Program.cuts_of(p: Program, source: Int) -> List<Int> {
-  return match (source < len(p.cuts)) { true => p.cuts[source], false => [], };
 }
 
 // Which of its source's texts a place is in, from 0.
@@ -458,7 +441,6 @@ def Program.without(p: Program, gone: Fn(Int) -> Bool) -> Program {
     number.append(match (gone(i)) { true => -1, false => len(q.starts), });
     if (!gone(i)) {
       let to = len(q.starts);
-      q.cut_at(to, p.cuts_of(i));
       q.starts.append(p.starts[i]);
     }
   }
@@ -510,9 +492,6 @@ def Program.place_source(inout p: Program, at: Int, src: Source, from: Int) {
     if (p.sources[i] == src) {
       p.starts[i] = both_in_order(p.starts[i], p.starts[at]);
       p.starts = slice(p.starts, 0, at);
-      let cuts = p.cuts_of(at);
-      p.cuts = slice(p.cuts, 0, min(at, len(p.cuts)));
-      p.cut_at(i, cuts);
       for g in keys(p.facts) {
         let ws = p.places(g);
         if (list.any(ws, fn(w: Where) => w.source == at)) {
@@ -550,7 +529,6 @@ def Program.merge(inout p: Program, other: Program) {
     if (s < len(other.starts)) {
       p.starts[found] = both_in_order(p.starts[found], other.starts[s]);
     }
-    p.cut_at(found, other.cuts_of(s));
   }
   for g in keys(other.facts) {
     let mine = p.gate_of(other, g);

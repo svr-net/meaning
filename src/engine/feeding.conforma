@@ -95,7 +95,7 @@ actor Keeper [pinned: true] {
     growing = Growing.of(store, had.sections);
     adding = Adding.start(len(program.sources));
     before = held_in(growing, program);
-    return last_grammar(store.repo, program, had.sections);
+    return last_grammar(store.repo, program.sources, had.sections);
   }
 
   on Start(o: Options) -> Bool {

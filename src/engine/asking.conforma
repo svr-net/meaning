@@ -1,6 +1,6 @@
 // The questions, and what each is asked of: the program a branch's file holds, or, of a branch with sections (sections.conforma), the
-// program made of the texts that name what the question is about, wherever they are kept. Such a question reads the names of every
-// file of the branch, and the facts of those texts alone; what it comes to on its way, it asks for next: what a name is, what it lies
+// program made of the facts that name what the question is about, wherever they are kept. Such a question reads the names of the files
+// that may have one, and those facts alone; what it comes to on its way, it asks for next: what a name is, what it lies
 // in or what lies in it, or, from step to step, what a fact joins it to. All of it is the space of one question, as large as one
 // section at most; where the texts say more, the answer tells how far it looked.
 
@@ -69,6 +69,7 @@ def Program.answer(p: Program, c: Compiled, q: Question) -> Result<String, Strin
 struct Files {
   repo: String,
   own: Bytes,
+  digest: Bytes,             // the one its own file was written with
   sections: List<Section>,   // as the branch's file names them: some by an index of many
 }
 
@@ -100,9 +101,19 @@ def Files.sources(f: Files, i: Int) -> Result<List<Source>, String> with io {
 }
 
 def files_at(path: String) -> Result<Files, String> with io {
-  let own = try program_bytes(path);
-  let l = try decode_at(own, path);
-  return Ok(Files(directory_of(path), own, l.sections));
+  return files_in(directory_of(path), try program_bytes(path), path);
+}
+
+// The files of a branch of the store `repo` whose own file is `own`; an error names the path it was read from.
+def files_in(repo: String, own: Bytes, path: String) -> Result<Files, String> {
+  match (checked(own)) {
+    Ok(k) => {
+      return Ok(Files(repo, own, k.digest, k.sections));
+    }
+    Err(e) => {
+      return Err(path + ": " + e);
+    }
+  }
 }
 
 // Every file of the branch read and checked against what names it, a line for each; the grammars their sources were read by.
@@ -186,13 +197,10 @@ def Files.entities(f: Files, most: Int) -> Result<String, String> with io {
   return Ok(counts_text(first_of(values(counts), most)));
 }
 
-// The files read together: each is unpacked on a thread of its own.
-const TOGETHER = 8;
-
 // The files looked up for one name, at most: the first of more.
 const LOOKED = 4096;
 
-// What a question is asked of: the texts that name some names, as one program; which names those are, each with the way asked for; and
+// What a question is asked of: the facts that name some names, as one program; which names those are, each with the way asked for; and
 // how many of the files that may hold more were looked in, and how many not.
 struct Gathered {
   program: Program,
@@ -205,84 +213,202 @@ def Gathered.none() -> Gathered {
   return Gathered(Program.empty(), map(), 0, 0);
 }
 
-// The texts that name one of `names` or, with `way` UP or DOWN, that say what it lies in or what lies in it, where they are not among
-// those gathered yet, until there are as many facts as a section holds; how many of `names` were new.
-def Files.gather(f: Files, inout g: Gathered, names: List<String>, way: Int) -> Result<Int, String> with io {
+// ---------------------------------------------------------------- the files, each held by an actor
+// Every section has an actor of its own, whose key is the file's path, and so has every index. It is there as soon as it is asked: it reads
+// its file for the first question, and answers the ones after from what it holds, which stays true, as such a file is never written
+// again. So a question asks the files it needs at once and takes the answers in the order of the files: they are read and unpacked on all
+// threads while it puts together what has come, and what it gathers is the same whichever was ready first.
+//
+// What they hold is kept within bounds. A question waits for files of AT_ONCE bytes at most, so that no more are being unpacked. Each says
+// with its answer what it holds (OpenFiles), and when that is more than ROOM in all, those that answered longest ago are let go; they are
+// there again when they are asked. As a file says so with every answer, one that is let go while a question waits for it, and
+// so unpacks its file again, is counted again.
+
+const AT_ONCE = 24 << 20;    // four sections of the full size, as they are kept
+const ROOM = 128 << 20;      // some three of them unpacked
+
+// One section.
+actor SectionFile {
+  state held: List<Lookup> = [];
+
+  // The file says it all again.
+  on passivate {
+    held = [];
+  }
+
+  // The facts of the file that a question asks for (Lookup.about), packed.
+  on About(names: List<String>, way: Int, also: List<String>) -> Result<Bytes, String> with io, actor_io {
+    if (len(held) == 0) {
+      held = [try lookup_of(try read_file(self.key))];
+    }
+    let its = held[0].about(names, way, also);
+    OpenFiles("main") ! Holds(self.key, held[0].size());
+    return Ok(pack(try its));
+  }
+}
+
+// The same of the own file of the branch asked last, known by its digest, as it is written anew with each version.
+actor OwnFile [pinned: true] {
+  state digest: Bytes = [];
+  state held: List<Lookup> = [];
+
+  on Is(its: Bytes) -> Bool {
+    return len(held) > 0 && digest == its;
+  }
+
+  on Hold(its: Bytes, data: Bytes) -> Result<Unit, String> {
+    held = [];
+    held = [try lookup_of(data)];
+    digest = its;
+    return Ok();
+  }
+
+  on About(names: List<String>, way: Int, also: List<String>) -> Result<Bytes, String> {
+    let its = held[0].about(names, way, also);
+    return Ok(pack(try its));
+  }
+
+  on Forget() -> Bool {
+    held = [];
+    return true;
+  }
+}
+
+// What an index says of some keys (index_says), packed.
+actor IndexFile {
+  on Having(asked: List<Int>, mark: Int, most: Int, also: List<Int>) -> Result<Bytes, String> with io {
+    return Ok(pack(try index_says(self.key, asked, mark, most, also)));
+  }
+}
+
+// The sections unpacked, those that answered last at the end, each with the bytes it holds.
+actor OpenFiles [pinned: true] {
+  state held: Map<String, Int> = map();
+  state size: Int = 0;
+
+  on Holds(key: String, bytes: Int) with actor_io {
+    size += bytes - get_or(held, key, 0);
+    erase(held, key);
+    held[key] = bytes;
+    while (size > ROOM && len(held) > 1) {
+      let oldest = keys(held)[0];
+      size -= held[oldest];
+      erase(held, oldest);
+      passivate(SectionFile(oldest));
+    }
+  }
+
+  on Size() -> Int {
+    return size;
+  }
+
+  on Forget() -> Bool with actor_io {
+    for key in keys(held) {
+      passivate(SectionFile(key));
+    }
+    held = map();
+    size = 0;
+    return await OwnFile("main") ? Forget();
+  }
+}
+
+// The facts that name one of `names` or, with `way` UP or DOWN, that say what it lies in or what lies in it, where they are not among
+// those gathered yet, until there are as many as a section holds; how many of `names` were new.
+def Files.gather(f: Files, inout g: Gathered, names: List<String>, way: Int) -> Result<Int, String> with io, actor_io {
   let had = g.names;
   let new = keep(dedup(names), fn(n: String) => match (get(had, lower(n))) { Some(w) => w != 0 && w != way, None => true, });
   if (len(new) == 0) {
     return Ok(0);
   }
-  var wider: List<String> = [];
+  var also: List<String> = [];
   for n in new {
     g.names[lower(n)] = way;
-    wider = concat(wider, wider_names(n));
+    also = concat(also, wider_names(n));
   }
-  let its = try having_key(f.repo, f.sections, collect(new, name_key), way, LOOKED);
-  var at = 0;
-  while (at <= len(its)) {
+  let its = try f.naming(new, way, also);
+  let files = its.sections;
+  for i in 0 .. len(also) {
+    if (its.kinds[i]) {
+      g.program.name_id(Named(also[i], true));   // no fact need name it
+    }
+  }
+  if (!await OwnFile("main") ? Is(f.digest)) {
+    try await OwnFile("main") ? Hold(f.digest, f.own);
+  }
+  var asked: List<Future<Result<Bytes, String>>> = [];
+  var waiting = 0;   // the bytes of the files asked that have not answered
+  for at in 0 .. len(files) + 1 {
     if (g.program.held() >= SECTION) {
-      g.left += len(its) + 1 - at;
+      g.left += len(files) + 1 - at;
       break;
     }
-    let to = min(len(its) + 1, at + TOGETHER);
-    var some: List<Bytes> = [];
-    for i in at .. to {
-      some.append(match (i < len(its)) { true => try read_file(section_path(f.repo, its[i])), false => f.own, });
-    }
-    for one in par_collect(some, fn(data: Bytes) => decode_about(data, new, way, wider)) {
-      let its = try one;
-      g.program.merge(its);
-      for n in its.names {
-        if (n.kind && contains(wider, n.name)) {
-          g.program.name_id(n);   // no fact of the texts need name it
-        }
+    while (len(asked) <= at || (len(asked) < len(files) && waiting + files[len(asked)].size <= AT_ONCE)) {
+      if (len(asked) == len(files)) {
+        asked.append(OwnFile("main") ? About(new, way, also));
+      } else {
+        let one = files[len(asked)];
+        waiting += one.size;
+        asked.append(SectionFile(section_path(f.repo, one)) ? About(new, way, also));
       }
     }
-    g.looked += to - at;
-    at = to;
+    let more: Program = try unpack(try await asked[at]);
+    waiting -= match (at < len(files)) { true => files[at].size, false => 0, };
+    g.program.merge(more);
+    for n in more.names {
+      if (n.kind && contains(also, n.name)) {
+        g.program.name_id(n);
+      }
+    }
+    g.looked += 1;
   }
   g.program = g.program.in_order();
   return Ok(len(new));
 }
 
-// The names a name lies in or, with `up` false, that lie in it, as their own words and the texts gathered say it.
-def Compiled.beyond(c: Compiled, p: Program, ids: List<Int>, up: Bool) -> List<String> {
-  var out: List<String> = [];
-  if (len(ids) == 0) {
-    return out;
-  }
-  for t in c.trees {
-    for n in t.ways(c.nodes, c.nodes.all_of(ids), up, NEVER).names {
-      out.append(p.names[n].name);
+// The sections of the branch that may name one of some names, in the order they were read, and which of some others are kinds' names in any
+// of them. A section that no index lists yet says itself what it has.
+def Files.naming(f: Files, names: List<String>, way: Int, also: List<String>) -> Result<IndexSays, String> with io, actor_io {
+  var asked: List<Future<Result<Bytes, String>>> = [];
+  for row in f.sections {
+    if (row.over > 0) {
+      asked.append(IndexFile(section_path(f.repo, row)) ? Having(collect(names, name_key), way, LOOKED, collect(also, name_key)));
     }
   }
-  return out;
+  var out = IndexSays([], collect(also, fn(name: String) => false));
+  var at = 0;
+  for row in f.sections {
+    if (row.over == 0) {
+      out.sections.append(row);
+      continue;
+    }
+    let its: IndexSays = try unpack(try await asked[at]);
+    at += 1;
+    out.sections = concat(out.sections, its.sections);
+    for i in 0 .. len(also) {
+      out.kinds[i] = out.kinds[i] || its.kinds[i];
+    }
+  }
+  return Ok(out);
 }
 
-// Those of them that a text cut in two says, or may say where the texts gathered do not tell whose word it is: another part of that text
-// may go on from there.
-def Compiled.beyond_cuts(c: Compiled, p: Program, ids: List<Int>, up: Bool) -> List<String> {
-  var cut: Map<Int, Bool> = map();
-  cut[SEVERAL] = true;
-  for s in 0 .. len(p.cuts) {
-    for at in p.cuts[s] {
-      cut[c.nodes.text_of(p, Where(s, at))] = true;
-    }
-  }
-  var out: List<String> = [];
-  if (len(ids) == 0) {
-    return out;
-  }
-  for t in c.trees {
-    let w = t.ways(c.nodes, c.nodes.all_of(ids), up, NEVER);
-    for n in w.names {
-      if (has(cut, c.nodes.text(w.last[n] / 2))) {
-        out.append(p.names[n].name);
+// The names that some lie in or, with `up` false, that lie in them, as their own words and the facts gathered say it: as one text does, or
+// with `turns` ONCE also as two do, if they mean one thing by a word.
+def Compiled.beyond(c: Compiled, p: Program, ids: List<Int>, up: Bool, turns: Int) -> List<String> {
+  var out: Map<Int, Bool> = map();
+  if (len(ids) > 0) {
+    for t in c.trees {
+      for n in t.ways(c.nodes, c.nodes.all_of(ids), up, turns).names {
+        out[n] = true;
       }
     }
   }
-  return out;
+  return p.names_at(keys(out));
+}
+
+// What some names are said to be located in or part of and such: what a fact of them says holds of all that this lies in too.
+def Compiled.lifted(c: Compiled, p: Program, ids: List<Int>) -> List<Int> {
+  let mine = keep(keys(p.facts), fn(g: Gate) => contains(ids, g.s) && c.schema.lift_of(g) > 0);
+  return dedup(collect(mine, fn(g: Gate) => match (g.o) { Ent(o) => o, _ => g.s, }));
 }
 
 def Program.names_at(p: Program, ids: List<Int>) -> List<String> {
@@ -312,22 +438,20 @@ def Files.answer(f: Files, q: Question) -> Result<String, String> with io, actor
   var g = Gathered.none();
   match (q) {
     About(name, _) => {
-      try f.named(inout g, [name], UP);
+      try f.named(inout g, [name], UP, ONCE);
     }
     Saying(subject, _, object, limit) => {
       let ends = keep([trim(subject), trim(object)], fn(s: String) => s != "" && s != "?" && !is_figure(s));
       if (len(ends) == 0) {
         return f.one_by_one(q, limit);
       }
-      try f.named(inout g, ends, DOWN);
+      try f.named(inout g, ends, DOWN, ONCE);
     }
     Between(a, b) => {
       return f.path(a, b);
     }
     From(name, hops, limit) => {
-      try f.gather(inout g, forms_asked(name), 0);
-      try f.follow(inout g, [name], DOWN);
-      try f.within(inout g, [name]);
+      try f.named(inout g, [name], DOWN, NEVER);
       for hop in 1 .. hops {
         let c = compile_program(g.program);
         var run = Run.part(g.program, c);
@@ -351,8 +475,10 @@ def Files.answer(f: Files, q: Question) -> Result<String, String> with io, actor
         g.looked = 1;
         g.left = f.count() - 1;
       } else {
-        try f.named(inout g, [name], UP);
-        try f.follow(inout g, [name], DOWN);
+        try f.named(inout g, [name], DOWN, NEVER);
+        let c = compile_program(g.program);
+        let its = c.beyond(g.program, c.asked(g.program, name), false, NEVER);
+        try f.follow(inout g, concat([name], its), UP, NEVER);
       }
     }
   }
@@ -363,7 +489,7 @@ def Files.answer(f: Files, q: Question) -> Result<String, String> with io, actor
 // How far a question looked, when not in all of the branch's files.
 def Gathered.far(g: Gathered) -> String {
   return match (g.left > 0) {
-    true => "(looked in " + str(g.looked) + " files of the branch that may say more, not in " + str(g.left) + ": their texts say " + str(g.program.held()) + " facts)\n",
+    true => "(looked in " + str(g.looked) + " files of the branch that may say more, not in " + str(g.left) + ": those looked in say " + str(g.program.held()) + " facts)\n",
     false => "",
   };
 }
@@ -378,52 +504,41 @@ def is_figure(s: String) -> Bool {
   return len(ends) <= 2 && is_some(parse_float(trim(ends[0]))) && is_some(parse_float(trim(ends[len(ends) - 1])));
 }
 
-// The texts that name some names; then those of what a text says is short for one, or it for; and then, as they say what would follow if
-// a word meant the same in two texts, those that go on from the names they lie in (UP), or that name what lies in them (DOWN), as what
-// is said of that is said of some of them.
-def Files.named(f: Files, inout g: Gathered, names: List<String>, way: Int) -> Result<Unit, String> with io {
+// The facts of some names, and of what a text says is short for one, or it for; then, step by step, those that say what they lie in (UP), or
+// what lies in them (DOWN), until none says more; and then, as what is said of what lies in a name is said of some of it, the facts of all
+// that does.
+def Files.named(f: Files, inout g: Gathered, names: List<String>, way: Int, turns: Int) -> Result<Unit, String> with io, actor_io {
   for name in names {
     try f.gather(inout g, forms_asked(name), 0);
   }
-  for turn in 0 .. 2 {
-    let c = compile_program(g.program);
-    var ids: List<Int> = [];
-    for name in names {
-      ids = concat(ids, c.asked(g.program, name));
-    }
-    let more = match (turn) { 0 => g.program.names_at(ids), _ => c.beyond(g.program, ids, way == UP), };
-    try f.gather(inout g, more, match (turn == 1 && way == UP) { true => UP, false => 0, });
-  }
-  try f.follow(inout g, names, way);
+  let also = g.program.names_at(compile_program(g.program).asked_all(g.program, names));
+  try f.gather(inout g, also, 0);
+  try f.follow(inout g, names, way, turns);
   if (way == DOWN) {
-    try f.within(inout g, names);
-  }
-  return Ok();
-}
-
-// The texts that name what lies in some names, as a text says it.
-def Files.within(f: Files, inout g: Gathered, names: List<String>) -> Result<Unit, String> with io {
-  let c = compile_program(g.program);
-  var ids: List<Int> = [];
-  for name in names {
-    ids = concat(ids, c.asked(g.program, name));
-  }
-  let its = c.beyond(g.program, ids, false);
-  try f.gather(inout g, its, 0);
-  return Ok();
-}
-
-// A text cut in two says step by step, in one part or another, what a name lies in or what lies in it: the parts that go on from what
-// was gathered, until none does. A text that is whole was gathered whole.
-def Files.follow(f: Files, inout g: Gathered, names: List<String>, way: Int) -> Result<Unit, String> with io {
-  while (len(g.program.cuts) > 0) {
     let c = compile_program(g.program);
-    var ids: List<Int> = [];
-    for name in names {
-      ids = concat(ids, c.asked(g.program, name));
+    let its = c.beyond(g.program, c.asked_all(g.program, names), false, turns);
+    try f.gather(inout g, its, 0);
+  }
+  return Ok();
+}
+
+def Compiled.asked_all(c: Compiled, p: Program, names: List<String>) -> List<Int> {
+  return dedup(fold(names, [], fn(ids: List<Int>, name: String) => concat(ids, c.asked(p, name))));
+}
+
+// The facts that say what some names lie in, or what lies in them, and so on from what was gathered, until there are no more.
+def Files.follow(f: Files, inout g: Gathered, names: List<String>, way: Int, turns: Int) -> Result<Unit, String> with io, actor_io {
+  while (true) {
+    let c = compile_program(g.program);
+    var ids = c.asked_all(g.program, names);
+    var next: List<String> = [];
+    if (way == UP) {
+      let more = c.lifted(g.program, ids);
+      next = g.program.names_at(more);
+      ids = dedup(concat(ids, more));
     }
-    let more = c.beyond_cuts(g.program, ids, way == UP);
-    let went = try f.gather(inout g, more, way);
+    next = concat(next, c.beyond(g.program, ids, way == UP, turns));
+    let went = try f.gather(inout g, next, way);
     if (went == 0) {
       return Ok();
     }
@@ -431,7 +546,7 @@ def Files.follow(f: Files, inout g: Gathered, names: List<String>, way: Int) -> 
   return Ok();
 }
 
-// The fewest facts between two names. The texts of the two hold every way of two facts; each further step gathers the texts of the
+// The fewest facts between two names. The facts of the two hold every way of two facts; each further step gathers those of the
 // names reached last from the side that reached fewer, and with them the ways of one fact more. The first way no longer than that is
 // the shortest.
 def Files.path(f: Files, a: String, b: String) -> Result<String, String> with io, actor_io, approx_route {
@@ -453,7 +568,7 @@ def Files.path(f: Files, a: String, b: String) -> Result<String, String> with io
       }
       Err(e) => {
         if (g.left > 0) {
-          return Err(e + " in the texts looked at: " + g.far());
+          return Err(e + " in the files looked at: " + g.far());
         }
       }
     }

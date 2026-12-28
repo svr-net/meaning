@@ -135,11 +135,19 @@ int main(int argc, char** argv) {
     for (std::string line; std::getline(in, line);) out.insert(line);
     return out;
   };
-  has("a text in sections", put("cut", longer, 65536, false, 0, 100), " sections of ");
-  put("cut-folded", longer, 65536, false, 1, 100);
+  std::string regions;
+  for (int i = 1; i <= 600; ++i) {
+    const std::string r = "Region" + std::to_string(i);
+    regions += "{\"text\": \"" + r + " is part of Region" + std::to_string(i / 7) + ". " + r + " exports wheat.\"}\n";
+  }
+  const std::string region = "Region7";
+  put("one", regions, 4096, true);
+  has("a text in sections", put("cut", regions, 4096, true, 0, 100), " sections of ");
+  put("cut-folded", regions, 4096, true, 1, 100);
   check("sections: the same however the reading is brought up to date", told(verify("cut", 3)) == told(verify("cut-folded", 10)));
-  check("sections: the same facts as in one file", lines("cut") == lines("unfolded"));
-  check("sections: the same answer", told(ask("cut", 3, dog.data(), dog.size(), 50)) == told(ask("unfolded", 8, dog.data(), dog.size(), 50)));
+  check("sections: the same facts as in one file", lines("cut") == lines("one") && lines("one").size() > 1000, std::to_string(lines("one").size()));
+  check("sections: the same answer", told(ask("cut", 3, region.data(), region.size(), 50)) == told(ask("one", 3, region.data(), region.size(), 50)),
+        told(ask("cut", 3, region.data(), region.size(), 50)));
   std::istringstream names(told(stored_files("cut", 3)));
   std::vector<std::pair<std::string, std::string>> files;
   for (std::string name; std::getline(names, name);) files.emplace_back(name, told(stored_file(name.data(), name.size())));
