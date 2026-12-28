@@ -110,6 +110,10 @@ struct FactCols {
   days: Bytes,
 }
 
+def FactCols.none() -> FactCols {
+  return FactCols([], [], [], [], [], [], [], [], [], [], [], [], []);
+}
+
 // ---------------------------------------------------------------- writing
 
 def put_varint(inout out: Bytes, v: Int) {
@@ -1022,7 +1026,7 @@ def decode_into(data: Bytes, inout p: Program) -> Result<Decoded, String> {
   p.sources = c.sources;
   p.starts = c.starts;
   to.sources = list.range(0, len(c.sources));
-  try c.facts(inout p, inout to, None);
+  try c.facts(inout p, inout to);
   return Ok(Decoded(k.sections, c.head, k.digest, k.signer));
 }
 
@@ -1032,6 +1036,7 @@ struct Lookup {
   columns: Columns,
   format: Int,
   facts: List<Record>,   // the record of its facts, until it is unpacked
+  rows: Rows,            // and then the facts
   keys: List<Int>,       // of each name, and of every word a kind's name ends with, the key and the name's number (NAME_BITS), ascending
 }
 
@@ -1072,17 +1077,16 @@ def lookup_of(data: Bytes) -> Result<Lookup, String> {
     }
   }
   list.sort(inout its);
-  return Ok(Lookup(c, format, [rs[4]], its));
+  return Ok(Lookup(c, format, [rs[4]], Rows.none(), its));
 }
 
 // The memory it takes, in bytes: a name is its text, longer ones apart from it, and whether it is a kind's.
 def Lookup.size(l: Lookup) -> Int {
   let c = l.columns;
-  let names = fold(c.names, 0, fn(sum: Int, n: Named) => sum + 40 + match (len(n.name) > 15) { true => len(n.name) + 16, false => 0, });
-  let numbers = len(l.keys) + fold(c.starts, 0, fn(sum: Int, its: List<Int>) => sum + len(its)) + len(c.cols.runs) + len(c.cols.objs) +
-                len(c.cols.subs) + len(c.cols.srcs) + len(c.cols.ats) + len(c.cols.vals) + len(c.cols.years);
-  let facts = len(c.cols.kinds) + len(c.cols.flags) + fold(l.facts, 0, fn(sum: Int, r: Record) => sum + len(r.payload));
-  return names + 8 * numbers + facts;
+  let names = list.fold(c.names, 0, fn(sum: Int, n: Named) => sum + 40 + match (len(n.name) > 15) { true => len(n.name) + 16, false => 0, });
+  let starts = list.fold(c.starts, 0, fn(sum: Int, its: List<Int>) => sum + len(its));
+  let facts = 25 * len(l.rows.subjects) + 24 * len(l.rows.others) + list.fold(l.facts, 0, fn(sum: Int, r: Record) => sum + len(r.payload));
+  return names + 8 * (len(l.keys) + starts) + facts;
 }
 
 // The numbers of the names that are `name`, in any case, or a kind of it by their own words.
@@ -1114,11 +1118,11 @@ def Lookup.about(inout l: Lookup, about: List<String>, way: Int, also: List<Stri
       }
     }
   }
-  var wanted = Wanted(list.collect(l.columns.names, fn(n: Named) => false), way, list.collect(l.columns.kinds, fn(k: Kind) => k.lies()));
+  var names = list.collect(l.columns.names, fn(n: Named) => false);
   var any = false;
   for name in about {
     for id in l.having(name) {
-      wanted.names[id] = true;
+      names[id] = true;
       any = true;
     }
   }
@@ -1128,10 +1132,16 @@ def Lookup.about(inout l: Lookup, about: List<String>, way: Int, also: List<Stri
   let format = l.format;
   for r in l.facts {
     try l.columns.with_facts(r, format);
+    l.rows = try l.columns.rows();
+    l.columns.cols = FactCols.none();
   }
   l.facts = [];
   var to = Numbers(none_yet(len(l.columns.names)), none_yet(len(l.columns.kinds)), none_yet(len(l.columns.sources)));
-  try l.columns.facts(inout p, inout to, Some(wanted));
+  var last = Last.none(true);
+  for i in l.rows.naming(names, way, list.collect(l.columns.kinds, fn(k: Kind) => k.lies())) {
+    let f = l.rows.at(i);
+    try l.columns.put(inout p, inout to, inout last, f);
+  }
   return Ok(p);
 }
 
@@ -1155,19 +1165,6 @@ struct Numbers {
   names: List<Int>,
   kinds: List<Int>,
   sources: List<Int>,
-}
-
-// Which of a file's facts are read when not all of them: those that name one of some names.
-struct Wanted {
-  names: List<Bool>,         // of each name of the file, whether it is one of those
-  way: Int,                  // UP or DOWN: named by a fact that says what the name lies in or what lies in it; 0: by any
-  lies: List<Int>,           // of each kind of the file, Kind.lies
-}
-
-def Wanted.asks(t: Wanted, f: FileFact) -> Bool {
-  let its = t.lies[f.rel];
-  return (t.names[f.s] && (t.way == 0 || its == t.way)) ||
-         match (f.o) { Ent(o) => t.names[o] && (t.way == 0 || (its != 0 && its != t.way)), _ => false, };
 }
 
 def columns(rs: List<Record>, format: Int) -> Result<Columns, String> {
@@ -1230,7 +1227,7 @@ def columns(rs: List<Record>, format: Int) -> Result<Columns, String> {
       return Err("kind " + str(k) + " is out of order or written twice");
     }
   }
-  return Ok(Columns(head, sources, starts, names, file_kinds, FactCols([], [], [], [], [], [], [], [], [], [], [], [], [])));
+  return Ok(Columns(head, sources, starts, names, file_kinds, FactCols.none()));
 }
 
 // The facts' columns unpacked too, from their record.
@@ -1356,62 +1353,69 @@ def Columns.next(c: Columns, inout w: Walk) -> Result<Option<FileFact>, String> 
   return Ok(Some(FileFact(s, w.rel, o, int(c.cols.flags[i]), w.source, c.cols.ats[i] << c.head.grain)));
 }
 
-// The facts asked for (all of them, for None), put in the program; `to` says which number there a name, a kind or a source has.
-def Columns.facts(c: Columns, inout p: Program, inout to: Numbers, wanted: Option<Wanted>) -> Result<Unit, String> {
-  let several = is_some(wanted) || len(p.names) < len(to.names);   // one fact may come from two places in the file
-  var before = Gate(-1, 0, Ent(-1), false, false);   // the fact put in before this one, and where it is said
-  var before_at = Where(0, 0);
+// The fact put in a program before the next, and where it is said; and whether one fact may come from two places in the file.
+struct Last {
+  fact: Gate,
+  at: Where,
+  several: Bool,
+}
+
+def Last.none(several: Bool) -> Last {
+  return Last(Gate(-1, 0, Ent(-1), false, false), Where(0, 0), several);
+}
+
+// A fact put in the program; `to` says which number there a name, a kind or a source has.
+def Columns.put(c: Columns, inout p: Program, inout to: Numbers, inout last: Last, f: FileFact) -> Result<Unit, String> {
+  if (to.sources[f.source] < 0) {
+    to.sources[f.source] = len(p.sources);
+    p.sources.append(c.sources[f.source]);
+    p.starts.append(c.starts[f.source]);
+  }
+  if (to.kinds[f.rel] < 0) {
+    let id = p.kind_id(c.kinds[f.rel]);
+    to.kinds[f.rel] = id;
+  }
+  if (to.names[f.s] < 0) {
+    let id = p.name_id(c.names[f.s]);
+    to.names[f.s] = id;
+  }
+  var o = f.o;
+  match (f.o) {
+    Ent(n) => {
+      if (to.names[n] < 0) {
+        let id = p.name_id(c.names[n]);
+        to.names[n] = id;
+      }
+      o = Ent(to.names[n]);
+    }
+    _ => {}
+  }
+  let g = Gate(to.names[f.s], to.kinds[f.rel], o, (f.flags & 1) != 0, (f.flags & 2) != 0);
+  let at = Where(to.sources[f.source], f.at);
+  if (last.several && has(p.facts, g)) {
+    let both = list.concat(p.places(g), [at]);   // of two spellings, or of texts in another order: all its places
+    p.place_at(g, both);
+  } else if (g == last.fact && where_less(last.at, at) && !p.one_text(last.at, at)) {
+    p.say(g, at);   // the fact again: said by another text, further on
+  } else {
+    if (has(p.facts, g)) {
+      return Err("a fact is written twice");
+    }
+    p.facts[g] = at;
+  }
+  last.fact = g;
+  last.at = at;
+  return Ok();
+}
+
+// All the facts put in the program.
+def Columns.facts(c: Columns, inout p: Program, inout to: Numbers) -> Result<Unit, String> {
+  var last = Last.none(len(p.names) < len(to.names));
   var w = Walk.start();
   while (true) {
     match (try c.next(inout w)) {
       Some(f) => {
-        match (wanted) {
-          Some(t) => {
-            if (!t.asks(f)) {
-              continue;
-            }
-          }
-          None => {}
-        }
-        if (to.sources[f.source] < 0) {
-          to.sources[f.source] = len(p.sources);
-          p.sources.append(c.sources[f.source]);
-          p.starts.append(c.starts[f.source]);
-        }
-        if (to.kinds[f.rel] < 0) {
-          let id = p.kind_id(c.kinds[f.rel]);
-          to.kinds[f.rel] = id;
-        }
-        if (to.names[f.s] < 0) {
-          let id = p.name_id(c.names[f.s]);
-          to.names[f.s] = id;
-        }
-        var o = f.o;
-        match (f.o) {
-          Ent(n) => {
-            if (to.names[n] < 0) {
-              let id = p.name_id(c.names[n]);
-              to.names[n] = id;
-            }
-            o = Ent(to.names[n]);
-          }
-          _ => {}
-        }
-        let g = Gate(to.names[f.s], to.kinds[f.rel], o, (f.flags & 1) != 0, (f.flags & 2) != 0);
-        let at = Where(to.sources[f.source], f.at);
-        if (several && has(p.facts, g)) {
-          let both = list.concat(p.places(g), [at]);   // of two spellings, or of texts in another order: all its places
-          p.place_at(g, both);
-        } else if (g == before && where_less(before_at, at) && !p.one_text(before_at, at)) {
-          p.say(g, at);   // the fact again: said by another text, further on
-        } else {
-          if (has(p.facts, g)) {
-            return Err("fact " + str(w.fact - 1) + " is written twice");
-          }
-          p.facts[g] = at;
-        }
-        before = g;
-        before_at = at;
+        try c.put(inout p, inout to, inout last, f);
       }
       None => {
         return Ok();
@@ -1419,4 +1423,72 @@ def Columns.facts(c: Columns, inout p: Program, inout to: Numbers, wanted: Optio
     }
   }
   return Ok();
+}
+
+// The facts of a file laid out so that each is had by its number, without those before it.
+struct Rows {
+  subjects: List<I32>,
+  kinds: List<I32>,
+  objects: List<I32>,    // a name; or -1 for others[0], -2 for the next, and so on
+  others: List<Obj>,     // the values and the dates
+  flags: Bytes,
+  sources: List<I32>,
+  ats: List<Int>,
+}
+
+def Rows.none() -> Rows {
+  return Rows([], [], [], [], [], [], []);
+}
+
+def Columns.rows(c: Columns) -> Result<Rows, String> {
+  var out = Rows.none();
+  var w = Walk.start();
+  while (true) {
+    match (try c.next(inout w)) {
+      Some(f) => {
+        out.subjects.append(i32(f.s));
+        out.kinds.append(i32(f.rel));
+        match (f.o) {
+          Ent(o) => {
+            out.objects.append(i32(o));
+          }
+          _ => {
+            out.others.append(f.o);
+            out.objects.append(i32(-len(out.others)));
+          }
+        }
+        out.flags.append(u8(f.flags));
+        out.sources.append(i32(f.source));
+        out.ats.append(f.at);
+      }
+      None => {
+        return Ok(out);
+      }
+    }
+  }
+  return Ok(out);
+}
+
+def Rows.at(r: Rows, i: Int) -> FileFact {
+  let o = int(r.objects[i]);
+  return FileFact(int(r.subjects[i]), int(r.kinds[i]), match (o >= 0) { true => Ent(o), false => r.others[-1 - o], }, int(r.flags[i]),
+                  int(r.sources[i]), r.ats[i]);
+}
+
+// The numbers of the facts that name one of some names (of each name of the file, whether it is one) or, with `way` UP or DOWN, that say
+// what one of them lies in or what lies in it; `lies`: Kind.lies of each kind of the file.
+def Rows.naming(r: Rows, names: List<Bool>, way: Int, lies: List<Int>) -> List<Int> {
+  var out: List<Int> = [];
+  for i in 0 .. len(r.subjects) {
+    let o = int(r.objects[i]);
+    let its = names[int(r.subjects[i])];
+    let of_it = o >= 0 && names[o];
+    if (its || of_it) {
+      let lie = lies[int(r.kinds[i])];
+      if (way == 0 || (its && lie == way) || (of_it && lie != 0 && lie != way)) {
+        out.append(i);
+      }
+    }
+  }
+  return out;
 }

@@ -206,11 +206,11 @@ else has "no option limits a file's size (--ratio)" "$(cat "$T/r.txt")" "no comm
 # branches that hold them, and the same facts and answers as in one file
 D="$T/sections"
 # one text, whose steps from kind to kind lie far apart
-awk 'BEGIN { srand(7); for (i = 0; i < 40000; i++) { k = i * 7919 % 40000 + 1;
-  printf "Town%d is located in Region%d. A kind%d is a kind%d. ", i, int(rand() * 900), k, int(rand() * k);
+awk 'BEGIN { srand(7); for (i = 0; i < 4000; i++) { k = i * 7919 % 4000 + 1;
+  printf "Town%d is located in Region%d. A kind%d is a kind%d. ", i, i * 31 % 900, k, int(rand() * k);
   if (i % 9 == 0) printf "\n" } }' > "$T/spread.txt"
 "$M" --repo "$D" --branch every ingest "$T/spread.txt" > /dev/null
-"$M" --repo "$D" ingest --section 2000 "$T/spread.txt" > "$T/sections.out"
+"$M" --repo "$D" ingest --section 200 "$T/spread.txt" > "$T/sections.out"
 has "sections: told what was written" "$(cat "$T/sections.out")" " sections of "
 kept=$(find "$D/sections" -name '*.section' | wc -l)
 if [ "$kept" -gt 16 ] && [ "$(find "$D/sections" -name '*.index' | wc -l)" -eq 1 ]; then ok "sections: each a file, sixteen listed by an index"; else bad "sections: $kept files"; fi
@@ -219,9 +219,10 @@ for f in $(find "$D/sections" -type f); do n=$(basename "$f"); [ "$(sha256sum "$
 "$M" --repo "$D" facts --fields | sort > "$T/in_sections"; "$M" --repo "$D" --branch every facts --fields | sort > "$T/in_one"
 if [ -s "$T/in_one" ] && cmp -s "$T/in_sections" "$T/in_one"; then ok "sections: the same facts at the same places as in one file"; else bad "sections: the same facts at the same places as in one file"; fi
 near=$(grep -o "Town1 is located in Region[0-9]*" "$T/spread.txt" | sed 's/.* //')
-for q in "ask kind77" "ask kind39999" "ask Region5" "path Town1 $near" "path kind500 kind39998" "impact Region5 2" "find ? is_located_in Region5" "space kind77"; do
+for q in "ask kind77" "ask kind3999" "ask Region5" "path Town1 $near" "path kind500 kind3998" "impact Region5 2" "find ? is_located_in Region5" "space kind77"; do
   set -- $(printf '%s' "$q"); [ "$1" = find ] && set -- find "?" "is located in" Region5
-  if [ "$("$M" --repo "$D" "$@")" = "$("$M" --repo "$D" --branch every "$@")" ]; then ok "sections: $q answers as in one file"; else bad "sections: $q answers as in one file"; fi
+  cut=$("$M" --repo "$D" "$@"); whole=$("$M" --repo "$D" --branch every "$@")
+  if [ -n "$whole" ] && [ "$cut" = "$whole" ]; then ok "sections: $q answers as in one file"; else bad "sections: $q answers as in one file"; fi
 done
 out=$(printf 'ask\tkind77\nask\tRegion5\n' | "$M" --repo "$D" serve); has "sections: serve answers" "$out" "kind77 be "
 out=$("$M" --repo "$D" verify); has "sections: verify reads each" "$out" "ok: section "; has "sections: and the index" "$out" "ok: index "

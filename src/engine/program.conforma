@@ -92,7 +92,7 @@ def Program.number(p: Program, g: Gate) -> Int {
 def grammars_of(p: Program) -> List<Bytes> {
   var out: List<Bytes> = [];
   for s in p.sources {
-    if (len(s.grammar) > 0 && !contains(out, s.grammar)) {
+    if (len(s.grammar) > 0 && !list.contains(out, s.grammar)) {
       out.append(s.grammar);
     }
   }

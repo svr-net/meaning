@@ -220,9 +220,9 @@ def Gathered.none() -> Gathered {
 // threads while it puts together what has come, and what it gathers is the same whichever was ready first.
 //
 // What they hold is kept within bounds. A question waits for files of AT_ONCE bytes at most, so that no more are being unpacked. Each says
-// with its answer what it holds (OpenFiles), and when that is more than ROOM in all, those that answered longest ago are let go; they are
-// there again when they are asked. As a file says so with every answer, one that is let go while a question waits for it, and
-// so unpacks its file again, is counted again.
+// with its answer what it holds (OpenFiles), and when that is more than ROOM in all, those that answered longest ago are let go, before
+// the question goes on; they are there again when they are asked. As a file says so with every answer, one that is let go while a question
+// waits for it, and so unpacks its file again, is counted again.
 
 const AT_ONCE = 24 << 20;    // four sections of the full size, as they are kept
 const ROOM = 128 << 20;      // some three of them unpacked
@@ -251,6 +251,11 @@ actor SectionFile {
 actor OwnFile [pinned: true] {
   state digest: Bytes = [];
   state held: List<Lookup> = [];
+
+  // The end of the program: nothing of it is to be kept.
+  on passivate {
+    held = [];
+  }
 
   on Is(its: Bytes) -> Bool {
     return len(held) > 0 && digest == its;
@@ -353,6 +358,7 @@ def Files.gather(f: Files, inout g: Gathered, names: List<String>, way: Int) -> 
     }
     let more: Program = try unpack(try await asked[at]);
     waiting -= match (at < len(files)) { true => files[at].size, false => 0, };
+    let _ = await OpenFiles("main") ? Size();   // answered once there is room again: without threads, nobody lets go of a file before
     g.program.merge(more);
     for n in more.names {
       if (n.kind && contains(also, n.name)) {
