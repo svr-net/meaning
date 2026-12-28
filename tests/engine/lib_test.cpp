@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <set>
@@ -148,25 +149,30 @@ int main(int argc, char** argv) {
   check("sections: the same facts as in one file", lines("cut") == lines("one") && lines("one").size() > 1000, std::to_string(lines("one").size()));
   check("sections: the same answer", told(ask("cut", 3, region.data(), region.size(), 50)) == told(ask("one", 3, region.data(), region.size(), 50)),
         told(ask("cut", 3, region.data(), region.size(), 50)));
-  std::istringstream names(told(stored_files("cut", 3)));
-  std::vector<std::pair<std::string, std::string>> files;
-  for (std::string name; std::getline(names, name);) files.emplace_back(name, told(stored_file(name.data(), name.size())));
-  check("sections: the files a page keeps, the branch's own the last", files.size() > 3 && files.back().first == "cut.meaning" &&
-        files.front().first.rfind("sections/", 0) == 0, std::to_string(files.size()));
+  // the files of the store, as a browser keeps them from one visit to the next (conformaLoad's `keep`)
+  namespace fs = std::filesystem;
+  std::vector<std::pair<std::string, std::string>> files{{"/store/cut.meaning", whole("/store/cut.meaning")}};
+  for (const auto& entry : fs::recursive_directory_iterator("/store/sections")) {
+    if (entry.is_regular_file()) files.emplace_back(entry.path().string(), whole(entry.path().c_str()));
+  }
+  check("sections: each a file of the store", files.size() > 3, std::to_string(files.size()));
   const std::string cut = told(verify("cut", 3)), bundle = told(export_program("cut", 3));
   check("sections: their branches deleted", delete_branch("cut", 3) && delete_branch("cut-folded", 10), error());
-  const std::string gone = told(stored_file(files.front().first.data(), files.front().first.size()));
-  has("sections: they go with the last branch that names them", gone, "error: ");
-  for (const auto& [name, data] : files) check(("put back " + name.substr(0, 11)).c_str(), put_back(name.data(), name.size(), bytes(data), data.size()), error());
-  check("sections: handed back as they were", told(verify("cut", 3)) == cut);
+  check("sections: they go with the last branch that names them", !fs::exists(files.back().first), files.back().first);
+  const auto keep = [](const std::string& path, const std::string& data) {
+    fs::create_directories(fs::path(path).parent_path());
+    std::ofstream(path, std::ios::binary) << data;
+  };
+  for (const auto& [path, data] : files) keep(path, data);
+  check("sections: there again from kept files", told(verify("cut", 3)) == cut);
   check("sections: in one file and out of it", restore("cut-again", 9, bytes(bundle), bundle.size()) && told(verify("cut-again", 9)) == cut, error());
   put("other", second, second.size());
   check("merge", told(merge_branch(m.data(), m.size(), "other", 5)).rfind("error", 0) != 0, error());
   has("branches", told(list_branches()), "other");
   const std::string file = told(export_program(m.data(), m.size()));
   check("a program is restored", restore("back", 4, bytes(file), file.size()), error());
-  check("a version is put back", put_back("back.meaning", 12, bytes(file), file.size()), error());
-  check("the same facts", told(facts("back", 4, 1000)) == told(facts(m.data(), m.size(), 1000)));
+  keep("/store/back.meaning", file);
+  check("the same facts, of a kept file too", told(facts("back", 4, 1000)) == told(facts(m.data(), m.size(), 1000)));
   std::string broken = file;
   broken[broken.size() / 2] = static_cast<char>(broken[broken.size() / 2] ^ 1);
   check("a damaged file is refused", !restore("broken", 6, bytes(broken), broken.size()) && !error().empty());
