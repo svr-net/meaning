@@ -1,15 +1,16 @@
 # syntax=mirror.gcr.io/docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # The meaning engine is a Conforma program (src/engine/*.conforma), compiled ahead of time by the Conforma compiler of the
-# conforma/ submodule (svr-net/conforma, pinned by its release). It reads text by Conforma's link grammar (std:links) with the
-# Link Grammar project's English dictionary (the `grammar` stage, grammar/README.md). Layers are ordered from
+# conforma/ submodule (svr-net/conforma, pinned by its release). It reads text by Conforma's link grammar (std:links) and its grammar
+# of English (the `english` and `grammar` stages, grammar/README.md). Layers are ordered from
 # least to most often changed; each stage copies only the files it reads. Inputs are pinned: the frontend (above) and the
-# base image by digest, through mirror.gcr.io, and the dictionary by its SHA-256; nothing is installed from package mirrors.
+# base image by digest, through mirror.gcr.io, and WordNet by its SHA-256; nothing is installed from package mirrors.
 #
 #   docker build --target test -o out .     the engine's tests: tests/engine (Conforma) and tests/cli.sh (the executable)
 #   docker build --target tools -o out .    the `meaning` executable and its grammar, en.grammar (Ubuntu 24.04, glibc 2.39)
 #   docker build --target wasm-test -o out . the WebAssembly library under Node.js (tests/wasm_test.mjs)
 #   docker build --target site -o _site .   the page, the WebAssembly library and the samples
 #   docker build --target quality -o out .  the quality gate: tests/quality scored, the report in out/quality.md
+#   docker build --target coverage -o out . which lines of the engine its tests run, 95 of 100 at least: out/coverage.md
 FROM mirror.gcr.io/emscripten/emsdk:7.0.5@sha256:b65cf3fb6a6737d45401458342164e1e5a1f20b5917bc4dc6c445bae6a0f10c1 AS toolchain
 # make, g++ 13, cmake, em++ and Node.js are in this image.
 WORKDIR /app
@@ -50,23 +51,28 @@ RUN mkdir -p /wasm \
  && emar rcs /wasm/libconforma.a /wasm/*.o
 
 # ---------------------------------------------------------------- the grammar
-# What the reader reads English by: the English dictionary of the Link Grammar project, release 5.12.5 (LGPL 2.1;
-# grammar/README.md), pinned by the SHA-256 of its source archive, amended and compiled by Conforma (grammar/compile.conforma,
-# std:links). The same dictionary gives the same bytes on every machine.
-FROM conforma AS grammar
-ADD --checksum=sha256:04d04c6017a99f38e1cef1fee8238d2c444fffc90989951cfd64331f156d0340 \
-    https://codeload.github.com/opencog/link-grammar/tar.gz/refs/tags/link-grammar-5.12.5 /link-grammar.tar.gz
-RUN mkdir -p /dictionary && tar -xzf /link-grammar.tar.gz -C /dictionary --strip-components=2 \
-      link-grammar-link-grammar-5.12.5/data/en
-# WordNet 3.1's database files, as the npm package wordnet-db carries them unchanged (grammar/README.md).
+# What the reader reads English by: the grammar of English of the conforma/ submodule (conforma/grammar), which gives its definitions to
+# the words of WordNet 3.1, whose database files the npm package wordnet-db carries unchanged, pinned by the SHA-256 of its archive. It
+# writes the grammar, en.links, and the forms of the nouns and verbs, forms.txt: the same files give the same bytes on every machine.
+FROM conforma AS english
 ADD --checksum=sha256:9b93831ae01771d02f360c1ebf3fe415ed2426a31f2201cb0943025c7403e79a \
     https://registry.npmjs.org/wordnet-db/-/wordnet-db-3.1.14.tgz /wordnet.tgz
-RUN mkdir -p /wordnet && tar -xzf /wordnet.tgz -C /wordnet --strip-components=2 package/dict/data.noun package/dict/index.noun \
-      package/dict/data.verb package/dict/index.verb
+RUN mkdir -p /wordnet && tar -xzf /wordnet.tgz -C /wordnet --strip-components=2 package/dict
+COPY conforma/grammar/ conforma/grammar/
+RUN cd conforma/grammar && /opt/conforma/bin/conforma build english.conforma -o /english && \
+    /english en /wordnet wordnet /en.links /forms.txt
+
+# The words the engine goes by (grammar/words.txt) and those forms, as tables that are compiled into it: src/engine/words.conforma.
+FROM english AS words
+COPY grammar/words.conforma grammar/words.txt grammar/
+RUN /opt/conforma/bin/conforma run grammar/words.conforma -- grammar/words.txt /forms.txt /words.conforma
+
+# The grammar file: en.links with what words say of the phrases beside them (grammar/compile.conforma, grammar/README.md).
+FROM words AS grammar
 COPY grammar/compile.conforma grammar/types.conforma grammar/phrases.txt grammar/
 COPY src/engine/english.conforma src/engine/grammar.conforma src/engine/spheres.conforma src/engine/
-RUN /opt/conforma/bin/conforma build grammar/compile.conforma -o /compile && \
-    /compile --threads 4 /dictionary en /wordnet grammar/phrases.txt /en.grammar
+RUN cp /words.conforma src/engine/ && /opt/conforma/bin/conforma build grammar/compile.conforma -o /compile && \
+    /compile --threads 4 /en.links /wordnet grammar/phrases.txt /en.grammar
 # Its SHA-256, beside it on the site: the page keeps the grammar in IndexedDB under it and downloads it only when it changes.
 RUN sha256sum /en.grammar | cut -c1-64 > /en.grammar.sha256
 
@@ -75,6 +81,7 @@ RUN sha256sum /en.grammar | cut -c1-64 > /en.grammar.sha256
 FROM conforma AS engine-build
 COPY src/bridge.hpp src/bridge.cpp src/
 COPY src/engine/ src/engine/
+COPY --from=words /words.conforma src/engine/
 RUN mkdir -p build && /opt/conforma/bin/conforma build src/engine/main.conforma -o build/meaning
 COPY --from=grammar /en.grammar build/en.grammar
 
@@ -98,6 +105,40 @@ RUN mkdir -p /out \
 FROM scratch AS test
 COPY --from=test-run /out/ /
 
+# Which lines of the engine its tests run: the executable, the engine's tests and the library built once more to count them
+# (`conforma build --lines` with a compiler that counts, read by gcov: tests/coverage.mjs), then run on tests/engine, tests/cli.sh and
+# the development sentences and the checks of tests/quality. It fails when fewer than 95 of 100 lines of src/engine run; the report is
+# out/coverage.md.
+FROM conforma AS coverage-build
+COPY src/bridge.hpp src/bridge.cpp src/
+COPY src/engine/ src/engine/
+COPY --from=words /words.conforma src/engine/
+COPY tests/engine/ tests/engine/
+RUN mkdir -p build /counts/meaning /counts/engine_test /counts/lib \
+ && printf '#!/bin/sh\nexec g++ "$@" -O1 --coverage -fprofile-update=atomic -fprofile-abs-path -dumpdir "$COUNTS/"\n' > /counting && chmod +x /counting \
+ && printf '%s\n' 'meaning src/engine/main.conforma' 'engine_test tests/engine/engine_test.conforma' 'lib --lib src/engine/lib.conforma' \
+    | xargs -P 3 -I{} sh -c 'set -- {}; name=$1; shift; COUNTS=/counts/$name CXX=/counting /opt/conforma/bin/conforma build --lines "$@" -o build/$name' \
+ && g++ -O1 --coverage -Ibuild tests/engine/lib_test.cpp build/lib.a -o build/lib_test -pthread
+FROM coverage-build AS coverage-run
+COPY --from=grammar /en.grammar build/en.grammar
+COPY --from=grammar /en.grammar /en.grammar
+COPY tests/coverage.mjs tests/cli.sh tests/
+COPY tests/texts/ tests/texts/
+COPY tests/quality/ tests/quality/
+COPY --from=fineweb /rows.json /large.json tests/fineweb/
+# At once, each program with one thread, as threads that count wait for one another's counts; the checks are read by a grammar file of
+# their own, as tests/cli.sh takes the one beside the executable away for a while. The development sentences are read as one text.
+RUN mkdir -p /out && printf '#!/bin/sh\n[ "$1" = --threads ] || set -- --threads 1 "$@"\nexec /app/build/meaning "$@"\n' > build/counted \
+ && chmod +x build/counted \
+ && awk '/^== / { print ""; next } !/^[+~#] /' tests/quality/fineweb.txt > /sentences.txt \
+ && printf '%s\n' 'build/engine_test' 'build/lib_test build/en.grammar tests/texts/world.txt tests/texts/second.txt' 'sh tests/cli.sh build/counted' \
+      'env MEANING_GRAMMAR=/en.grammar node tests/quality/score.mjs build/meaning tests/quality --checks' \
+      'env MEANING_GRAMMAR=/en.grammar build/counted --repo /sentences put /sentences.txt' \
+    | xargs -P 4 -I{} sh -c 'o=$(mktemp); {} > "$o" 2>&1 || { cat "$o"; echo "FAIL {}"; exit 1; }' \
+ && node tests/coverage.mjs 95 /out /counts/meaning /counts/engine_test /counts/lib
+FROM scratch AS coverage
+COPY --from=coverage-run /out/ /
+
 # The quality gate (tests/quality, see its README.md): the executable measured on three gold sets of FineWeb-Edu sentences, one
 # of them read in whole documents (precision and recall of the facts read), and on constructed checks (what is read, what
 # follows, what is found), and by the backtest, which writes sentences from facts with the nouns and verbs of WordNet and reads them
@@ -106,7 +147,7 @@ COPY --from=test-run /out/ /
 FROM engine-build AS quality-run
 COPY tests/quality/ tests/quality/
 COPY --from=fineweb / tests/fineweb/
-COPY --from=grammar /wordnet/ /wordnet/
+COPY --from=grammar /wordnet/ /forms.txt /wordnet/
 RUN mkdir -p /out && { node tests/quality/score.mjs build/meaning tests/quality tests/fineweb/larger.json /wordnet > /out/quality.md; s=$?; cat /out/quality.md; [ $s -eq 0 ]; }
 FROM scratch AS quality
 COPY --from=quality-run /out/ /
@@ -117,6 +158,7 @@ FROM conforma AS wasm-build
 COPY --from=conforma-wasm /wasm/libconforma.a /opt/conforma/lib/wasm/libconforma.a
 COPY src/bridge.hpp src/bridge.cpp src/
 COPY src/engine/ src/engine/
+COPY --from=words /words.conforma src/engine/
 RUN mkdir -p build/wasm && /opt/conforma/bin/conforma build --target wasm --lib src/engine/lib.conforma -o build/wasm/meaning-core
 
 # The library under Node.js through meaning.js, as the page calls it.

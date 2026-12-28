@@ -1,3 +1,9 @@
+ok grammar file: one of a release before 9.0.0 is refused
+ok grammar file: one of a later format is refused
+ok grammar file: any other file is refused
+ok grammar file: one cut short is refused
+ok grammar file: one that goes on is refused
+ok grammar file: a part of another length than it says is refused
 read Paris* | S O | be | capital
 read Paris* | S O M J | be capital of | France*
 read capital | M J | of | France*
@@ -89,7 +95,7 @@ ok reader: the noun or the verb that takes the preposition, and a noun made of s
 ok reader: a time says when it is done, and a way how
 ok reader: what a thing is said to be keeps its phrase, as the thing does
 ok reader: where nothing tells, both say it
-ok reader: by a grammar file without definitions of phrases, both
+ok reader: without definitions of phrases, both
 ok facts read
 ok the kinds are the grammar's
 ok source is the SHA-1 of the text

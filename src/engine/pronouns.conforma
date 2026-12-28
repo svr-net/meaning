@@ -15,6 +15,7 @@
 import "std:list" as list;
 import "std:text";
 import "english.conforma";
+import "words.conforma";
 
 // The pronouns, one bit each: those that may stand for a name, or the one a word is.
 const HE = 1;
@@ -57,15 +58,13 @@ struct Pronoun {
   of: List<Int>,     // the nouns it is a part of the name of: "price" of "its price", "size" of "the size of its wings"
 }
 
+def stands(w: String, which: Int, by: Int) -> Int {
+  return match (is_in(w, which)) { true => by, false => 0, };
+}
+
 // What the pronoun of a word is, 0 for a word that is none.
 def pronoun_of(w: String) -> Int {
-  return match (w) {
-    "he" | "him" | "his" => HE,
-    "she" | "her" => SHE,
-    "it" | "its" => IT,
-    "they" | "them" | "their" => THEY,
-    _ => 0,
-  };
+  return stands(w, L_HE, HE) | stands(w, L_SHE, SHE) | stands(w, L_IT, IT) | stands(w, L_THEY, THEY);
 }
 
 // What may stand for a name, and whether that is known.
@@ -120,7 +119,7 @@ def sort_of_name(name: String, kind: Bool) -> Sort {
   let given = given_name(first);
   if (given != "") {
     // "James River" is no person, "John Brown" is one; what "John Deere Tractor" is, the words do not tell
-    if (len(ws) > 1 && ends_place_or_body(lower(last))) {
+    if (len(ws) > 1 && is_in(lower(last), L_ENDS_NAMES)) {
       return Sort(IT, true);
     }
     if (len(ws) > 2 && end.sure && end.by == IT && given_name(last) == "") {

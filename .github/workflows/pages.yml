@@ -17,8 +17,8 @@ concurrency:
   group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.ref) || 'pages' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  # The engine's tests, the WebAssembly library, the site and the quality gate are independent docker targets (see the
-  # Dockerfile), so each is a job of its own and they all start at once. deploy publishes once all four pass, a push tests
+  # The engine's tests, the lines they run, the WebAssembly library, the site and the quality gate are independent docker targets
+  # (see the Dockerfile), so each is a job of its own and they all start at once. deploy publishes once all five pass, a push tests
   # the deployed site, and the release waits for that test and carries the quality report.
   test:
     # The engine's modules (tests/engine) and the executable (tests/cli.sh), with the FineWeb-Edu samples.
@@ -191,9 +191,51 @@ jobs:
         with:
           name: quality
           path: _quality/quality.md
+  coverage:
+    # Which lines of the engine's own sources its tests run (tests/coverage.mjs): the engine's modules, the library's functions, the
+    # executable and the quality sentences, each built to count. It fails below 95 of 100; nothing deploys or releases without it.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write  # the registry cache
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false  # the build runs repository code; it needs no token left in .git/config
+          submodules: true  # conforma/: the Conforma compiler the engine is built with
+          # svr-net/conforma is read with this token; set CONFORMA_TOKEN (read access to it) if that repository is private.
+          token: ${{ secrets.CONFORMA_TOKEN || github.token }}
+      - uses: ./.github/actions/fineweb
+        with:
+          hf-token: ${{ secrets.HF_TOKEN }}
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+        with:
+          # The builder runs every build step, so its image is pinned too (buildx-stable-1 as of this pin).
+          driver-opts: image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+      - name: Log in to the registry cache
+        env:
+          TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+        run: echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        with:
+          context: .
+          target: coverage
+          build-contexts: fineweb=.cache/fineweb
+          outputs: type=local,dest=_coverage
+          cache-from: |
+            type=registry,ref=ghcr.io/svr-net/meaning-cache:coverage
+            type=gha,scope=coverage
+          cache-to: type=registry,ref=ghcr.io/svr-net/meaning-cache:coverage,mode=max,ignore-error=true
+      - name: The report in the run's summary
+        run: cat _coverage/coverage.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: coverage
+          path: _coverage/coverage.md
   deploy:
-    # Publishes once the engine's tests, the library, the site and the quality gate pass.
-    needs: [test, wasm, site, quality]
+    # Publishes once the engine's tests, the lines they run, the library, the site and the quality gate pass.
+    needs: [test, wasm, site, quality, coverage]
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:

@@ -1,21 +1,22 @@
 // The grammar file (en.grammar, grammar/README.md): what the reader needs to read a language, made when the engine is built
 // (grammar/compile.conforma) and loaded as it is: the link grammar compiled (std:links, links_compile), which says how each
-// word is listed, and the parser's tables read back from the dictionary's space (links_reader), which read a sentence.
+// word is listed, and the parser's tables read back from the grammar's space (links_reader), which read a sentence.
 //
 //   "MNGG"    the magic
 //   1 byte    GRAMMAR_FORMAT
 //   3 times   the bytes of the part packed (a varint), those of its DEFLATE (a varint), and the DEFLATE: first the link
 //             grammar, then pack(LinkReader), then pack(Phrases)
 //
-// A file of format 1 has no Phrases: what it reads leaves a phrase with both words it may belong to.
+// Formats 1 and 2 are of releases before 9.0.0 and hold the Link Grammar project's dictionary, some of whose links the reader no longer
+// knows: what they read is read again by one of those releases.
 
 import "std:deflate" as deflate;
 import "std:links";
 
-const GRAMMAR_FORMAT = 2;
+const GRAMMAR_FORMAT = 3;
 
 // ---------------------------------------------------------------- which word a phrase belongs to
-// "Ate the cake with a fork", "ate the cake with cherries": the dictionary lets the phrase hang from the noun and from the verb.
+// "Ate the cake with a fork", "ate the cake with cherries": the grammar lets the phrase hang from the noun and from the verb.
 // What tells them apart are the definitions of grammar/phrases.txt; grammar/types.conforma puts them in a space with the types of
 // WordNet's words, asks there what each word lies in, and this is what is left of it: what every word says.
 
@@ -50,10 +51,6 @@ struct Phrases {
   words: Bytes,            // the words that say something, in the order of their bytes, each ended by a space
   of: List<U16>,           // and which of `says` each says
   notice: String,          // WordNet's license, which every copy of what is made from it carries
-}
-
-def Phrases.none() -> Phrases {
-  return Phrases([], [], [], [], [], [], [], [], [], [], [], "");
 }
 
 def put_length(inout out: Bytes, n: Int) {
@@ -134,21 +131,17 @@ def grammar_of(data: Bytes) -> Result<Grammar, String> {
     return Err("not a grammar file of this engine (en.grammar)");
   }
   let format = int(data[4]);
-  if (format < 1 || format > GRAMMAR_FORMAT) {
-    return Err("a grammar file of format " + str(format) + "; this engine reads formats 1 to " + str(GRAMMAR_FORMAT));
+  if (format != GRAMMAR_FORMAT) {
+    return Err("a grammar file of format " + str(format) + ", and this release reads format " + str(GRAMMAR_FORMAT) +
+               match (format < GRAMMAR_FORMAT) { true => ": releases before 9.0.0 read by it", false => "", });
   }
   let links = try part_at(data, 5);
   let tables = try part_at(data, links.next);
-  var end = tables.next;
-  var phrases = Phrases.none();
-  if (format > 1) {
-    let told = try part_at(data, end);
-    phrases = try unpack(told.data);
-    end = told.next;
-  }
-  if (end != len(data)) {
+  let told = try part_at(data, tables.next);
+  if (told.next != len(data)) {
     return Err("the grammar file goes on after its parts");
   }
   let reader: LinkReader = try unpack(tables.data);
+  let phrases: Phrases = try unpack(told.data);
   return Ok(Grammar(links.data, reader, phrases));
 }

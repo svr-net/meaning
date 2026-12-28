@@ -8,8 +8,9 @@ running the program works out what follows from them, which is never stored.
 
 The engine is a [Conforma](https://github.com/svr-net/conforma) program (`src/engine/*.conforma`), compiled ahead of time by
 the Conforma compiler of the `conforma/` submodule into one native executable, `meaning`, and into a WebAssembly library for
-the page. It reads text by a link grammar: the Link Grammar project's English dictionary (`grammar/`), linked by Conforma's
-`std:links`, with definitions of what goes with what; it learns nothing from text and counts nothing. The only C++ of its own splits a datasets-server answer into its
+the page. It reads text by Conforma's grammar of English, linked by its `std:links`, with definitions of what goes with what
+(`grammar/`); it learns nothing from text and counts nothing. No word of English is in its code: the words it goes by are lists in
+`grammar/words.txt`, compiled into it as tables when it is built. The only C++ of its own splits a datasets-server answer into its
 texts (`src/bridge.cpp`, through Conforma's `extern`).
 
 Release 8.5.0, program format 6, built with Conforma 3.10.0. Every release passes the quality gate of `tests/quality` (below),
@@ -17,8 +18,8 @@ and carries its report.
 
 ## How it works
 
-1. **Read.** Each sentence is read by the English dictionary of the Link Grammar project (`grammar/README.md`), linked by
-   Conforma's `std:links`. The dictionary is a fixed set of definitions written by people: a word is a placeholder of the
+1. **Read.** Each sentence is read by Conforma's grammar of English (`conforma/grammar`, `grammar/README.md`), linked by its
+   `std:links`. The grammar is a fixed set of definitions, given by templates to the words of WordNet: a word is a placeholder of the
    links it may make to its left and to its right (a verb wants a subject to its left and may take an object to its right),
    and a sentence is read by linking its words so that every definition is met. Where linkages overlap, which one holds has
    an order: the least cost by the grammar, then the shortest links, so that a word hangs from the nearest word it can hang
@@ -37,7 +38,7 @@ and carries its report.
    itself. What a list of verbs shares is said of each ("The oceans absorb heat, store carbon and drive the weather": three facts of the
    oceans). A pronoun is read as what it stands for ("Aspirin is a drug. It relieves pain.": aspirin relieves pain) by fixed rules
    (`src/engine/pronouns.conforma`): in its own sentence or the one before in the same paragraph, whoever does what it says comes
-   first, by number and by whether the dictionary knows a name as a man's, a woman's or a thing's; where two names fit alike it stands
+   first, by number and by whether the grammar knows a name as a man's, a woman's or a thing's; where two names fit alike it stands
    for none, and an "it" that names nothing ("it rains", "it is clear that") for nothing. The reader takes a fact wherever the links join two names: a noun (a kind of thing, by its base form) or a proper noun (an individual, as
    written), with the words linked to it as parts of one name. Its kind is the grammar's: the link types between the two
    names and the base forms of the words on the way ("Paris is the capital of France": `S O M J`, "be capital of"; "Marie
@@ -428,6 +429,7 @@ make wasm-test   # docker build --target wasm-test: the WebAssembly library unde
 make site        # docker build --target site -o _site
 make tools       # the meaning executable, into build/tools
 make quality     # docker build --target quality: the quality gate, its report in build/quality/quality.md
+make coverage    # docker build --target coverage: which lines of the engine the tests run, build/coverage/coverage.md
 ```
 
 `make fineweb-cache` downloads the FineWeb-Edu samples (20 documents, 8 of 43 to 108 KB, 6 of 449 to 641 KB) once into `.cache/fineweb`;
@@ -441,7 +443,7 @@ every pull request and on the deployed site.
 |---|---|
 | `src/engine/` | the engine, in Conforma: reader, program, ingest, file, store, the space (expand, world, fixed), compiled, query, main (the executable), lib (the page's library) |
 | `src/bridge.*` | the C++ the engine calls through `extern`: the texts of a datasets-server answer |
-| `grammar/` | the English grammar: the link grammar's dictionary, what is amended in it, how it is compiled (`compile.conforma`), which word a phrase belongs to (`phrases.txt`, with WordNet's types, `types.conforma`), and the licenses |
+| `grammar/` | what the engine knows of English: the words it goes by (`words.txt`), which word a phrase belongs to (`phrases.txt`, with WordNet's types, `types.conforma`), how the grammar file is made of these and Conforma's grammar (`compile.conforma`), and the license of WordNet |
 | `conforma/` | the Conforma compiler and runtime (submodule, pinned) |
 | `tests/` | `engine/` (the modules), `cli.sh` (the executable), `wasm_test.mjs`, `page_test.mjs`, `quality/` (the quality gate), `texts/` |
 | `docs/4.0-conforma.md` | why and how the engine moved onto Conforma, and what was removed |

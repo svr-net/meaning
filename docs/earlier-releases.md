@@ -5,6 +5,55 @@ report. These are kept as they were written with each release: the texts, sizes 
 
 ## Time, memory and size
 
+Release 8.5.0, the native executable, 4 processors, `ingest --rows`, with nothing else running, and 8.4.0 in turn with it (two runs each of the
+first text, one of the others):
+
+| Text | Read and written | 8.4.0 | Peak memory | 8.4.0 | Program bytes | Of the text | Facts kept | Names | Let go |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 2,021,245 bytes of FineWeb-Edu | 14.9 and 15.4 s | 14.2 and 15.8 s | 644 MiB | 613 and 616 MiB | 578,796 | 1/3.5 | 49,687 | 29,106 | 0 |
+| 3,068,561 bytes: 6 documents of 449 to 641 KB | 41.9 s | 44.8 s | 821 MiB | 827 MiB | 794,284 | 1/3.9 | 71,749 | 37,940 | 0 |
+| 10,700,241 bytes of FineWeb-Edu | 99.0 s | 100.1 s | 810 MiB | 754 MiB | 2,882,099 | 1/3.7 | 265,230 | 124,337 | 0 |
+
+It keeps 2% fewer facts of the same texts than 8.4.0 (50,613, 73,100 and 269,938), as it reads fewer wrongly (below).
+
+| | 8.5.0 | 8.4.0 |
+|---|---:|---:|
+| The executable, without the grammar | 4,579,344 bytes | 4,513,808 bytes |
+| Its start (`meaning version`, the median of 20, three times) | 3.7 to 4.0 ms | 3.3 to 3.4 ms |
+| The page's engine (WebAssembly), compressed | 1,358,067 bytes | 1,340,131 bytes |
+| The grammar | 3,449,245 bytes | 3,325,685 bytes |
+
+`meaning serve` holds the whole program in the space. On the 10.7 MB, each question 6 times, in 3 processes, both releases on the program
+8.5.0 wrote:
+
+| Question to `serve` | 8.5.0 | 8.4.0 |
+|---|---:|---:|
+| the program read and put in the space, before the first answer | 3.8 to 3.9 s | 3.5 to 4.2 s |
+| `ask dog`, `ask bacteria`, `ask city`, `ask leadership` | 2 to 20 ms | 2 to 23 ms |
+| `path dog animal`, `path cat animal` | 0.4 to 1.0 ms | 0.4 to 0.7 ms |
+| `impact water`, `impact bacteria`, `impact smoking` | 0.4 to 2 ms | 0.3 to 3 ms |
+| `find ? cause cancer`, `find bacteria cause ?`, `find ? is toxic`, `find ? produces oil` | 0.3 to 9 ms | 0.2 to 8 ms |
+| `findings`, and `findings` again | 651 to 780 ms, then under 1 ms | 683 to 821 ms, then under 1 ms |
+| Peak memory | 284 to 302 MiB | 293 to 304 MiB |
+
+A question in a process of its own (`ask water`, `ask dog`, `ask leadership`, `path dog animal`, `impact water`, `find ? cause cancer`,
+`find ? is toxic`, `findings`) puts in only its part and takes 0.6 to 1.0 s and 119 to 128 MiB on that program (the median of 3 each;
+8.4.0 0.6 to 1.1 s and 118 to 129 MiB). So holding the program pays from about the sixth question on.
+
+In the page's engine (WebAssembly, one thread, under Node.js, one run) the first question to the 10.7 MB program took 5.2 s with 8.4.0, at
+326 MiB, and the next ones 0.7 to 30 ms, the first `findings` 0.6 s. A program made up to hold
+524,288 facts, the most held whole, took 27 s and 728 MiB with 7.3.0; one of 550,832, asked part by part, 2.7 s for the first question and 12
+to 77 ms for the next.
+
+On a program of 1,800,156 facts 6.0.0 took 3.4 to 4.0 s for `ask` and `path` at 492 to 728 MiB; 7.0.0 and later are not measured there.
+
+- **Speed:** 73 to 136 KB/s on the 4 processors, the long documents the slowest, and 68 to 142 for 8.4.0 in turn with it; the machine is shared,
+  and 8.4.0 read at 56 to 93 KB/s on it earlier the same day. At those rates of web text 50 GB would take four to seven days. Not run
+  beyond 11.8 MB: not verified. The page's engine
+  (WebAssembly, one thread, under Node.js) read 1,000,000 bytes in 30.4 to 35.3 s at 571 to 587 MiB, 8.4.0's in 29.2 to 31.6 s at 549 to 561 MiB (four runs each).
+- **Long headings:** a table of contents of 231 words, nearly all capitalized, is one sentence no linkage links whole:
+  reading it alone takes 8 s and 605 MiB (measured with 6.2.0).
+
 Release 8.4.0, the native executable, 4 processors, `ingest --rows`, with nothing else running, and 8.3.0 in turn with it (two runs each of the
 first text, one of the others):
 
@@ -843,6 +892,38 @@ gives a Promise (`meaning.gpu` is `true`), and the page awaits each. In Chromium
 gave the CPU's answer character for character. Not verified: a hardware GPU, and the time against the CPU.
 
 ## Quality
+
+Release 8.5.0 on the three sets. 8.4.0 is scored on the same sentences, with the facts judged for 8.5.0 listed, so that both are scored the
+same way:
+
+| Set | Sentences | Precision 8.5.0 | Precision 8.4.0 | Recall 8.5.0 | Recall 8.4.0 |
+|---|---:|---:|---:|---:|---:|
+| Held out | 150 | 70.8% (340 of 480) | 69.5% (338 of 486) | 74.2% (112 of 151) | 71.5% (108 of 151) |
+| In whole documents of 449 to 641 KB | 117 | 69.1% (208 of 301) | 67.5% (204 of 302) | 63.5% (47 of 74) | 62.2% (46 of 74) |
+| Development | 740 | 59.2% (1,584 of 2,674) | 57.1% (1,559 of 2,730) | 81.9% (596 of 728) | 79.7% (580 of 728) |
+
+- **From facts to sentences and back:** 35 sentence patterns state known facts by how they are made ("Farmers need foods such as {as}, {bs},
+  and {cs}."). Filled with the 8,180 common nouns and 2,501 verbs of WordNet, 8.5.0 finds 96.5% of the 296,294 facts they state and 8.4.0 87.1%;
+  99.5% and 88.7% of the facts read are stated. The table is in every release's report. 12 of the patterns are new and are the kinds of
+  sentence 8.5.0's rules were written for, so this says that those kinds are read whatever the word, not how good the reader is on real text.
+
+  | Pattern | 8.5.0 | 8.4.0 |
+  |---|---:|---:|
+  | "but not" ("applies to bread but not to milk") and "not ... but" | 98.0 and 97.7% | 49.3 and 49.2% |
+  | a role without an article ("John Brown was director of the fund") | 97.4% | 48.7% |
+  | "in honor of" | 97.1% | 46.7% |
+  | an adverb and a participle ("newly made tiles") | 97.2% | 0% |
+  | "according to": of the facts read, those stated | 100% | 50.0% |
+  | a verb and a list of three | 89.1% | 90.6% |
+  | a list of verbs | 94.3% | 95.0% |
+  | the other 27, and "according to" | 93.7 to 98.4% | 93.6 to 98.4% |
+
+  The two that fell are the price of a rule: some 200 nouns the dictionary lists as verbs too are read as nouns ("wireless phones pose
+  risks" is no one who phones), so "farmers finger tiles, ..." and 37 more verbs of the backtest are not read where they stand bare in a list.
+- **On web text:** of 400 documents that neither release had seen (1.8 MB, from four places far into sample-10BT), 1,610 facts are 8.5.0's alone and
+  2,361 8.4.0's alone, by the names they join, of some 42,000. Of 60 drawn at random from each, mixed and judged beside their sentences without
+  knowing whose they were, the sentence states 33 of 8.5.0's and 9 of 8.4.0's (a build before its last two rules, on participles with an
+  adverb and on who said what).
 
 Release 8.4.0 on the three sets; it reads as 8.3.0 does, and scores the same.
 

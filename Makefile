@@ -5,8 +5,9 @@
 #   make wasm-test   the WebAssembly library under Node.js
 #   make site        the page, into _site
 #   make quality     the quality gate (tests/quality): its report into build/quality/quality.md
+#   make coverage    which lines of the engine its tests run, 95 of 100 at least: build/coverage/coverage.md
 #   make check       all of them
-.PHONY: test tools wasm-test site quality check fineweb-cache
+.PHONY: test tools wasm-test site quality coverage check fineweb-cache
 
 # The FineWeb-Edu samples, as the datasets server answers, downloaded once into .cache/fineweb (git-ignored) and reused from
 # then on by every docker build (passed as the Dockerfile's fineweb stage) and by CI (which keeps them in the Actions cache).
@@ -39,4 +40,6 @@ site: fineweb-cache
 	docker build $(DOCKER_FINEWEB) --target site --build-arg BUILD_ID=local -o _site .
 quality: fineweb-cache
 	docker build $(DOCKER_FINEWEB) --target quality -o build/quality .
-check: test wasm-test site quality
+coverage: fineweb-cache
+	docker build $(DOCKER_FINEWEB) --target coverage -o build/coverage .
+check: test wasm-test site quality coverage

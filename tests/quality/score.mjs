@@ -3,13 +3,15 @@
 // release waits for it (.github/workflows/pages.yml).
 //   node tests/quality/score.mjs MEANING [DIR] [DOCUMENTS] [WORDNET]          DIR is tests/quality by default
 //   node tests/quality/score.mjs MEANING DIR DOCUMENTS WORDNET --baseline     prints the measured numbers in baseline.txt's form, and fails nothing
+//   node tests/quality/score.mjs MEANING DIR --checks                         the constructed checks alone
 //
 // DOCUMENTS is the whole documents that documents.txt's sentences stand in, as the datasets server answers (larger.json of
 // `make fineweb-cache`). Each is read whole, and a sentence is given the facts read at a place in it. Without the file that
 // set is not measured, and the report says so; a release needs it (.github/workflows/pages.yml).
 //
 // WORDNET is the directory of WordNet's database files, whose nouns and verbs the backtest puts into sentences that state facts by how
-// they are made (backtest.mjs). Without it the backtest is not run, and the report says so; the Dockerfile's `quality` target gives it.
+// they are made (backtest.mjs), and of the forms of the nouns (forms.txt), by which "vertices" and "vertex" are one name. Without it the
+// backtest is not run, and the report says so; the Dockerfile's `quality` target gives it.
 //
 // Each sentence of a gold set is put alone into a store of its own (`meaning put`), and the facts it gave (`meaning facts
 // --fields`) are compared with the block's by the two names a fact joins and whether it is denied, not by its kind: the
@@ -27,9 +29,10 @@ import { backtest } from './backtest.mjs';
 
 const args = process.argv.slice(2);
 const writeBaseline = args.includes('--baseline');
-const [meaning, dirArg, documentsFile, wordnet] = args.filter((a) => a !== '--baseline');
+const checksAlone = args.includes('--checks');
+const [meaning, dirArg, documentsFile, wordnet] = args.filter((a) => !a.startsWith('--'));
 if (!meaning) {
-  console.error('usage: node tests/quality/score.mjs MEANING [DIR] [DOCUMENTS] [WORDNET] [--baseline]');
+  console.error('usage: node tests/quality/score.mjs MEANING [DIR] [DOCUMENTS] [WORDNET] [--baseline|--checks]');
   process.exit(2);
 }
 const dir = dirArg || 'tests/quality';
@@ -106,8 +109,22 @@ const GOLD_RELATIONS = new Set(('is_a same_as part_of has_part member_of made_of
   'transported_by stored_by done_with treated_by infected_by orbited_by namesake_of time_of supported_by opposed_by ' +
   'influenced_by quantity_of count_of owned_by').split(' '));
 
+// The one of a plural that is not formed by "-s" ("vertices": "vertex"), by the forms the grammar's build writes (forms.txt, beside
+// WordNet's files): the gold sets were annotated when some of them were names of their own.
+const one = new Map();
+if (wordnet && existsSync(join(wordnet, 'forms.txt'))) {
+  for (const line of readFileSync(join(wordnet, 'forms.txt'), 'utf8').split('\n')) {
+    const [base, kind, ...forms] = line.split(' ');
+    if (kind !== 'n') continue;
+    for (const f of forms) {
+      if (![base, base + 's', base + 'es', base.slice(0, -1) + 'ies'].includes(f) && !one.has(f)) one.set(f, base);
+    }
+  }
+}
+const nameOf = (s) => s.toLowerCase().split(' ').map((w) => one.get(w) || w).join(' ');
+
 // What a fact joins: its two names, in lower case and in the order of their bytes, and whether it is denied.
-const joins = (a, b, neg) => [a.toLowerCase(), b.toLowerCase()].sort().join('\t') + (neg ? '\tnot' : '');
+const joins = (a, b, neg) => [nameOf(a), nameOf(b)].sort().join('\t') + (neg ? '\tnot' : '');
 
 function goldJoins(fact) {
   const parts = fact.split(' -- ');
@@ -230,7 +247,7 @@ async function checks(file) {
           output = run(['--repo', store, ...cmd.split(/\s+/).map((w) => w.replace(/_/g, ' '))]);
         } catch (e) {
           output = String(e.stdout || '') + String(e.stderr || '');
-          fails.push(`\`${cmd}\` failed: ${output.trim().split('\n')[0]}`);
+          fails.push(`\`${cmd}\` failed (${e.signal || e.status || e.code}): ${output.trim().split('\n')[0]}`);
         }
         continue;
       }
@@ -255,6 +272,14 @@ function baseline() {
 
 const floor3 = (x) => Math.floor(x * 1000 + 1e-9) / 1000;
 const pct = (x) => (100 * x).toFixed(1) + '%';
+if (checksAlone) {
+  const all = await checks('checks.txt');
+  const failing = all.filter((c) => c.fails.length > 0);
+  for (const c of failing) console.log(`FAIL ${c.id}: ${c.fails.join('; ')}`);
+  console.log(`${all.length - failing.length} of ${all.length} checks pass`);
+  rmSync(work, { recursive: true, force: true });
+  process.exit(failing.length > 0 ? 1 : 0);
+}
 const version = run(['version']).trim();
 const documents = rowsOf(documentsFile).length > 0;
 const sets = [await score('fineweb'), await score('heldout'), ...(documents ? [await score('documents')] : [])];

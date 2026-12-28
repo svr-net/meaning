@@ -15,7 +15,7 @@ has() { if printf '%s\n' "$2" | grep -qF -- "$3"; then ok "$1"; else bad "$1: no
 lacks() { if printf '%s\n' "$2" | grep -qF -- "$3"; then bad "$1: \"$3\" in:"; printf '%s\n' "$2" | sed 's/^/    /'; else ok "$1"; fi; }
 size() { wc -c < "$1" | tr -d ' '; }
 
-out=$("$M" version); has "version" "$out" "meaning 8.5.0, program format 6, reading by the English link grammar"
+out=$("$M" version); has "version" "$out" "meaning 9.0.0, program format 6, reading by the English link grammar"
 has "math: the CPU when the host chose none" "$out" "math cpu"
 # The engine's kernels on the math backend the host chose in CONFORMA_MATH (Conforma's chains, each taking the first of its
 # levels that is there): the level is named, and the program file and the answers are the CPU's.
@@ -185,6 +185,50 @@ out=$("$M" --repo "$R" --branch every verify); has "no limit: verify" "$out" "ok
 out=$("$M" --repo "$R" --branch every sources); has "no limit: provenance" "$out" "$(sha1sum "$T/dense.txt" | cut -c1-40)"
 if "$M" --repo "$R" --ratio 1000 info > "$T/r.txt" 2>&1; then bad "no option limits a file's size (--ratio)"
 else has "no option limits a file's size (--ratio)" "$(cat "$T/r.txt")" "no command --ratio"; fi
+
+# what is asked wrongly is refused, with what is wrong with it, and what has no store or no such file is an error
+refused() {   # NAME PATTERN ARGUMENT...
+  name=$1; want=$2; shift 2
+  if out=$("$M" --repo "$R" "$@" 2>&1 < /dev/null); then bad "refused: $name"; else has "refused: $name" "$out" "$want"; fi
+}
+refused "nothing asked" "usage: meaning"
+refused "a command there is none of" "no command dance" dance
+refused "a number that is none" "facts must be a positive number, not many" facts many
+refused "a number below one" "facts must be a positive number, not 0" facts 0
+refused "a branch name that is none" "not a branch name: .hidden" --branch .hidden info
+refused "a branch from a name that is none" "not a branch name: a/b" branch new a/b
+refused "a branch that is there" "branch side exists" branch side
+refused "put of two sources" "put takes one source" put tests/texts/world.txt tests/texts/second.txt
+refused "a source that is not there" "$T/none.txt" put "$T/none.txt"
+refused "ask without a name" "ask NAME" ask
+refused "find without its three" "find SUBJECT KIND OBJECT" find dog
+refused "path without its two" "path A B" path dog
+refused "impact without a name" "impact NAME" impact
+refused "space of two names" "space [NAME]" space dog cat
+refused "serve with an argument" "serve takes its questions on the standard input" serve dog
+refused "branch without a name" "branch NAME [FROM]" branch
+refused "delete-branch without a name" "delete-branch NAME" delete-branch
+refused "merge without a name" "merge NAME" merge
+printf 'abcd\n' > "$T/short.key"; refused "a key of another length" "a key file holds a seed of 32 bytes" --key "$T/short.key" info
+printf 'wxyz\n' > "$T/no.key"; refused "a key that is not hexadecimal" "not hexadecimal: wxyz" --key "$T/no.key" info
+printf 'not a program' > "$T/other.txt"; refused "import of what is no program" "$T/other.txt: " import "$T/other.txt"
+out=$(printf 'dance\tdog\n\nask\tdog\n' | "$M" --repo "$R" serve 2>&1); has "serve: what is no question is an error, and serving goes on" "$out" "a question is ask, find, impact, findings, path or space"
+has "serve: the question after it is answered" "$out" "dog be mammal"
+
+# a program and a key by the standard streams, options of streaming, and a key written in capitals
+"$M" --repo "$R" export > "$T/streamed.meaning"
+if cmp -s "$T/streamed.meaning" "$R/main.meaning"; then ok "export to the standard output"; else bad "export to the standard output"; fi
+"$M" --repo "$R" --branch streamed import - < "$T/streamed.meaning" > /dev/null
+if [ "$("$M" --repo "$R" --branch streamed facts)" = "$("$M" --repo "$R" facts)" ]; then ok "import from the standard input"; else bad "import from the standard input"; fi
+out=$("$M" keygen); has "keygen without a file prints both keys" "$out" "secret "; has "keygen: the public one" "$out" "public "
+tr 'a-f' 'A-F' < "$T/key" > "$T/key.capitals"
+"$M" --repo "$R" --branch capitals --key "$T/key.capitals" put tests/texts/world.txt > /dev/null
+out=$("$M" --repo "$R" --branch capitals --trust "$pub" info); has "a key in capitals is the same key" "$out" "signer     $pub (trusted)"
+out=$("$M" --repo "$T/options" ingest --commit-bytes 100 --max-segment 1000 --batch 2 --track-max 100000 tests/texts/world.txt tests/texts/second.txt)
+has "ingest: the options of streaming" "$out" "wrote $T/options/main.meaning"
+out=$("$M" --repo "$T/options" info); has "ingest: a version on the way, which the last one names" "$out" "from 2 sources"; lacks "ingest: and names" "$out" "previous   none"
+if [ "$("$M" --repo "$T/options" facts | cut -f1 | sort -u)" = "$("$M" --repo "$R" facts | cut -f1 | sort -u)" ]; then ok "ingest: the facts are those read without them"; else bad "ingest: the facts are those read without them"; fi
+out=$("$M" --repo "$R" facts --fields 3); if [ "$(printf '%s\n' "$out" | awk -F'\t' 'NF == 7' | wc -l)" -eq 3 ]; then ok "facts --fields: as many as asked"; else bad "facts --fields: as many as asked"; fi
 
 # FineWeb-Edu samples, streamed as datasets-server answers (when the build was given them)
 sample() { [ -f "$1" ] && [ "$(size "$1")" -ge 100 ]; }
