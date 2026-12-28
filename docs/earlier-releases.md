@@ -11,7 +11,7 @@ first text, one of the others):
 | Text | Read and written | 8.5.0 | Peak memory | 8.5.0 | Program bytes | Of the text | Facts kept | Names | Let go |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | 2,021,245 bytes of FineWeb-Edu | 12.0 and 16.0 s | 20.2 and 20.5 s | 378 and 405 MiB | 644 MiB | 620,492 | 1/3.3 | 53,515 | 30,848 | 0 |
-| 3,068,561 bytes: 6 documents of 449 to 641 KB | 26.7 s | 40.7 s | 532 MiB | 755 MiB | 848,677 | 1/3.6 | 79,537 | 40,722 | 0 |
+| 3,068,571 bytes: 6 documents of 449 to 641 KB | 26.7 s | 40.7 s | 532 MiB | 755 MiB | 848,677 | 1/3.6 | 79,537 | 40,722 | 0 |
 | 10,700,241 bytes of FineWeb-Edu | 68.0 s | 102.2 s | 748 MiB | 770 MiB | 3,083,142 | 1/3.5 | 283,622 | 131,309 | 0 |
 
 It keeps 7 to 11% more facts of the same texts than 8.5.0 (49,687, 71,748 and 265,230), so its files are 7 to 9% larger.
@@ -64,7 +64,7 @@ first text, one of the others):
 | Text | Read and written | 8.4.0 | Peak memory | 8.4.0 | Program bytes | Of the text | Facts kept | Names | Let go |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | 2,021,245 bytes of FineWeb-Edu | 14.9 and 15.4 s | 14.2 and 15.8 s | 644 MiB | 613 and 616 MiB | 578,796 | 1/3.5 | 49,687 | 29,106 | 0 |
-| 3,068,561 bytes: 6 documents of 449 to 641 KB | 41.9 s | 44.8 s | 821 MiB | 827 MiB | 794,284 | 1/3.9 | 71,749 | 37,940 | 0 |
+| 3,068,571 bytes: 6 documents of 449 to 641 KB | 41.9 s | 44.8 s | 821 MiB | 827 MiB | 794,284 | 1/3.9 | 71,749 | 37,940 | 0 |
 | 10,700,241 bytes of FineWeb-Edu | 99.0 s | 100.1 s | 810 MiB | 754 MiB | 2,882,099 | 1/3.7 | 265,230 | 124,337 | 0 |
 
 It keeps 2% fewer facts of the same texts than 8.4.0 (50,613, 73,100 and 269,938), as it reads fewer wrongly (below).
@@ -113,7 +113,7 @@ first text, one of the others):
 | Text | Read and written | 8.3.0 | Peak memory | 8.3.0 | Program bytes | Of the text | Facts kept | Names | Let go |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | 2,021,245 bytes of FineWeb-Edu | 21.7 and 22.3 s | 21.5 and 23.1 s | 613 MiB | 613 MiB | 583,212 | 1/3.5 | 50,613 | 29,072 | 0 |
-| 3,068,561 bytes: 6 documents of 449 to 641 KB | 54.7 s | 60.0 s | 791 MiB | 751 MiB | 802,646 | 1/3.8 | 73,100 | 37,971 | 0 |
+| 3,068,571 bytes: 6 documents of 449 to 641 KB | 54.7 s | 60.0 s | 791 MiB | 751 MiB | 802,646 | 1/3.8 | 73,100 | 37,971 | 0 |
 | 10,700,241 bytes of FineWeb-Edu | 122.0 s | 124.0 s | 803 MiB | 774 MiB | 2,910,245 | 1/3.7 | 269,938 | 124,127 | 0 |
 
 8.4.0 reads as 8.3.0 does: the three files are the same byte for byte. The machine is shared and was slower than earlier that day, when
@@ -163,7 +163,7 @@ Release 8.3.0, the native executable, 4 processors, `ingest --rows`, with nothin
 | Text | Read and written | Peak memory | Program bytes | Of the text | Facts kept | Names | Let go |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | 2,021,245 bytes of FineWeb-Edu | 19.0 to 21.3 s (3 runs) | 613 MiB | 583,212 | 1/3.5 | 50,613 | 29,072 | 0 |
-| 3,068,561 bytes: 6 documents of 449 to 641 KB | 41.8 s (1 run) | 877 MiB | 802,646 | 1/3.8 | 73,100 | 37,971 | 0 |
+| 3,068,571 bytes: 6 documents of 449 to 641 KB | 41.8 s (1 run) | 877 MiB | 802,646 | 1/3.8 | 73,100 | 37,971 | 0 |
 | 10,700,241 bytes of FineWeb-Edu | 93.4 and 106.0 s (2 runs) | 756 and 769 MiB | 2,910,245 | 1/3.7 | 269,938 | 124,127 | 0 |
 
 In turn on the same machine 8.2.0 read the 2 MB in 20.2 to 20.6 s (3 runs), the six documents in 41.8 s and the 10.7 MB in 91.4 and
