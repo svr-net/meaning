@@ -139,6 +139,12 @@
   text. The facts are to be kept in sections, each a file written once under its SHA-256 and never rewritten, so that a text only adds to
   the store, memory is bounded by a section, parts of a text are read on many machines and joined, and a question loads the sections its
   walk passes through)
+- "consider to take more into conforma programming language in order to simplify the interface and improve performance by using conforma's
+  platform" (settled as: whatever a program that has nothing to do with meaning would use too goes into Conforma, after release 9.0.0 and in
+  this order: files kept once under their SHA-256 with sorted runs and their merging as streams, which sections need; a WebAssembly library
+  that comes with its workers, its calls as promises and its kept files, so that `meaning.js` only names them; JSON read as a stream, so
+  that no C++ is left here; and patterns over the links of a sentence, compiled as those over a space are, in place of the walks written out
+  in `reader.conforma`. Linking the words, five sixths of the time of reading, is Conforma's already, so that is where speed is to be won)
 
 The specification these add up to, as confirmed with the owner:
 

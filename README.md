@@ -3,7 +3,7 @@
 Text in, its meaning out. The meaning engine reads text and keeps only what it means: the names of the things it names and
 the facts it states between them, each with where it was read (the source's SHA-1 and the offset of its sentence). No
 sentence, no word and no wording is kept. What it keeps is one program file per branch holding every fact it read (no limit
-is put on its size: 10.7 MB of FineWeb-Edu gives a program of 2.9 MB, 1/3.7 of the text);
+is put on its size: 10.7 MB of FineWeb-Edu gives a program of 3.1 MB, 1/3.5 of the text);
 running the program works out what follows from them, which is never stored.
 
 The engine is a [Conforma](https://github.com/svr-net/conforma) program (`src/engine/*.conforma`), compiled ahead of time by
@@ -13,7 +13,7 @@ the page. It reads text by Conforma's grammar of English, linked by its `std:lin
 `grammar/words.txt`, compiled into it as tables when it is built. The only C++ of its own splits a datasets-server answer into its
 texts (`src/bridge.cpp`, through Conforma's `extern`).
 
-Release 8.5.0, program format 6, built with Conforma 3.10.0. Every release passes the quality gate of `tests/quality` (below),
+Release 9.0.0, program format 6, built with Conforma 4.1.0. Every release passes the quality gate of `tests/quality` (below),
 and carries its report.
 
 ## How it works
@@ -277,40 +277,44 @@ puts the same sentences and questions to the site's engine and fails when a fact
 
 ## Measured
 
-Release 8.5.0, the native executable, 4 processors, `ingest --rows`, with nothing else running, and 8.4.0 in turn with it (two runs each of the
+Release 9.0.0, the native executable, 4 processors, `ingest --rows`, with nothing else running, and 8.5.0 in turn with it (two runs each of the
 first text, one of the others):
 
-| Text | Read and written | 8.4.0 | Peak memory | 8.4.0 | Program bytes | Of the text | Facts kept | Names | Let go |
+| Text | Read and written | 8.5.0 | Peak memory | 8.5.0 | Program bytes | Of the text | Facts kept | Names | Let go |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 2,021,245 bytes of FineWeb-Edu | 14.9 and 15.4 s | 14.2 and 15.8 s | 644 MiB | 613 and 616 MiB | 578,796 | 1/3.5 | 49,687 | 29,106 | 0 |
-| 3,068,561 bytes: 6 documents of 449 to 641 KB | 41.9 s | 44.8 s | 821 MiB | 827 MiB | 794,284 | 1/3.9 | 71,749 | 37,940 | 0 |
-| 10,700,241 bytes of FineWeb-Edu | 99.0 s | 100.1 s | 810 MiB | 754 MiB | 2,882,099 | 1/3.7 | 265,230 | 124,337 | 0 |
+| 2,021,245 bytes of FineWeb-Edu | 12.0 and 16.0 s | 20.2 and 20.5 s | 378 and 405 MiB | 644 MiB | 620,492 | 1/3.3 | 53,515 | 30,848 | 0 |
+| 3,068,561 bytes: 6 documents of 449 to 641 KB | 26.7 s | 40.7 s | 532 MiB | 755 MiB | 848,677 | 1/3.6 | 79,537 | 40,722 | 0 |
+| 10,700,241 bytes of FineWeb-Edu | 68.0 s | 102.2 s | 748 MiB | 770 MiB | 3,083,142 | 1/3.5 | 283,622 | 131,309 | 0 |
 
-It keeps 2% fewer facts of the same texts than 8.4.0 (50,613, 73,100 and 269,938), as it reads fewer wrongly (below).
+It keeps 7 to 11% more facts of the same texts than 8.5.0 (49,687, 71,748 and 265,230), so its files are 7 to 9% larger.
 
-| | 8.5.0 | 8.4.0 |
+| | 9.0.0 | 8.5.0 |
 |---|---:|---:|
-| The executable, without the grammar | 4,579,344 bytes | 4,513,808 bytes |
-| Its start (`meaning version`, the median of 20, three times) | 3.7 to 4.0 ms | 3.3 to 3.4 ms |
-| The page's engine (WebAssembly), compressed | 1,358,067 bytes | 1,340,131 bytes |
-| The grammar | 3,449,245 bytes | 3,325,685 bytes |
+| The executable, without the grammar | 4,649,008 bytes | 4,579,344 bytes |
+| Its start (`meaning version`, the median of 20, three times) | 3.0 to 4.3 ms | 3.0 to 3.4 ms |
+| The page's engine (WebAssembly), compressed | 1,402,378 bytes | 1,358,067 bytes |
+| The grammar | 1,257,124 bytes | 3,449,245 bytes |
+| Its words | 539,043 bytes | in the grammar |
 
-`meaning serve` holds the whole program in the space. On the 10.7 MB, each question 6 times, in 3 processes, both releases on the program
-8.5.0 wrote:
+A store keeps the grammar and its words once, 1.8 MB together, however many texts and branches it holds.
 
-| Question to `serve` | 8.5.0 | 8.4.0 |
+`meaning serve` holds the whole program in the space. On the 10.7 MB, each question 6 times, in 3 processes, each release on the program it
+wrote:
+
+| Question to `serve` | 9.0.0 | 8.5.0 |
 |---|---:|---:|
-| the program read and put in the space, before the first answer | 3.8 to 3.9 s | 3.5 to 4.2 s |
-| `ask dog`, `ask bacteria`, `ask city`, `ask leadership` | 2 to 20 ms | 2 to 23 ms |
-| `path dog animal`, `path cat animal` | 0.4 to 1.0 ms | 0.4 to 0.7 ms |
-| `impact water`, `impact bacteria`, `impact smoking` | 0.4 to 2 ms | 0.3 to 3 ms |
-| `find ? cause cancer`, `find bacteria cause ?`, `find ? is toxic`, `find ? produces oil` | 0.3 to 9 ms | 0.2 to 8 ms |
-| `findings`, and `findings` again | 651 to 780 ms, then under 1 ms | 683 to 821 ms, then under 1 ms |
-| Peak memory | 284 to 302 MiB | 293 to 304 MiB |
+| the program read and put in the space, before the first answer | 3.2 s | 3.4 to 3.7 s |
+| `ask dog`, `ask bacterium`, `ask city`, `ask leadership` | 2 to 16 ms | 1 to 17 ms |
+| `path dog animal`, `path cat animal` | 0.5 to 0.7 ms | 0.5 to 0.6 ms |
+| `impact water`, `impact bacterium`, `impact smoking` | 0.3 to 0.9 ms | 0.4 to 1.8 ms |
+| `find ? cause cancer`, `find bacterium cause ?`, `find ? is toxic`, `find ? produces oil` | 0.5 to 6 ms | 0.3 to 6 ms |
+| `findings`, and `findings` again | 201 to 208 ms, then under 1 ms | 438 to 532 ms, then under 1 ms |
+| Peak memory | 348 to 369 MiB | 292 to 300 MiB |
 
 A question in a process of its own (`ask water`, `ask dog`, `ask leadership`, `path dog animal`, `impact water`, `find ? cause cancer`,
-`find ? is toxic`, `findings`) puts in only its part and takes 0.6 to 1.0 s and 119 to 128 MiB on that program (the median of 3 each;
-8.4.0 0.6 to 1.1 s and 118 to 129 MiB). So holding the program pays from about the sixth question on.
+`find ? is toxic`, `findings`) puts in only its part and takes 0.8 to 1.0 s and 140 to 154 MiB on that program (the median of 3 each;
+8.5.0 0.6 to 0.9 s and 119 to 129 MiB: 9.0.0 loads the words file first, as the engine holds no word forms). So holding the program pays
+from about the fifth question on.
 
 In the page's engine (WebAssembly, one thread, under Node.js, one run) the first question to the 10.7 MB program took 5.2 s with 8.4.0, at
 326 MiB, and the next ones 0.7 to 30 ms, the first `findings` 0.6 s. A program made up to hold
@@ -319,10 +323,10 @@ to 77 ms for the next.
 
 On a program of 1,800,156 facts 6.0.0 took 3.4 to 4.0 s for `ask` and `path` at 492 to 728 MiB; 7.0.0 and later are not measured there.
 
-- **Speed:** 73 to 136 KB/s on the 4 processors, the long documents the slowest, and 68 to 142 for 8.4.0 in turn with it; the machine is shared,
-  and 8.4.0 read at 56 to 93 KB/s on it earlier the same day. At those rates of web text 50 GB would take four to seven days. Not run
-  beyond 11.8 MB: not verified. The page's engine
-  (WebAssembly, one thread, under Node.js) read 1,000,000 bytes in 30.4 to 35.3 s at 571 to 587 MiB, 8.4.0's in 29.2 to 31.6 s at 549 to 561 MiB (four runs each).
+- **Speed:** 115 to 168 KB/s on the 4 processors, the long documents the slowest, and 75 to 105 for 8.5.0 in turn with it. At those rates of
+  web text 50 GB would take three to five days. Not run beyond 11.8 MB: not verified. The page's engine (WebAssembly) read 1,000,000 bytes
+  in 21.4 and 22.9 s at 222 and 228 MiB on one thread under Node.js; 8.5.0's took 30 to 35 s at 571 to 587 MiB on another day. In a browser it
+  reads on up to 4 threads more, and the page stays usable: over 300 KB its longest pause was 28 ms, where 8.5.0's stood still for 6.4 s.
 - **Long headings:** a table of contents of 231 words, nearly all capitalized, is one sentence no linkage links whole:
   reading it alone takes 8 s and 605 MiB (measured with 6.2.0).
 
@@ -331,51 +335,45 @@ What was measured of earlier releases is in [docs/earlier-releases.md](docs/earl
 ## Quality
 
 Every release passes the quality gate, `docker build --target quality` (`tests/quality`, its README says how it is made):
-the executable reads three gold sets of FineWeb-Edu sentences, each annotated with the facts it states, 178 constructed
+the executable reads three gold sets of FineWeb-Edu sentences, each annotated with the facts it states, 182 constructed
 checks of what is read, what follows and what is found, and reads back sentences written from facts with every common noun and verb of
 WordNet. CI deploys and releases only after it passes, and the release carries its report (`quality-<version>.md`). It fails when a check
 fails or a number falls below `tests/quality/baseline.txt`.
 
-Release 8.5.0 on the three sets. 8.4.0 is scored on the same sentences, with the facts judged for 8.5.0 listed, so that both are scored the
+Release 9.0.0 on the three sets. 8.5.0 is scored on the same sentences, with the facts judged for 9.0.0 listed, so that both are scored the
 same way:
 
-| Set | Sentences | Precision 8.5.0 | Precision 8.4.0 | Recall 8.5.0 | Recall 8.4.0 |
+| Set | Sentences | Precision 9.0.0 | Precision 8.5.0 | Recall 9.0.0 | Recall 8.5.0 |
 |---|---:|---:|---:|---:|---:|
-| Held out | 150 | 70.8% (340 of 480) | 69.5% (338 of 486) | 74.2% (112 of 151) | 71.5% (108 of 151) |
-| In whole documents of 449 to 641 KB | 117 | 69.1% (208 of 301) | 67.5% (204 of 302) | 63.5% (47 of 74) | 62.2% (46 of 74) |
-| Development | 740 | 59.2% (1,584 of 2,674) | 57.1% (1,559 of 2,730) | 81.9% (596 of 728) | 79.7% (580 of 728) |
+| Held out | 150 | 78.3% (397 of 507) | 75.4% (362 of 480) | 80.1% (121 of 151) | 74.2% (112 of 151) |
+| In whole documents of 449 to 641 KB | 117 | 67.0% (234 of 349) | 70.1% (211 of 301) | 67.6% (50 of 74) | 63.5% (47 of 74) |
+| Development | 740 | 80.3% (2,252 of 2,804) | 80.6% (2,154 of 2,674) | 83.8% (610 of 728) | 81.9% (596 of 728) |
 
+- **What the precisions say:** every fact that one of the two reads and no line listed was judged against its sentence, without saying whose it
+  was: 2,477 facts, by language models, which nobody has checked (`tests/quality/README.md`). Until 8.5.0 the development set counted what no
+  line lists as wrong, right or not, so its 59.2% of then is the 80.6% of now.
+- **Worse than 8.5.0:** of the facts read in the whole documents more are right (234, not 211) and more are wrong (115, not 90). Four of the
+  117 sentences (D088, D097, D100, D112) give 30 of the 115, and gave 3 of the 90. Without the four it is 72.7%, and 69.8% with 8.5.0. What is
+  misread in them was not looked at and the grammar was not changed for them, as this set and the held-out one are never used for that.
 - **From facts to sentences and back:** 35 sentence patterns state known facts by how they are made ("Farmers need foods such as {as}, {bs},
-  and {cs}."). Filled with the 8,180 common nouns and 2,501 verbs of WordNet, 8.5.0 finds 96.5% of the 296,294 facts they state and 8.4.0 87.1%;
-  99.5% and 88.7% of the facts read are stated. The table is in every release's report. 12 of the patterns are new and are the kinds of
-  sentence 8.5.0's rules were written for, so this says that those kinds are read whatever the word, not how good the reader is on real text.
-
-  | Pattern | 8.5.0 | 8.4.0 |
-  |---|---:|---:|
-  | "but not" ("applies to bread but not to milk") and "not ... but" | 98.0 and 97.7% | 49.3 and 49.2% |
-  | a role without an article ("John Brown was director of the fund") | 97.4% | 48.7% |
-  | "in honor of" | 97.1% | 46.7% |
-  | an adverb and a participle ("newly made tiles") | 97.2% | 0% |
-  | "according to": of the facts read, those stated | 100% | 50.0% |
-  | a verb and a list of three | 89.1% | 90.6% |
-  | a list of verbs | 94.3% | 95.0% |
-  | the other 27, and "according to" | 93.7 to 98.4% | 93.6 to 98.4% |
-
-  The two that fell are the price of a rule: some 200 nouns the dictionary lists as verbs too are read as nouns ("wireless phones pose
-  risks" is no one who phones), so "farmers finger tiles, ..." and 37 more verbs of the backtest are not read where they stand bare in a list.
-- **On web text:** of 400 documents that neither release had seen (1.8 MB, from four places far into sample-10BT), 1,610 facts are 8.5.0's alone and
-  2,361 8.4.0's alone, by the names they join, of some 42,000. Of 60 drawn at random from each, mixed and judged beside their sentences without
-  knowing whose they were, the sentence states 33 of 8.5.0's and 9 of 8.4.0's (a build before its last two rules, on participles with an
-  adverb and on who said what).
-- **What is still misread:** "middle and high school students" (a noun that two words share), "not only at ... but also in ...", a phrase that
-  belongs to the first of two nouns ("the use of drugs in schools"), names with "of" or "for" in them ("Secretary of State"), what
-  is called something in quotes, and a clause that says what a noun holds ("the claim that ...").
+  and {cs}."). Filled with the 8,180 common nouns and 2,501 verbs of WordNet, 9.0.0 finds 99.0% of the 299,954 facts they state and 8.5.0 96.5%;
+  99.8% and 99.5% of the facts read are stated. The weakest pattern is a list of verbs ("Farmers buy bricks, sell tiles, and ..."), 96.0%. The
+  table is in every release's report. It says that these kinds of sentence are read whatever the word, not how good the reader is on real
+  text.
+- **What is still misread:** a noun and a verb that could be one name ("The firm helps people buy cars" gives "firm helps person buy car"), a
+  clause after a preposition ("The firm made cars after the war had ended" gives "firm made car after war"), what stands in an unusual
+  order ("On the hill stood a castle" gives nothing), "its own" with no noun after it, long lists, and phrases with "of", "for", "in" and
+  "to" that could belong to several words.
 - **Long documents:** the 117 sentences were drawn at random from six documents (an encyclopedia's articles, lectures, abstracts of
   science, a novel, Darwin's notebooks, scraped pages) and annotated before any reader was run on them; each document is read whole, and
   a sentence is given the facts read where it stands. Reading them found a fault that 8.2.0 mends: in a line longer than 32 KB (these have
   some of 133 and 252 KB) a part could end after "Ms.", in the middle of a sentence. The six give the same facts read in one file as one
   by one, but for one of 73,000 ("her" at the start of a part does not find the name in the sentence before) and the capitals of names
   that two of them write differently.
+- **What is missed:** 30 of the 151 required facts of the held-out set, and 118 of the 728 of the development set.
+
+What follows was measured with earlier releases, which read by another grammar, and not again with 9.0.0:
+
 - **Which word a phrase belongs to:** where the grammar allows both the verb and the noun before it, the definitions tell one of them in
   79% of 113 such places in web text (89), and rightly in 84% of those (75). The places were drawn from texts of FineWeb-Edu and judged when the definitions were
   finished, without seeing what they say, by the one that wrote them; 16 more, where the grammar had linked something else wrongly, are not counted. The weakest step is the
@@ -384,8 +382,6 @@ same way:
 - **Pronouns on web text:** of 57 facts that 45 sentences drawn at random gained by their pronouns 43 are right (a build before the last
   two rules). The wrong ones mostly name the subject where another thing is meant ("The bullet entered near its blow hole", the
   whale's). A pronoun whose name stands further back than the sentence before, or in another paragraph, is left out.
-- **Verbs that share an object:** "Farmers grow and sell wheat" gives only that they sell it, as "grow" may stand without an object and
-  the grammar puts neither reading first; "The company designs and makes engines" gives both.
 - **Of some, not of all:** 90,767 of the 294,573 facts 8.1.0 read of the 10.7 MB are said of only some of a kind (with 7.4.0 85,762 of 275,456). The 40 looked at beside their sentences, drawn at random from marked and unmarked ones, were marked rightly (measured with
   7.4.0).
 - **Short names:** of the ends that name a short form after its text gave it, 1,756 in 7.3.0, 59 are left in 7.4.0: 58 in a sentence that
@@ -416,10 +412,6 @@ same way:
   on another text is not measured. The nouns of adjectives join 2,006 pairs of an adjective and a name that asking by the
   adjective did not find before, as it is no name. In 72 of 80 drawn at random the thing is so; of the other 8 some were left out since
   ("awareness of history"), and some only measure ("thickness of the sample").
-- **What the precisions say:** on the held-out set each fact read was judged against its sentence, but for a few that 6.7.0's
-  last rules added and that count as wrong. On the development set a fact that no line lists counts as wrong, right or not,
-  so the reader is better than that number.
-- **What is missed:** 39 of the 151 required facts, and 132 of the 728 of the development set.
 
 ## Build and test
 
