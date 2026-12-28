@@ -2,8 +2,8 @@
 
 Text in, its meaning out. The meaning engine reads text and keeps only what it means: the names of the things it names and
 the facts it states between them, each with where it was read (the source's SHA-1 and the offset of its sentence). No
-sentence, no word and no wording is kept. What it keeps is one program file per branch holding every fact it read (no limit
-is put on its size: 10.7 MB of FineWeb-Edu gives a program of 3.1 MB, 1/3.5 of the text);
+sentence, no word and no wording is kept. What it keeps is a program: files that hold every fact it read, and only grow by more of them
+(no limit is put on their size: 10.7 MB of FineWeb-Edu gives a program of 3.1 MB, 1/3.5 of the text);
 running the program works out what follows from them, which is never stored.
 
 The engine is a [Conforma](https://github.com/svr-net/conforma) program (`src/engine/*.conforma`), compiled ahead of time by
@@ -13,7 +13,7 @@ the page. It reads text by Conforma's grammar of English, linked by its `std:lin
 `grammar/words.txt`, compiled into it as tables when it is built. The only C++ of its own splits a datasets-server answer into its
 texts (`src/bridge.cpp`, through Conforma's `extern`).
 
-Release 9.0.0, program format 6, built with Conforma 4.1.0. Every release passes the quality gate of `tests/quality` (below),
+Release 10.0.0, program format 7, built with Conforma 4.2.0. Every release passes the quality gate of `tests/quality` (below),
 and carries its report.
 
 ## How it works
@@ -58,9 +58,8 @@ and carries its report.
 2. **Stream.** A source is read 64 KiB at a time and cut into parts of at most 64 KiB, each ending at a line end or, in a line longer
    than 32 KB, where a sentence ends for certain (not after "Mr.");
    64 parts are read together on every thread (`par_collect`). The SHA-1 of the source's text is worked out as it streams
-   by. Every fact read is kept, and memory stays bounded however long the source: past twice `--track-max` facts (16,777,216
-   by default; the page holds at most 1,048,576, as its WebAssembly memory stops at 2 GiB) the facts that come first in a
-   fixed order are kept. That cap is the only reason a fact is let go.
+   by. Every fact read is kept, and memory stays bounded however long the source: once it holds 524,288 facts, what was read so far is
+   written as a section, a file that is never written again, and memory starts anew with the next text (see "Sections" below).
    Once a sentence says what a short form stands for, by its letters ("the Climate Action Fund (CAF)", "obstructive sleep apnea
    (OSA)"), the facts of the sentences after it name that and not the short form, from one part to the next and to the end of that
    text: of 731 short forms given in 10.7 MB of web pages 43 stand for different things in different pages. The fact that says so
@@ -75,7 +74,7 @@ and carries its report.
    and a CRC-32; the names and facts are columns compressed with DEFLATE; a SHA-256 digest ends it, and an Ed25519 signature
    when a key is given. It holds every fact read, each with the byte offset of its sentence: no limit is put on its size,
    and none can be asked for, so that meaning and reasoning have all the text said; the file is as small as those facts make
-   it. Files that releases before 4.6 held to a size (`--ratio N`) may store the 2^g-byte window a sentence starts in (its
+   it. A branch that has sections names them in its own file, which holds what was read after them. Files that releases before 4.6 held to a size (`--ratio N`) may store the 2^g-byte window a sentence starts in (its
    grain g, at most 12: 4 KiB); they are read, and written again with that grain.
 5. **Run.** Running a program places its names in a Conforma space of nested spheres
    (`space Meaning { dim: 16, model: spherical, channels: grade, ... }`). The tree is the kinds. What is stated of
@@ -129,8 +128,8 @@ and carries its report.
    `src/engine/held.conforma`): the first question reads the file and puts every name, wording, figure, date and fact in, and
    from then on a question finds the facts it is about there, by the space's edges and by what lies in what. A command that
    answers one question puts in only what that one needs, picked by lists of the facts by name and by kind, and leaves the space
-   empty: putting all of it in takes longer than the answer is worth. `Held` does the same for a program of more than
-   524,288 facts, as a page's memory stops at 2 GiB. The answers are the same both ways, which the tests check, as no answer depends on
+   empty: putting all of it in takes longer than the answer is worth. `Held` does the same for a branch in
+   sections, of which a question reads the texts it is about. The answers are the same both ways, which the tests check, as no answer depends on
    what else is in the space or on where anything was placed. What a question needs of the whole program besides (what lies in
    what, what each kind says is done) is compiled from the facts first (`src/engine/compiled.conforma`), the same every time; no
    file holds it. A doing is one doing whichever way the text says it: "bacteria
@@ -162,21 +161,48 @@ and carries its report.
 | Record | Holds |
 |---|---|
 | `CFMEANING`, format | the header |
-| `H` | 0 (the ratio a file was held to by releases before 4.6); the bytes of text read, the parts, the facts read and let go; the counts of names, facts and sources; the previous version's digest; the grain of the offsets |
+| `H` | 0 (the ratio a file was held to by releases before 4.6); the bytes of text read, the parts, the facts read and let go (0 since 10.0.0); the counts of names, facts and sources; the previous version's digest; the grain of the offsets |
 | `S` | each source: the SHA-1 of its text, its length, the SHA-256 of the grammar that read it, and where the texts in it that say a fact start (a dataset's rows), as differences |
 | `N` | the names in byte order, front-coded, each marked kind or individual |
 | `R` | the kinds of fact, each once (the grammar's path and words), in byte order |
 | `F` | the facts, each once for every text that says it, as columns: runs of one kind, objects and subjects as differences, flags (denied, hedged), source and offset, values and dates; the objects, subjects and offsets as byte planes (each byte place of the numbers apart, for DEFLATE) |
+| `C` | (a text cut between two sections) of each source, where one of its texts was cut |
+| `P` | (a branch with sections) the files that hold what was read before: the SHA-256 of each section, or of an index of sections, its size and its counts |
 | `E` | the SHA-256 of every byte before it |
 | `K` | (signed versions) the signer's Ed25519 public key and its signature of the digest |
 
 A file that fails a check (a CRC, the digest, the signature, the order of names, a fact written twice, a count) is refused
 whole. A file written before 6.0.0 may hold the space its facts expand into (a `G` record before `E`): it is passed over, and
-gone when the branch is next written. Files of formats 4 (before 5.2.0) and 5 (before 8.0.0) are read: they hold the first place of each fact alone
+gone when the branch is next written. A file with a `C` or `P` record is of format 7, any other of format 6, which releases from 8.0.0 on read
+too. Files of formats 4 (before 5.2.0) and 5 (before 8.0.0) are read: they hold the first place of each fact alone
 and not where the rows of a dataset start, so that all rows count as one text until the source is read again; and the sources of
 format 4 name no grammar. Files of formats 1 to 3 hold the relations of a rule reader this release does not have, and are refused with the
 advice to read their sources again. The SHA-256 is checked once over the whole file; a record's CRC is checked only when it fails. A branch's file is written beside it, forced to the device and renamed over it, so a reader sees one version or the
 next; each version names the digest of the one it replaced.
+
+## Sections
+
+A text can be larger than any memory, so a branch is not one file that is read and written whole. What was read first lies in
+sections, what was read last in the branch's own file:
+
+- **A section** is a program file like any other, `sections/<first two digits>/<SHA-256>.section`. It holds 524,288 facts or a little more (as
+  many as a question's space holds whole), ends where a text ends, and is never written again. A single text that says more than twice as many,
+  such as a book of 40 MB or a corpus in one plain file, is cut between two of its sentences, and both files say where.
+- **Reading more** adds to the branch's own file, and once that is full it becomes the next section. Nothing written before is read or
+  written again, so a branch grows by what is added, however large it is.
+- **What follows holds within one text** (step 5), and a section holds whole texts, so each section says by itself what follows from them. A
+  question needs only the texts that name what it asks about: an index for each 16 sections says which sections name a thing, and whether
+  they say what it lies in or what lies in it, so that a walk up or down opens only the sections where it goes on. An index of 16 indexes
+  takes their place, and so on. The texts found are joined to one program, and the question is asked of that as of any other. Of a text that was
+  cut only the facts that name what is asked are read, and the walk goes on from what they name, from part to part, until nothing new comes.
+- **Many machines** can read at once, each its own texts into a branch of its own; `merge` joins such branches by listing their sections.
+- **Two branches** that hold the same section share its file, and so do two stores put into one. `tidy` removes the sections that no branch
+  names, and nothing else removes one; run it when nothing is being read into the store.
+- **`export`** writes the branch's files as one after another, and `import` puts them back.
+
+A question looks into at most 4,096 files for each name it asks about, and joins at most 524,288 facts. When there is more, the answer ends by
+saying how many files it looked in and how many more name the thing. `entities`, `findings` and `find` with "?" at both ends go through the
+files one by one, each by itself. The line of `ask` that says what a name crosses in the space tells only names of the texts looked at.
 
 ## The executable
 
@@ -184,10 +210,10 @@ next; each version names the digest of the one it replaced.
 meaning [--threads N] [--repo DIR] [--branch NAME] [--file FILE] [--key FILE] [--trust KEYS] COMMAND [ARGS]
   put [--grammar SHA256] [FILE|-]
                               one source into the branch
-  ingest [--rows] [--commit-bytes N] [--max-segment N] [--batch N] [--track-max N] [--grammar SHA256] [FILE...|-]
+  ingest [--rows] [--commit-bytes N] [--max-segment N] [--batch N] [--section N] [--grammar SHA256] [FILE...|-]
                               sources streamed in; with --rows each FILE is a datasets-server answer (FineWeb-Edu's /rows
                               or /filter) and its source the texts of its rows; with --grammar, read by the grammar the
-                              store keeps under that SHA-256
+                              store keeps under that SHA-256; --section is the facts a section holds (524,288; tests use fewer)
   info | verify | sources | facts [--fields] [N] | entities [N] | findings [N]
   ask NAME [--limit N] | path A B | impact NAME [HOPS] [--limit N] | space [NAME] [--limit N]
   find SUBJECT KIND OBJECT [--limit N]
@@ -197,11 +223,12 @@ meaning [--threads N] [--repo DIR] [--branch NAME] [--file FILE] [--key FILE] [-
                               impact NAME [HOPS [LIMIT]], find S K O [LIMIT], findings [LIMIT], path A B, space [NAME [LIMIT]]), each
                               answered from the program read once and held whole in the space, then a line "."
   branches | branch NAME [FROM] | delete-branch NAME | merge NAME | export [FILE] | import [FILE|-]
+  tidy                        the sections that no branch of the store names are removed
   keygen [FILE] | version
 ```
 
-The store is `--repo` (default `$MEANING_REPO`, else `./.meaning`): one `<branch>.meaning` per branch, the grammars
-that read their sources, each once as `<SHA-256>.grammar`, the words each goes with, once as `<SHA-256>.words`, and nothing else. The
+The store is `--repo` (default `$MEANING_REPO`, else `./.meaning`): one `<branch>.meaning` per branch, the sections the branches name in
+`sections/`, the grammars that read their sources, each once as `<SHA-256>.grammar`, the words each goes with, once as `<SHA-256>.words`, and nothing else. The
 program files hold no words and a grammar holds templates; the words of the language are in the words file. Both are kept so that a source
 can be read again by the grammar that read it. Each source names its grammar (`sources`, `info`), a grammar its words, and `verify`
 checks that the store keeps each that the branch's sources name and that its bytes are what its name says. `MEANING_GRAMMAR` names the
@@ -263,7 +290,7 @@ through `meaning.js`, which only moves strings and bytes across. A source is fed
 engine keeps what it read, never the text: a small state, a log of the facts of the parts read since its program was last
 brought up to date, and that program, brought up to date once the log holds 16 MiB. So a piece takes as long however much
 came before it. The page shows how much of a file it has read. A file named `.json` or `.jsonl` is read as rows (the
-`"text"` values). Each branch's program file is kept in the browser's IndexedDB. A branch's program is
+`"text"` values). The files of each branch are kept in the browser's IndexedDB, a section once. A branch's program is
 decoded by its first question and kept for the next ones, until the branch is written again. The page draws the space a question runs in
 (`space`): the spheres inside one another by the links Conforma's space keeps;
 clicking a sphere shows what holds it (`over`) and what it holds (`under`), and goes on into its own space. Of a branch with

@@ -163,7 +163,7 @@ const own=[
 ['Facts','Which links make a fact, its names, figures and dates, who does it, whether it is denied or only possible.','Nothing: links are all it gives.'],
 ['Space','Declares it, says where each thing should lie and which edges to make.','Fits each sphere, keeps what lies in what, holds the edges.'],
 ['Math','Writes the few formulas that turn a word into a place.','Turns them into fused kernels and runs them on the CPU, a GPU or a QPU, real or simulated.'],
-['File','What each record holds, branches, merges, where each fact was read.','Packing, DEFLATE, CRC-32, SHA-256 and Ed25519 signatures.'],
+['Files','What each record holds, where a section ends, branches, merges, where each fact was read.','Packing, DEFLATE, CRC-32 and signatures; files kept once under their SHA-256, and the indexes that say which of them name a thing.'],
 ['Running','Which work can be shared out, and what is kept between questions.','Threads and actors without locks; one source built into a native executable and a WebAssembly library.']];
 $('own').insertAdjacentHTML('beforeend',own.map(o=>`<div><h3>${o[0]}</h3><p>${o[1]}</p><p>${o[2]}</p></div>`).join(''));
 const sentence=i=>{const s=S[i];$('links').innerHTML=arcs(s);$('linknote').textContent='Gold: the links a fact was taken from. Links to the sentence\'s ends are left out.';

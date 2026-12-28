@@ -9,6 +9,8 @@ import "file.conforma";
 import "reader.conforma";
 import "ingest.conforma";
 import "store.conforma";
+import "sections.conforma";
+import "query.conforma";
 
 // A reader of the grammar, which keeps the words it has met with their templates from one batch to the next.
 actor Reader [pinned: true] {
@@ -79,24 +81,21 @@ actor Keeper [pinned: true] {
   state store: Store = Store("", "", []);
   state options: Options = Options.standard();
   state program: Program = Program.empty();
+  state growing: Growing = Growing.of(Store("", "", []), []);
   state previous: Bytes = [];
   state adding: Adding = Adding.start(0);
   state before: Before = Before(0, 0, 0);
   state failed: String = "";    // what went wrong first: nothing is written after it
 
-  // A branch opened: the grammars its sources name, in the order of the sources.
-  on Open(its: Store) -> Result<List<Bytes>, String> with io {
+  // A branch opened: the grammar that read its last source.
+  on Open(its: Store) -> Result<Option<Bytes>, String> with io {
     store = its;
-    previous = try store.load_into(inout program);
+    let had = try store.load_into(inout program);
+    previous = had.previous;
+    growing = Growing.of(store, had.sections);
     adding = Adding.start(len(program.sources));
-    before = Before(len(program.facts), program.read, program.parts);
-    var out: List<Bytes> = [];
-    for s in program.sources {
-      if (len(s.grammar) > 0) {
-        out.append(s.grammar);
-      }
-    }
-    return Ok(out);
+    before = held_in(growing, program);
+    return last_grammar(store.repo, program, had.sections);
   }
 
   on Start(o: Options) -> Bool {
@@ -115,8 +114,8 @@ actor Keeper [pinned: true] {
     }
   }
 
-  on Add(places: Places, facts: List<Bytes>) {
-    match (adding.add(inout program, places, facts, options)) {
+  on Add(places: Places, facts: List<Bytes>) with io {
+    match (added(inout program, inout adding, inout growing, places, facts, options)) {
       Ok() => {}
       Err(e) => {
         failed = e;
@@ -125,16 +124,23 @@ actor Keeper [pinned: true] {
   }
 
   on Close(path: String, src: Source) with io {
-    program.place_source(adding.source, src);
-    adding = Adding.start(len(program.sources));
-    print("read " + path + ": " + str(src.bytes) + " bytes, " + str(program.parts - before.parts) + " parts, " +
-          str(program.read - before.read) + " facts read, " + str(len(program.facts) - before.facts) + " new, sha1 " + hex(src.sha1));
-    before = Before(len(program.facts), program.read, program.parts);
+    match (growing.end(inout program, adding.source, src, adding.from)) {
+      Ok() => {
+        adding = Adding.start(len(program.sources));
+        let now = held_in(growing, program);
+        print("read " + path + ": " + str(src.bytes) + " bytes, " + str(now.parts - before.parts) + " parts, " +
+              str(now.read - before.read) + " facts read, " + str(now.facts - before.facts) + " new, sha1 " + hex(src.sha1));
+        before = now;
+      }
+      Err(e) => {
+        failed = e;
+      }
+    }
   }
 
   on Write() with io {
     if (failed == "") {
-      match (store.commit(inout program, previous)) {
+      match (store.commit(inout program, growing.kept, previous)) {
         Ok(file) => {
           previous = file_digest(file);
         }
@@ -150,13 +156,26 @@ actor Keeper [pinned: true] {
     if (failed != "") {
       return Err(failed);
     }
-    let file = try store.commit(inout program, previous);
-    let said = "wrote " + store.path() + ": " + str(len(file)) + " bytes for " + str(program.text_bytes) + " bytes of text (" +
-               ratio_str(program.text_bytes, len(file)) + "), " + str(len(program.facts)) + " facts, " + str(len(program.names)) + " names, " +
-               str(program.let_go) + " let go";
+    let file = try store.commit(inout program, growing.kept, previous);
+    let said = "wrote " + store.path() + ": " + holds_text(program, growing.kept, len(file));
     program = Program.empty();
     return Ok(said);
   }
+}
+
+// The facts of a batch added to the program, what fills up kept.
+def added(inout p: Program, inout a: Adding, inout g: Growing, places: Places, facts: List<Bytes>, o: Options) -> Result<Unit, String> with io {
+  let full = try a.add(inout p, places, facts, o);
+  return g.add(full);
+}
+
+// What a branch holds, its sections and its program together.
+def held_in(g: Growing, p: Program) -> Before {
+  var out = Before(len(p.facts), p.read, p.parts);
+  for one in g.kept {
+    out = Before(out.facts + one.facts, out.read + one.read, out.parts + one.parts);
+  }
+  return out;
 }
 
 // A batch handed to the reader: the caller waits only until it has read the last.
@@ -168,7 +187,7 @@ def hand(b: Batch) with actor_io {
 }
 
 // A file (or the standard input, "-") read to its end, 64 KiB at a time: the source it was.
-def read_file(path: String, o: Options) -> Result<Source, String> with io, actor_io {
+def read_path(path: String, o: Options) -> Result<Source, String> with io, actor_io {
   var file = stdin();
   if (path != "-") {
     file = try open(path);

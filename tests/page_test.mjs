@@ -43,7 +43,7 @@ try {
   await page.goto(url);
   await page.waitForFunction(() => document.getElementById('selfcheck').textContent !== '', null, { timeout: 60000 }).catch(() => {});
   check('the page checked itself', await page.textContent('#selfcheck') === 'ok', (await page.textContent('#selfcheck')) + ' ' + errors.join('; '));
-  check("the engine's version is shown", /^9\./.test(await page.textContent('#version')), await page.textContent('#version'));
+  check("the engine's version is shown", /^10\./.test(await page.textContent('#version')), await page.textContent('#version'));
   if (process.env.EXPECT_BUILD) {
     const short = process.env.EXPECT_BUILD.slice(0, 7);
     check('the footer names commit ' + short, (await page.textContent('#build')).includes(short), await page.textContent('#build'));
@@ -167,13 +167,34 @@ try {
   if (sample.length > 100) await run('fw-rows', 'wrote'); else console.log('skip FineWeb-Edu: no sample in this site');
   check('no error on the page', errors.length === 0, errors.join('; '));
 
+  // A branch cut into sections, put through the same meaning.js: its files are in IndexedDB, each once, and go with it.
+  const cut = await page.evaluate(async () => {
+    const { loadMeaning } = await import(new URL('meaning.js', location.href)), m = await loadMeaning();
+    const text = Array.from({ length: 400 }, (_, i) => `Town${i} is a town. Town${i} is located in Region${i % 20}. Region${i % 20} is a region.`).join('\n');
+    const kept = branch => new Promise((ok, no) => {
+      const r = indexedDB.open('meaning');
+      r.onerror = no;
+      r.onsuccess = () => {
+        const q = r.result.transaction('sections').objectStore('sections').getAllKeys(IDBKeyRange.bound(branch + '/', branch + '0'));
+        q.onsuccess = () => { r.result.close(); ok(q.result); };
+      };
+    });
+    const told = await m.put('page-cut', text, { section: 100 });
+    await m.put('page-gone', text, { section: 100 });
+    const both = (await kept('page-gone')).length;
+    await m.deleteBranch('page-gone');
+    return { told, kept: await kept('page-cut'), both, gone: await kept('page-gone'), ask: await m.ask('page-cut', 'Region3') };
+  });
+  check('a branch of sections is kept file by file', cut.told.includes(' sections of ') && cut.kept.length > 3 && cut.kept.every(k => /^page-cut\/sections\/..\/[0-9a-f]{64}\.(section|index)$/.test(k)), cut.told + ' ' + cut.kept.slice(0, 3).join(' '));
+  check('its sections go with a branch', cut.both === cut.kept.length && cut.gone.length === 0, cut.both + ' ' + cut.gone.length);
+
   // The page again in the same browser: the branch saved in IndexedDB is listed at once and answers as before, handed to
   // the engine when it is first asked; the grammar and its words come from IndexedDB, kept under their SHA-256, not downloaded again.
   const fetched = [];
   page.on('request', r => fetched.push(new URL(r.url()).pathname.replace(/^.*\//, '')));
   const t0 = Date.now();
   await page.reload();
-  await page.waitForFunction(() => /^9\./.test(document.getElementById('version').textContent), null, { timeout: 60000 }).catch(() => {});
+  await page.waitForFunction(() => /^10\./.test(document.getElementById('version').textContent), null, { timeout: 60000 }).catch(() => {});
   console.log('measured: reloaded with a saved branch, the version shown in ' + ((Date.now() - t0) / 1000).toFixed(1) + ' s');
   await page.waitForFunction(() => document.getElementById('selfcheck').textContent !== '', null, { timeout: 60000 }).catch(() => {});
   const listed = await page.evaluate(() => [...document.querySelectorAll('#branches option')].map(o => o.value));
@@ -181,6 +202,10 @@ try {
   await page.fill('#branch', 'page-test');
   const again = await press(page, 'ask');
   check('a saved branch answers after a reload as before', again === cpuAsk, again.slice(0, 400));
+  await page.fill('#branch', 'page-cut');
+  await page.fill('#name', 'Region3');
+  const sectioned = await press(page, 'ask');
+  check('a branch of sections answers after a reload as before', cut.ask.includes('Town3 be located in Region3') && sectioned.includes(cut.ask.trim()), sectioned.slice(0, 400));
   for (const [what, file] of [['the grammar is', 'en.grammar'], ['its words are', 'en.words']]) {
     check(what + ' not downloaded again after a reload', fetched.includes(file + '.sha256') && !fetched.includes(file),
           fetched.filter(f => f.startsWith(file)).join(' ') || `neither ${file}.sha256 nor ${file} asked for`);

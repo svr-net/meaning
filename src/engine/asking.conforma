@@ -1,0 +1,505 @@
+// The questions, and what each is asked of: the program a branch's file holds, or, of a branch with sections (sections.conforma), the
+// program made of the texts that name what the question is about, wherever they are kept. Such a question reads the names of every
+// file of the branch, and the facts of those texts alone; what it comes to on its way, it asks for next: what a name is, what it lies
+// in or what lies in it, or, from step to step, what a fact joins it to. All of it is the space of one question, as large as one
+// section at most; where the texts say more, the answer tells how far it looked.
+
+import "std:files";
+import "std:list";
+import "std:text";
+import "program.conforma";
+import "file.conforma";
+import "store.conforma";
+import "sections.conforma";
+import "ingest.conforma";
+import "english.conforma";
+import "expand.conforma";
+import "compiled.conforma";
+import "world.conforma";
+import "query.conforma";
+
+enum Question {
+  About(String, Int),                       // a name, and at most how many lines
+  Saying(String, String, String, Int),      // subject, kind, object
+  Between(String, String),
+  From(String, Int, Int),                   // a name, and how many steps
+  Against(Int),
+  Drawing(String, Int),
+}
+
+// A question of a program, asked of the space.
+def Run.answer(inout run: Run, p: Program, c: Compiled, q: Question) -> Result<String, String> with actor_io, approx_route {
+  var out: Result<String, String> = Ok("");
+  match (q) {
+    About(name, limit) => {
+      out = run.ask(p, c, name, limit);
+    }
+    Saying(subject, kind, object, limit) => {
+      out = run.find(p, c, subject, kind, object, limit);
+    }
+    Between(a, b) => {
+      out = run.path(p, c, a, b);
+    }
+    From(name, hops, limit) => {
+      out = run.impact(p, c, name, hops, limit);
+    }
+    Against(limit) => {
+      let found = run.findings(p, c);
+      out = Ok(findings_text(p, c, found, limit));
+    }
+    Drawing(name, most) => {
+      out = run.drawn(p, c, name, most);
+    }
+  }
+  run.answered();
+  return out;
+}
+
+// One question alone: what it needs of the program put in the space, the answer, and the space empty again.
+def Program.answer(p: Program, c: Compiled, q: Question) -> Result<String, String> with actor_io, approx_route {
+  var run = Run.part(p, c);
+  let out = run.answer(p, c, q);
+  renew(Meaning);   // a drawing without a name puts the whole program in
+  return out;
+}
+
+// ---------------------------------------------------------------- a branch with sections
+
+// The files of a branch: its sections, in the order they were read, and its own, which is the last.
+struct Files {
+  repo: String,
+  own: Bytes,
+  sections: List<Section>,   // as the branch's file names them: some by an index of many
+}
+
+def Files.count(f: Files) -> Int {
+  var n = 1;
+  for row in f.sections {
+    n += max(1, row.over);
+  }
+  return n;
+}
+
+def Files.data(f: Files, i: Int) -> Result<Bytes, String> with io {
+  if (i == f.count() - 1) {
+    return Ok(f.own);
+  }
+  return read_file(section_path(f.repo, try nth_section(f.repo, f.sections, i)));
+}
+
+def Files.program(f: Files, i: Int) -> Result<Program, String> with io {
+  let l = try decode(try f.data(i));
+  return Ok(l.program);
+}
+
+def Files.sources(f: Files, i: Int) -> Result<List<Source>, String> with io {
+  if (i == f.count() - 1) {
+    return Ok((try f.program(i)).sources);
+  }
+  return sources_at(section_path(f.repo, try nth_section(f.repo, f.sections, i)));
+}
+
+def files_at(path: String) -> Result<Files, String> with io {
+  let own = try program_bytes(path);
+  let l = try decode_at(own, path);
+  return Ok(Files(directory_of(path), own, l.sections));
+}
+
+// Every file of the branch read and checked against what names it, a line for each; the grammars their sources were read by.
+def Files.verify(f: Files, to: File) -> Result<List<Bytes>, String> with io {
+  let l = try decode(f.own);
+  try write(to, "ok: " + str(len(f.own)) + " bytes, " + str(len(l.program.facts)) + " facts, digest " + hex(l.digest) + "\n");
+  for one in f.sections {
+    if (one.over > 0) {
+      try sure_index(f.repo, one);
+      try write(to, "ok: index " + hex(one.digest) + " of " + str(one.over) + " sections\n");
+    }
+  }
+  var read_by = grammars_of(l.program);
+  for row in f.sections {
+    for one in try row.listed(f.repo) {
+      let p = try sure_section(f.repo, one);
+      try write(to, "ok: section " + hex(one.digest) + ": " + str(one.size) + " bytes, " + str(len(p.facts)) + " facts\n");
+      read_by = dedup(concat(read_by, grammars_of(p)));
+    }
+  }
+  return Ok(read_by);
+}
+
+// The sources of the branch, in the order they were read, each once.
+def Files.tell_sources(f: Files, to: File) -> Result<Unit, String> with io {
+  var had: Map<Source, Bool> = map();
+  for i in 0 .. f.count() {
+    let its = keep(try f.sources(i), fn(s: Source) => !has(had, s));
+    try write(to, sources_text(its, len(had)));
+    for s in its {
+      had[s] = true;
+    }
+  }
+  return Ok();
+}
+
+// The first `most` facts of the branch, file by file.
+def Files.tell_facts(f: Files, to: File, fields: Bool, most: Int) -> Result<Unit, String> with io {
+  var said = 0;
+  for i in 0 .. f.count() {
+    if (said < most) {
+      let p = try f.program(i);
+      try write(to, match (fields) { true => fields_text(p, most - said), false => facts_text(p, most - said), });
+      said += p.held();
+    }
+  }
+  let all = with_sections(try f.program(f.count() - 1), f.sections, 0);
+  if (!fields && all.facts + all.again > most) {
+    try write(to, "... " + str(all.facts + all.again - most) + " more\n");
+  }
+  return Ok();
+}
+
+// The names of each file that are counted across all of them (Files.entities), at least.
+const COUNTED = 1000;
+
+// The names the most facts name, the most first: of a branch with sections, the names among the COUNTED most named of one of its
+// files, each counted in all of them.
+def Files.entities(f: Files, most: Int) -> Result<String, String> with io {
+  if (len(f.sections) == 0) {
+    return Ok(counts_text((try f.program(0)).most_named(most)));
+  }
+  var counts: Map<Named, Count> = map();
+  for turn in 0 .. 2 {
+    for i in 0 .. f.count() {
+      let p = try f.program(i);
+      if (turn == 0) {
+        for c in p.most_named(max(COUNTED, 10 * most)) {
+          counts[c.name.folded()] = Count(c.name, 0);
+        }
+      } else {
+        let uses = p.uses();
+        for n in keys(p.ids) {
+          if (has(counts, n)) {
+            counts[n].n += uses[p.ids[n]];
+          }
+        }
+      }
+    }
+  }
+  return Ok(counts_text(first_of(values(counts), most)));
+}
+
+// The files read together: each is unpacked on a thread of its own.
+const TOGETHER = 8;
+
+// The files looked up for one name, at most: the first of more.
+const LOOKED = 4096;
+
+// What a question is asked of: the texts that name some names, as one program; which names those are, each with the way asked for; and
+// how many of the files that may hold more were looked in, and how many not.
+struct Gathered {
+  program: Program,
+  names: Map<String, Int>,
+  looked: Int,
+  left: Int,
+}
+
+def Gathered.none() -> Gathered {
+  return Gathered(Program.empty(), map(), 0, 0);
+}
+
+// The texts that name one of `names` or, with `way` UP or DOWN, that say what it lies in or what lies in it, where they are not among
+// those gathered yet, until there are as many facts as a section holds; how many of `names` were new.
+def Files.gather(f: Files, inout g: Gathered, names: List<String>, way: Int) -> Result<Int, String> with io {
+  let had = g.names;
+  let new = keep(dedup(names), fn(n: String) => match (get(had, lower(n))) { Some(w) => w != 0 && w != way, None => true, });
+  if (len(new) == 0) {
+    return Ok(0);
+  }
+  var wider: List<String> = [];
+  for n in new {
+    g.names[lower(n)] = way;
+    wider = concat(wider, wider_names(n));
+  }
+  let its = try having_key(f.repo, f.sections, collect(new, name_key), way, LOOKED);
+  var at = 0;
+  while (at <= len(its)) {
+    if (g.program.held() >= SECTION) {
+      g.left += len(its) + 1 - at;
+      break;
+    }
+    let to = min(len(its) + 1, at + TOGETHER);
+    var some: List<Bytes> = [];
+    for i in at .. to {
+      some.append(match (i < len(its)) { true => try read_file(section_path(f.repo, its[i])), false => f.own, });
+    }
+    for one in par_collect(some, fn(data: Bytes) => decode_about(data, new, way, wider)) {
+      let its = try one;
+      g.program.merge(its);
+      for n in its.names {
+        if (n.kind && contains(wider, n.name)) {
+          g.program.name_id(n);   // no fact of the texts need name it
+        }
+      }
+    }
+    g.looked += to - at;
+    at = to;
+  }
+  g.program = g.program.in_order();
+  return Ok(len(new));
+}
+
+// The names a name lies in or, with `up` false, that lie in it, as their own words and the texts gathered say it.
+def Compiled.beyond(c: Compiled, p: Program, ids: List<Int>, up: Bool) -> List<String> {
+  var out: List<String> = [];
+  if (len(ids) == 0) {
+    return out;
+  }
+  for t in c.trees {
+    for n in t.ways(c.nodes, c.nodes.all_of(ids), up, NEVER).names {
+      out.append(p.names[n].name);
+    }
+  }
+  return out;
+}
+
+// Those of them that a text cut in two says, or may say where the texts gathered do not tell whose word it is: another part of that text
+// may go on from there.
+def Compiled.beyond_cuts(c: Compiled, p: Program, ids: List<Int>, up: Bool) -> List<String> {
+  var cut: Map<Int, Bool> = map();
+  cut[SEVERAL] = true;
+  for s in 0 .. len(p.cuts) {
+    for at in p.cuts[s] {
+      cut[c.nodes.text_of(p, Where(s, at))] = true;
+    }
+  }
+  var out: List<String> = [];
+  if (len(ids) == 0) {
+    return out;
+  }
+  for t in c.trees {
+    let w = t.ways(c.nodes, c.nodes.all_of(ids), up, NEVER);
+    for n in w.names {
+      if (has(cut, c.nodes.text(w.last[n] / 2))) {
+        out.append(p.names[n].name);
+      }
+    }
+  }
+  return out;
+}
+
+def Program.names_at(p: Program, ids: List<Int>) -> List<String> {
+  return collect(ids, fn(n: Int) => p.names[n].name);
+}
+
+// The names some facts join to those of `last`.
+def Program.beside(p: Program, last: Map<Int, Bool>) -> List<Int> {
+  var out: Map<Int, Bool> = map();
+  for g in keys(p.facts) {
+    match (g.o) {
+      Ent(o) => {
+        if (has(last, g.s)) {
+          out[o] = true;
+        }
+        if (has(last, o)) {
+          out[g.s] = true;
+        }
+      }
+      _ => {}
+    }
+  }
+  return keys(out);
+}
+
+def Files.answer(f: Files, q: Question) -> Result<String, String> with io, actor_io, approx_route {
+  var g = Gathered.none();
+  match (q) {
+    About(name, _) => {
+      try f.named(inout g, [name], UP);
+    }
+    Saying(subject, _, object, limit) => {
+      let ends = keep([trim(subject), trim(object)], fn(s: String) => s != "" && s != "?" && !is_figure(s));
+      if (len(ends) == 0) {
+        return f.one_by_one(q, limit);
+      }
+      try f.named(inout g, ends, DOWN);
+    }
+    Between(a, b) => {
+      return f.path(a, b);
+    }
+    From(name, hops, limit) => {
+      try f.gather(inout g, forms_asked(name), 0);
+      try f.follow(inout g, [name], DOWN);
+      try f.within(inout g, [name]);
+      for hop in 1 .. hops {
+        let c = compile_program(g.program);
+        var run = Run.part(g.program, c);
+        let reached = run.reached(g.program, c, name, hop, limit);
+        run.answered();
+        match (reached) {
+          Ok(r) => {
+            let more = g.program.names_at(r.names);
+            try f.gather(inout g, more, 0);
+          }
+          Err(_) => {}
+        }
+      }
+    }
+    Against(limit) => {
+      return f.one_by_one(q, limit);
+    }
+    Drawing(name, _) => {
+      if (name == "") {
+        g.program = try f.program(f.count() - 1);
+        g.looked = 1;
+        g.left = f.count() - 1;
+      } else {
+        try f.named(inout g, [name], UP);
+        try f.follow(inout g, [name], DOWN);
+      }
+    }
+  }
+  let out = try g.program.answer(compile_program(g.program), q);
+  return Ok(out + g.far());
+}
+
+// How far a question looked, when not in all of the branch's files.
+def Gathered.far(g: Gathered) -> String {
+  return match (g.left > 0) {
+    true => "(looked in " + str(g.looked) + " files of the branch that may say more, not in " + str(g.left) + ": their texts say " + str(g.program.held()) + " facts)\n",
+    false => "",
+  };
+}
+
+// What a name may be written as in a program that holds it: itself, or the word for one of what it says many of.
+def forms_asked(name: String) -> List<String> {
+  return concat([trim(name)], ones_of(trim(name)));
+}
+
+def is_figure(s: String) -> Bool {
+  let ends = split(s, "..");
+  return len(ends) <= 2 && is_some(parse_float(trim(ends[0]))) && is_some(parse_float(trim(ends[len(ends) - 1])));
+}
+
+// The texts that name some names; then those of what a text says is short for one, or it for; and then, as they say what would follow if
+// a word meant the same in two texts, those that go on from the names they lie in (UP), or that name what lies in them (DOWN), as what
+// is said of that is said of some of them.
+def Files.named(f: Files, inout g: Gathered, names: List<String>, way: Int) -> Result<Unit, String> with io {
+  for name in names {
+    try f.gather(inout g, forms_asked(name), 0);
+  }
+  for turn in 0 .. 2 {
+    let c = compile_program(g.program);
+    var ids: List<Int> = [];
+    for name in names {
+      ids = concat(ids, c.asked(g.program, name));
+    }
+    let more = match (turn) { 0 => g.program.names_at(ids), _ => c.beyond(g.program, ids, way == UP), };
+    try f.gather(inout g, more, match (turn == 1 && way == UP) { true => UP, false => 0, });
+  }
+  try f.follow(inout g, names, way);
+  if (way == DOWN) {
+    try f.within(inout g, names);
+  }
+  return Ok();
+}
+
+// The texts that name what lies in some names, as a text says it.
+def Files.within(f: Files, inout g: Gathered, names: List<String>) -> Result<Unit, String> with io {
+  let c = compile_program(g.program);
+  var ids: List<Int> = [];
+  for name in names {
+    ids = concat(ids, c.asked(g.program, name));
+  }
+  let its = c.beyond(g.program, ids, false);
+  try f.gather(inout g, its, 0);
+  return Ok();
+}
+
+// A text cut in two says step by step, in one part or another, what a name lies in or what lies in it: the parts that go on from what
+// was gathered, until none does. A text that is whole was gathered whole.
+def Files.follow(f: Files, inout g: Gathered, names: List<String>, way: Int) -> Result<Unit, String> with io {
+  while (len(g.program.cuts) > 0) {
+    let c = compile_program(g.program);
+    var ids: List<Int> = [];
+    for name in names {
+      ids = concat(ids, c.asked(g.program, name));
+    }
+    let more = c.beyond_cuts(g.program, ids, way == UP);
+    let went = try f.gather(inout g, more, way);
+    if (went == 0) {
+      return Ok();
+    }
+  }
+  return Ok();
+}
+
+// The fewest facts between two names. The texts of the two hold every way of two facts; each further step gathers the texts of the
+// names reached last from the side that reached fewer, and with them the ways of one fact more. The first way no longer than that is
+// the shortest.
+def Files.path(f: Files, a: String, b: String) -> Result<String, String> with io, actor_io, approx_route {
+  var g = Gathered.none();
+  try f.gather(inout g, concat(forms_asked(a), forms_asked(b)), 0);
+  // the names reached from each side, and those reached last: by name, as gathering more numbers a program's names anew
+  var seen: List<Map<Named, Bool>> = [map(), map()];
+  var last: List<List<String>> = [[a], [b]];
+  var steps = 2;
+  while (true) {
+    let p = g.program;
+    let c = compile_program(p);
+    let out = p.answer(c, Between(a, b));
+    match (out) {
+      Ok(way) => {
+        if (len(split(way, "\n")) - 1 <= steps || g.left > 0) {
+          return Ok(way + g.far());
+        }
+      }
+      Err(e) => {
+        if (g.left > 0) {
+          return Err(e + " in the texts looked at: " + g.far());
+        }
+      }
+    }
+    // the names a fact joins to those reached last, on the side that reached fewer
+    var next: List<List<Int>> = [];
+    for i in 0 .. 2 {
+      var ids: Map<Int, Bool> = map();
+      for name in last[i] {
+        for id in match (steps == 2) { true => c.asked(p, name), false => p.called(name), } {
+          ids[id] = true;
+        }
+      }
+      for id in keys(ids) {
+        seen[i][p.names[id]] = true;
+      }
+      let had = seen[i];
+      next.append(keep(p.beside(ids), fn(n: Int) => !has(had, p.names[n])));
+    }
+    let i = match (len(next[0]) <= len(next[1])) { true => 0, false => 1, };
+    if (len(next[i]) == 0) {
+      return out;
+    }
+    last[i] = p.names_at(next[i]);
+    try f.gather(inout g, last[i], 0);
+    steps += 1;
+  }
+  return Err("");   // not reached
+}
+
+// A question that names nothing, asked of one file after another until there are as many lines as it may give.
+def Files.one_by_one(f: Files, q: Question, limit: Int) -> Result<String, String> with io, actor_io, approx_route {
+  var out = "";
+  for i in 0 .. f.count() {
+    let p = try f.program(i);
+    let c = compile_program(p);
+    match (p.answer(c, q)) {
+      Ok(said) => {
+        if (said != NOTHING_SAYS) {
+          out += said;
+        }
+      }
+      Err(_) => {}
+    }
+    if (len(split(out, "\n")) > limit && i + 1 < f.count()) {
+      return Ok(out + "(looked in " + str(i + 1) + " of the branch's " + str(f.count()) + " files, each by itself)\n");
+    }
+  }
+  return Ok(match (out == "") { true => NOTHING_SAYS, false => out, });
+}

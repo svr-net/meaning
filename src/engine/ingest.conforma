@@ -2,10 +2,10 @@
 // one works on, so that each goes on while the others do (feeding.conforma, meaning.js): a source comes 64 KiB at a time and its
 // text is cut into parts of at most `max_segment` bytes, each ending where a line or a sentence ends when there is one (Reading);
 // parts are read by the grammar's reader `batch` at a time, on every thread of the machine (facts_of); and their facts are added
-// to the program in the order of the text (Adding). Every fact read is kept, but memory stays bounded however much text comes: past twice
-// `track_max` facts the program keeps the first `track_max` in its order (Program.bound): that bound is the only reason a
-// fact is let go, as no limit is put on the file. Nothing of the text is kept: a part is let go once read. The source is
-// known by the SHA-1 of its text, worked out as it streams by.
+// to the program in the order of the text (Adding). Every fact read is kept, and memory stays bounded however much text comes: a
+// program that holds `section` facts is cut where the next text starts, and kept as a section, a file of its own that is never
+// written again (Full, sections.conforma); the program starts anew. Nothing of the text is kept: a part is let go once read. The
+// source is known by the SHA-1 of its text, worked out as it streams by.
 //
 // A datasets-server answer (`rows`: FineWeb-Edu's /rows or /filter) is read the same way; its source's text is the texts
 // of its rows, each after a blank line but the first.
@@ -22,12 +22,15 @@ struct Options {
   rows: Bool,
   max_segment: Int,   // the bytes of a part, at most
   batch: Int,         // the parts read together
-  track_max: Int,     // the most facts held in memory: past twice as many, the first this many are kept
+  section: Int,       // the facts a section holds: the program is cut at the next text's start, and at twice as many within a text
   grammar: Bytes,     // the SHA-256 of the grammar reading (Source.grammar): none when it is not one the store keeps
 }
 
+// The facts a section holds: as many as a question holds in the space whole (held.conforma).
+const SECTION = 1 << 19;
+
 def Options.standard() -> Options {
-  return Options(rows: false, max_segment: 65536, batch: 64, track_max: 16777216, grammar: []);
+  return Options(rows: false, max_segment: 65536, batch: 64, section: SECTION, grammar: []);
 }
 
 // A source's text cut into parts as it comes, not read yet: it holds no facts, so it stays small between pieces.
@@ -60,6 +63,15 @@ struct Places {
 struct Adding {
   source: Int,            // the number its facts are placed in: the program's next source
   shorts: Shorts,         // what the short forms of the text stand for
+  from: Int,              // where in the source's text what the program holds of it begins: the rest is in sections
+  last: Int,              // where the last fact added was read (-1: none was)
+}
+
+// What a section is made of: a program as it was where it was cut. `open`: its last source is not read to its end, so that which it
+// is, is not known yet; another stands in for it (stand_in).
+struct Full {
+  program: Program,
+  open: Bool,
 }
 
 // What the short forms of the text being read stand for, as far as it has said.
@@ -169,7 +181,7 @@ def Reading.start() -> Reading {
 
 // Adding to source number `source` of a program: its number of sources so far.
 def Adding.start(source: Int) -> Adding {
-  return Adding(source, Shorts([], map()));
+  return Adding(source, Shorts([], map()), 0, -1);
 }
 
 // Whether a sentence ends for certain with the space at `k` of a text: a full stop is before it, and a word of five small letters or
@@ -286,27 +298,86 @@ def Adding.pieces(inout a: Adding, places: Places, facts: List<Bytes>) -> Result
   return Ok(out);
 }
 
-// A part's facts added to the program, in source `source`; past twice the facts memory holds (`track_max`) the program
-// keeps the first of them in its order (Program.bound), checked after every part, so that what is kept does not depend on
-// how the parts were grouped for reading.
-def Program.add_piece(inout p: Program, piece: Piece, source: Int, o: Options) {
-  for start in piece.starts {
-    p.text_starts(source, start);
+// What stands in a file for a source that is not read to its end: a SHA-1 of zeros, and the bytes of its text the file is about.
+def stand_in(held: Int) -> Source {
+  var zeros: Bytes = [];
+  for i in 0 .. 20 {
+    zeros.append(0);
   }
-  for f in piece.facts {
-    p.add(f, source, piece.base);
-  }
-  p.parts += 1;
-  p.bound(o.track_max);
+  return Source(zeros, held, []);
 }
 
-// The facts of the source's next batch added to the program.
-def Adding.add(inout a: Adding, inout p: Program, places: Places, facts: List<Bytes>, o: Options) -> Result<Unit, String> {
+// A part's facts added to the program, and the sections that fill up on the way: a program that holds as many facts as a section is
+// cut before the first fact of the next text, so that a section holds whole texts, and all that follows from what each says; one
+// that holds twice as many, within a text, is cut before the next sentence. It is asked fact by fact, so that where the cuts are does
+// not depend on how the parts were grouped for reading.
+def Adding.add_piece(inout a: Adding, inout p: Program, piece: Piece, o: Options) -> List<Full> {
+  var out: List<Full> = [];
+  for start in piece.starts {
+    p.text_starts(a.source, start);
+  }
+  // in the order of the text: a sentence may be told of after the next, and a section ends where a text does
+  var facts = piece.facts;
+  sort_by(inout facts, fn(x: Read, y: Read) => x.at < y.at);
+  for f in facts {
+    let at = piece.base + int(f.at);
+    if (p.held() >= o.section && at > a.last) {
+      let start = p.text_from(a.source, at);
+      if (start > a.last) {
+        let full = a.cut(inout p, start);
+        out.append(full);
+      } else if (p.held() >= 2 * o.section) {
+        let full = a.cut(inout p, at);
+        out.append(full);
+      }
+    }
+    p.add(f, a.source, piece.base);
+    a.last = at;
+  }
+  p.parts += 1;
+  return out;
+}
+
+// The program cut where `at` lies in the source being read: what it holds becomes a section, and it starts anew with that source.
+def Adding.cut(inout a: Adding, inout p: Program, at: Int) -> Full {
+  p.text_starts(a.source, 0);
+  let starts = p.starts[a.source];
+  var full = p;
+  p = Program.empty();
+  p.grain = full.grain;
+  full.starts[a.source] = keep(starts, fn(x: Int) => x < at);
+  if (at > a.from && !contains(starts, at)) {
+    full.cut_at(a.source, [at]);
+    p.cut_at(0, [at]);
+  }
+  let open = at > a.from;
+  if (open) {
+    full.sources.append(stand_in(at - a.from));
+    full.text_bytes += at - a.from;
+  } else {
+    full.starts = slice(full.starts, 0, a.source);
+  }
+  a.source = 0;
+  a.from = at;
+  for x in starts {
+    if (x >= at) {
+      p.text_starts(0, x);
+    }
+  }
+  return Full(full, open);
+}
+
+// The facts of the source's next batch added to the program, and the sections that filled up.
+def Adding.add(inout a: Adding, inout p: Program, places: Places, facts: List<Bytes>, o: Options) -> Result<List<Full>, String> {
+  var out: List<Full> = [];
   let pieces = try a.pieces(places, facts);
   for piece in pieces {
-    p.add_piece(piece, a.source, o);
+    let more = a.add_piece(inout p, piece, o);
+    for full in more {
+      out.append(full);
+    }
   }
-  return Ok();
+  return Ok(out);
 }
 
 // Bytes of the source's text.
@@ -363,34 +434,40 @@ def Reading.end(inout r: Reading, o: Options) -> Result<Source, String> {
   return Ok(Source(sha1, r.sha.taken, o.grammar));
 }
 
-// A source given whole read into a program, `piece` bytes of it at a time, one step after another (a test's; the executable and
-// the page let the steps go on beside each other: feeding.conforma, meaning.js).
-def read_pieces(inout p: Program, g: Grammared, source: Bytes, piece: Int, o: Options) -> Result<Source, String> {
+// A source given whole read, `piece` bytes of it at a time, one step after another (a test's; the executable and the page let the
+// steps go on beside each other: feeding.conforma, meaning.js): the sections that fill up go to `full`, the rest stays in the program.
+def read_pieces(inout p: Program, inout full: List<Full>, g: Grammared, source: Bytes, piece: Int, o: Options) -> Result<Source, String> {
   var reader = g;
   var r = Reading.start();
   var a = Adding.start(len(p.sources));
   var at = 0;
-  while (at < len(source)) {
+  while (true) {
     let to = min(len(source), at + piece);
     try r.feed(slice(source, at, to), false, o);
     at = to;
-    if (len(r.parts) >= o.batch) {
+    let ends = at == len(source);
+    var src = stand_in(0);
+    if (ends) {
+      src = try r.end(o);
+    }
+    if (ends || len(r.parts) >= o.batch) {
       let b = r.batch();
       let facts = try facts_of(inout reader, b.parts);
-      try a.add(inout p, b.places, facts, o);
+      let more = try a.add(inout p, b.places, facts, o);
+      full = concat(full, more);
+    }
+    if (ends) {
+      p.place_source(a.source, src, a.from);
+      return Ok(src);
     }
   }
-  let src = try r.end(o);
-  let b = r.batch();
-  let facts = try facts_of(inout reader, b.parts);
-  try a.add(inout p, b.places, facts, o);
-  p.place_source(a.source, src);
-  return Ok(src);
+  return Err("");   // not reached
 }
 
 // A whole source in one string (a test): what it gives, as a program of its own.
 def read_text(g: Grammared, source: String, o: Options) -> Result<Program, String> {
   var p = Program.empty();
-  let _ = try read_pieces(inout p, g, bytes(source), 1 << 30, o);
+  var full: List<Full> = [];
+  let _ = try read_pieces(inout p, inout full, g, bytes(source), 1 << 30, o);
   return Ok(p);
 }

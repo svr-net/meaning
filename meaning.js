@@ -14,17 +14,18 @@
 // once, not once a visit.
 //   put(branch, source, { rows, progress }) streams a source in (a string, Uint8Array, Blob, ReadableStream or (async)
 //     iterable of pieces), 64 KiB at a time: the engine keeps what it read between pieces, never the text, and a piece
-//     takes as long however much came before it. Questions are answered meanwhile, from the branch as it was. With rows, the source is JSON whose "text" values are the text (a
-//     datasets-server answer, or JSON lines). progress(bytes) says how much of it has been read. fold (a test's): the bytes of
-//     facts the engine logs before it brings its program up to date (0: its own). Gives the line the engine wrote.
+//     takes as long however much came before it. Questions are answered meanwhile, from the branch as it was. With rows, the
+//     source is JSON whose "text" values are the text (a datasets-server answer, or JSON lines). progress(bytes) says how much of it
+//     has been read. A test's: section, the facts a section holds, and fold, the bytes of facts the engine logs before it brings its
+//     program up to date (0: its own). Gives the line the engine wrote.
 //   info, verify, sources, facts, entities, findings, ask, path, impact: the engine's answers, as text (each a Promise).
 //   find(branch, subject, kind, object): the facts that say it, '?' or '' for any of the three; object may be a figure, a
 //     year, or a stretch of either ('1800..1900').
 //   space(branch, name, most): the space a question about name runs in (every name, when name is ''), as lines.
 //   branches(), merge(branch, other), deleteBranch(branch), exportProgram(branch) -> bytes, importProgram(branch, bytes).
-//   persist 'idb' (the default in a browser) keeps each branch's program file in IndexedDB after every write, and hands a
-//   file back to the engine when its branch is first used after a reload, and keeps the grammar that read their sources and its words;
-//   null keeps them in memory only.
+//   persist 'idb' (the default in a browser) keeps the files of each branch in IndexedDB after every write, a section once and never
+//   again, and hands them back to the engine when the branch is first used after a reload, and keeps the grammar that read their
+//   sources and its words; null keeps them in memory only.
 //   math names the backend the engine's kernels run on ('cpu', 'shared', 'gpu' or 'qpu'; Conforma's chains fall back to the
 //   levels that are there); version() ends with the level that took them. In a browser with WebGPU, 'gpu' and 'qpu' run them
 //   on the browser's GPU, and the engine's functions give Promises: so every method here gives a Promise, whatever runs.
@@ -105,12 +106,13 @@ async function fileBytes(name, base, suffix, db) {
   return { bytes, keep: async () => { if (want && db) await db.put(want, bytes, 'grammars'); } };
 }
 
-// IndexedDB: the program files, keyed by branch ('programs'), and the grammars and their words, keyed by their SHA-256 ('grammars').
+// IndexedDB: the branches' own files, keyed by branch ('programs'), the files of their sections, keyed by branch/path ('sections'), and
+// the grammars and their words, keyed by their SHA-256 ('grammars').
 function idb() {
   const open = () => new Promise((ok, no) => {
-    const r = indexedDB.open('meaning', 2);
+    const r = indexedDB.open('meaning', 3);
     r.onupgradeneeded = () => {
-      for (const s of ['programs', 'grammars']) if (!r.result.objectStoreNames.contains(s)) r.result.createObjectStore(s);
+      for (const s of ['programs', 'sections', 'grammars']) if (!r.result.objectStoreNames.contains(s)) r.result.createObjectStore(s);
     };
     r.onsuccess = () => ok(r.result);
     r.onerror = () => no(r.error);
@@ -127,9 +129,10 @@ function idb() {
   };
   return {
     keys: () => run('programs', 'readonly', s => s.getAllKeys()),
+    sections: branch => run('sections', 'readonly', s => s.getAllKeys(IDBKeyRange.bound(branch + '/', branch + '0'))),  // '0' is next to '/'
     get: (k, store = 'programs') => run(store, 'readonly', s => s.get(k)),
     put: (k, v, store = 'programs') => run(store, 'readwrite', s => s.put(v, k)),
-    del: k => run('programs', 'readwrite', s => s.delete(k)),
+    del: (k, store = 'programs') => run(store, 'readwrite', s => s.delete(k)),
   };
 }
 
@@ -164,14 +167,27 @@ export async function loadMeaning(opts = {}) {
   const ready = async (...branches) => {
     for (const b of branches) {
       if (saved.has(b) && !handing.has(b)) {
-        handing.set(b, (async () => { const data = await db.get(b); if (data) await m.put_back(b, data); saved.delete(b); })());
+        handing.set(b, (async () => {
+          for (const k of await db.sections(b)) await m.put_back(k.slice(b.length + 1), await db.get(k, 'sections'));
+          const own = await db.get(b);
+          if (own) await m.put_back(b + '.meaning', own);
+          saved.delete(b);
+        })());
       }
       if (handing.has(b)) await handing.get(b);
     }
   };
   const on = fn => async (branch, ...rest) => { await ready(branch); return fn(branch, ...rest); };
   const asked = fn => on(async (...of) => { await words(); return fn(...of); });  // what the forms of words are needed for
-  const keep = async branch => { if (db) await db.put(branch, await m.export_program(branch)); };
+  // The files of a branch kept: the sections not kept yet, then its own file, which names them; then those it names no more go.
+  const keep = async branch => {
+    if (!db) return;
+    const files = (await m.stored_files(branch)).split('\n').filter(Boolean), own = files.pop();
+    const had = new Set(await db.sections(branch));
+    for (const f of files) if (!had.delete(branch + '/' + f)) await db.put(branch + '/' + f, await m.stored_file(f), 'sections');
+    await db.put(branch, await m.stored_file(own));
+    for (const k of had) await db.del(k, 'sections');
+  };
   // The engines that read parts of a text, each with the grammar: the one engine itself, or one more started, up to `most`, when
   // a part comes and the others are at work.
   const readers = [], most = own ? 1 : Math.max(1, Math.min(READERS, (navigator.hardwareConcurrency || 2) - 1));
@@ -207,10 +223,10 @@ export async function loadMeaning(opts = {}) {
   return {
     gpu: !!gpu,  // the kernels run on the browser's GPU (WebGPU)
     version: async () => m.version(),
-    put: (branch, source, { rows = false, progress = null, fold = 0 } = {}) => inOrder(async () => {
+    put: (branch, source, { rows = false, progress = null, section = 0, fold = 0 } = {}) => inOrder(async () => {
       await ready(branch);
       await grammar();
-      await m.reading_start(branch, rows, fold);
+      await m.reading_start(branch, rows, section, fold);
       let fed = 0;
       const reading = [];  // the parts being read, in the order of the text, each with the bytes up to its end
       const add = async () => { const [facts, to] = reading.shift(); await m.reading_add(await facts); if (progress) progress(to); };
@@ -249,7 +265,7 @@ export async function loadMeaning(opts = {}) {
       if (handing.has(branch)) await handing.get(branch);
       saved.delete(branch);
       await m.delete_branch(branch);
-      if (db) await db.del(branch);
+      if (db) { await db.del(branch); for (const k of await db.sections(branch)) await db.del(k, 'sections'); }
     }),
     exportProgram: on(branch => m.export_program(branch)),
     importProgram: (branch, data) => inOrder(async () => {

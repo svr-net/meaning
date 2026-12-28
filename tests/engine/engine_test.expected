@@ -173,7 +173,6 @@ ok texts: the file holds each place, and where the texts that say a fact start
 ok texts: a file read and written again is the same
 ok texts: a merge keeps each text's place, once
 ok texts: a source read again adds no place
-ok texts: the memory bound counts the places
 ok uses: a name is told apart in the texts that say what it is
 ok uses: each lies in what its text says it is
 ok uses: what follows is what one text says
@@ -195,12 +194,77 @@ ok a program read from a coarse file is written as coarse
 ok where a fact was read, in a coarse file: its window
 ok a program merged with a coarser one takes its grain
 ok bytes per fact
-ok memory holds track_max facts, and nothing else lets a fact go
-ok memory holds at most twice track_max facts
-ok the facts kept first are those that add no name, whatever their kind
-ok the order kept does not depend on the order read
-ok what is kept does not depend on how parts are read together
 ok a source read again into its program is one source
+ok sections: a program holds as many facts as the space holds whole
+ok sections: a long text is cut once it says twice as many facts as a section holds
+ok sections: together they say what the text says
+ok sections: texts are cut where one starts, once they say as many facts as a section holds
+ok sections: a text of its own is in one of them alone
+ok sections: where they are cut does not depend on how parts are read together
+read engine_test_sections/towns: 45235 bytes, 1 parts, 1980 facts read, 920 new, sha1 b794e2095c1eea279fa73591e68edbac3e2a5152
+read engine_test_sections/world: 309 bytes, 1 parts, 13 facts read, 13 new, sha1 87377016c0c75267d2d82d5d2d59c9f45f6fc561
+read engine_test_sections/towns: 45235 bytes, 1 parts, 1980 facts read, 1510 new, sha1 b794e2095c1eea279fa73591e68edbac3e2a5152
+read engine_test_sections/world: 309 bytes, 1 parts, 13 facts read, 13 new, sha1 87377016c0c75267d2d82d5d2d59c9f45f6fc561
+ok sections: a branch names its sections, sixteen of them by an index
+ok sections: what it holds is counted in all of them
+ok sections: an index says of each section what a branch says of it
+ok sections: answered as one file answers: About(Town5, 50)
+ok sections: answered as one file answers: About(Region3, 50)
+ok sections: answered as one file answers: About(kind3, 50)
+ok sections: answered as one file answers: About(Farmer4, 50)
+ok sections: answered as one file answers: About(Marie Curie, 50)
+ok sections: answered as one file answers: About(mammal, 50)
+ok sections: answered as one file answers: About(Mercury, 500)
+ok sections: answered as one file answers: Saying(?, located in, Region3, 100)
+ok sections: answered as one file answers: Saying(Farmer4, founded, ?, 100)
+ok sections: answered as one file answers: Saying(kind7, is, ?, 50)
+ok sections: answered as one file answers: Saying(?, is, mammal, 50)
+ok sections: answered as one file answers: Saying(Marie Curie, ?, ?, 50)
+ok sections: answered as one file answers: Between(Town1, Farmer1)
+ok sections: answered as one file answers: Between(Marie Curie, Warsaw)
+ok sections: answered as one file answers: Between(poodle, mammal)
+ok sections: answered as one file answers: From(Region3, 2, 400)
+ok sections: answered as one file answers: From(France, 2, 50)
+ok sections: answered as one file answers: From(mammal, 3, 50)
+ok sections: answered as one file answers: Drawing(poodle, 50)
+ok sections: answered as one file answers: Saying(mammal, likes, ?, 50)
+ok sections: answered as one file answers: From(mammal, 1, 50)
+ok sections: what one text says of what another says lies in a name is found
+ok sections: a name no file holds is an error
+ok sections: a question that names nothing is asked file by file
+ok sections: a branch of them is held for questions
+ok sections: names are counted in all files
+ok sections: the grammar of the last source is found where it is
+read engine_test_sections/towns: 45235 bytes, 1 parts, 1980 facts read, 0 new, sha1 b794e2095c1eea279fa73591e68edbac3e2a5152
+read engine_test_sections/world: 309 bytes, 1 parts, 13 facts read, 0 new, sha1 87377016c0c75267d2d82d5d2d59c9f45f6fc561
+ok sections: a source read again adds nothing
+read engine_test_sections/world: 309 bytes, 1 parts, 13 facts read, 13 new, sha1 87377016c0c75267d2d82d5d2d59c9f45f6fc561
+ok sections: a branch takes another's sections as they are
+ok sections: and of its own file what it has not
+ok sections: and answers as it does
+ok sections: a merge of what is there adds nothing
+ok sections: a branch handed on as one file is whole where it comes
+ok sections: such a file cut off is refused
+ok sections: tidy keeps what a branch names
+ok sections: tidy removes what none names
+ok sections: a damaged section is found
+ok sections: a missing section is an error that names it
+ok sections: a damaged index is an error
+read engine_test_long/text: 9165 bytes, 1 parts, 400 facts read, 400 new, sha1 f2cb55d4cf9c2969cd592b99f2b386f47e8b15e5
+read engine_test_long/text: 9165 bytes, 1 parts, 400 facts read, 400 new, sha1 f2cb55d4cf9c2969cd592b99f2b386f47e8b15e5
+ok a cut text: a file says where
+ok a cut text: of the questions it is asked of, a part alone says less
+ok a cut text: answered as one file answers: About(kind200, 50)
+ok a cut text: answered as one file answers: About(kind77, 50)
+ok a cut text: answered as one file answers: About(kind1, 50)
+ok a cut text: answered as one file answers: Drawing(kind200, 50)
+ok a cut text: answered as one file answers: Drawing(kind3, 50)
+ok a cut text: answered as one file answers: Saying(?, causes, damage3, 100)
+ok a cut text: answered as one file answers: Saying(kind3, causes, ?, 100)
+ok a cut text: answered as one file answers: From(kind3, 2, 100)
+ok a cut text: answered as one file answers: From(kind50, 1, 50)
+ok a cut text: answered as one file answers: Between(kind200, kind1)
+ok a cut text: answered as one file answers: Between(kind198, kind130)
 ok merge joins the facts and their kinds
 ok a source merged twice is one source
 ok trees: one, of kinds, stated by what says one thing is another
