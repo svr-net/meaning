@@ -372,7 +372,8 @@ In the page's engine (WebAssembly, one thread, under Node.js, two runs) the firs
 - **Speed:** 104 to 187 KB/s on the 4 processors, the long documents the slowest; 159 KB/s over the 62.3 MB. At that rate 50 GB would take 3.6
   days on such a machine, and 50 TB ten years: a text of that size is read in parts by many machines, and their branches joined by `merge`,
   which takes over the sections as they are. Not run beyond 62.3 MB: not verified. The page's engine (WebAssembly) read 1,000,000 bytes in 20.8 and
-  21.0 s at 224 and 229 MiB on   one thread under Node.js. In a browser it reads on up to 4 threads more, and the page stays usable: over 300 KB its longest pause was 28 ms (9.0.0).
+  21.0 s at 224 and 229 MiB on one thread under Node.js. In a browser it reads on up to 4 threads more, and the page stays usable: over
+  300 KB its longest pause was 28 ms (9.0.0).
 - **Long headings:** a table of contents of 231 words, nearly all capitalized, is one sentence no linkage links whole:
   reading it alone takes 8 s and 605 MiB (measured with 6.2.0).
 
