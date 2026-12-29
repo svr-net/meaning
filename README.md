@@ -12,7 +12,7 @@ the page. It reads text by Conforma's grammar of English, linked by its `std:lin
 (`grammar/`); it learns nothing from text and counts nothing. No word of English is in its code: the words it goes by are lists in
 `grammar/words.txt`, compiled into it as tables when it is built. It has no C++ of its own.
 
-Release 10.2.0, program format 7, built with Conforma 4.4.0. Every release passes the quality gate of `tests/quality` (below),
+Release 10.2.0, program format 7, built with Conforma 4.4.1. Every release passes the quality gate of `tests/quality` (below),
 and carries its report.
 
 ## How it works
