@@ -2,11 +2,13 @@
 // ask Held, which keeps the program file a question names, decoded, for as long as the file stays as it is, and with it the
 // space `Meaning` that the whole program expands into (world.conforma, expand). Every question after the first asks that space,
 // and the space's index alone says which facts it is about: the names, the kinds of link, the figures and the dates are its
-// entries and every fact is an edge of it. Nothing of this is stored in the file. A process that answers one question (each other
-// command of `meaning`) reads the file itself and puts in only what that question needs, as is done here for a program of more
-// than WHOLE facts. Of a branch with sections the files are held by actors of their own, and each question asks them for the texts it is
+// entries and every fact is an edge of it. Nothing of this is stored in the file. The program is put in piece by piece while no question
+// waits, its names first, so that `like`, which asks of no more, is answered as soon as they are in. A process that answers one question
+// (each other command of `meaning`) reads the file itself and puts in only what that question needs, as is done here for a program of
+// more than WHOLE facts. Of a branch with sections the files are held by actors of their own, and each question asks them for the texts it is
 // about (asking.conforma).
 
+import "std:time";
 import "program.conforma";
 import "file.conforma";
 import "store.conforma";
@@ -23,64 +25,57 @@ import "asking.conforma";
 // asked part by part instead, with the same answers.
 const WHOLE = SECTION;
 
-// A program file read and compiled (compiled.conforma) once for the questions that follow it: again only when it is no longer
-// the file held (its digest differs), and its findings worked out once, when they are first asked for.
+// A program file read once for the questions that follow it: again only when it is no longer the file held (its digest differs); and its
+// findings worked out once, when they are first asked for.
 struct Kept {
   path: String,
   files: Files,        // of a branch with sections: its own file as it is, and what follows of no program
   digest: Bytes,       // the digest the file held was written with; empty when nothing is held
+  info: String,        // of a branch without sections: what `meaning info` says of it, and what it holds
   program: Program,
-  compiled: Compiled,
   found: Option<List<String>>,
 }
 
 def Kept.none() -> Kept {
-  return Kept("", Files("", [], [], []), [], Program.empty(), compile_program(Program.empty()), None);
+  return Kept("", Files("", [], [], []), [], "", Program.empty(), None);
 }
 
-// The program file at `path` read and compiled, unless it is the one held, which was at `held` with the digest `digest`. The store it
-// is a branch of is the directory it is in.
-def newer(path: String, held: String, digest: Bytes) -> Result<Option<Kept>, String> with io {
-  if (path == held && len(digest) > 0) {
-    match (digest_in(path)) {
-      Ok(its) => {
-        if (its == digest) {
-          return Ok(None);
-        }
-      }
-      Err(e) => {}   // told below, by reading the file
-    }
-  }
-  let data = try program_bytes(path);
+// The program file `data` of `path` held in place of what was: checked and decoded, unless it is of a branch with sections. The store it is
+// a branch of is the directory it is in.
+def take(path: String, data: Bytes, inout kept: Kept, inout compiled: Compiled, inout run: Run) -> Result<Unit, String> with actor_io {
   let files = try files_in(directory_of(path), data, path);
+  var its = Kept.none();
+  its.path = path;
   if (len(files.sections) > 0) {
-    return Ok(Some(Kept(path, files, files.digest, Program.empty(), compile_program(Program.empty()), None)));
+    its.digest = files.digest;
+    its.files = files;
+  } else {
+    let l = try decode_at(data, path);
+    its.digest = l.digest;
+    its.info = info_text(l, len(data), []);
+    its.program = l.program;
   }
-  let l = try decode_at(data, path);
-  let c = compile_program(l.program);
-  return Ok(Some(Kept(path, Files("", [], [], []), l.digest, l.program, c, None)));
-}
-
-// The program file at `path` held, and the whole of it in the space, unless it is already.
-def ready(path: String, inout kept: Kept, inout run: Run) -> Result<Unit, String> with io, actor_io {
-  match (try newer(path, kept.path, kept.digest)) {
-    Some(k) => {
-      let_go(inout run);
-      kept = k;
-      if (len(kept.files.sections) == 0) {
-        run = run_of(kept.program, kept.compiled, WHOLE);
-        let _ = link_for(Meaning, 0ms);   // no question waits for the links between near neighbours (Hold)
-      }
-    }
-    None => {}
-  }
+  let_go(inout run);
+  kept = its;
+  compiled = compile_names(kept.program);
+  run = match (len(files.sections) == 0 && len(kept.program.facts) <= WHOLE) {
+    true => Run.none(compiled.schema, compiled.nodes, None),
+    false => Run.part(kept.program, compiled),
+  };
   return Ok();
 }
 
-// What the questions of a held program are asked of: the whole of it in the space, or, of one with more than `most` facts, a part
-// for each.
-def run_of(p: Program, c: Compiled, most: Int) -> Run with actor_io {
-  return match (len(p.facts) <= most) { true => expand(p, c), false => Run.part(p, c), };
+// Whether the program file at `path` is the one held, as it is now.
+def Kept.is(k: Kept, path: String) -> Bool with io {
+  return path == k.path && len(k.digest) > 0 && match (digest_in(path)) { Ok(its) => its == k.digest, Err(_) => false, };
+}
+
+// The program file at `path` held, unless it is already.
+def ready(path: String, inout kept: Kept, inout compiled: Compiled, inout run: Run) -> Result<Unit, String> with io, actor_io {
+  if (kept.is(path)) {
+    return Ok();
+  }
+  return take(path, try program_bytes(path), inout kept, inout compiled, inout run);
 }
 
 // The space emptied, and what the run held of it let go.
@@ -89,40 +84,77 @@ def let_go(inout run: Run) with actor_io {
   run = Run.none(Schema.of(Program.empty()), Nodes.of(Program.empty()), None);
 }
 
+// A piece more of what is held put in the space: its names, or, once those are in and unless `names` alone are asked for, what its
+// kinds of link say, and its facts. Whether there was any left.
+def more(kept: Kept, inout compiled: Compiled, inout run: Run, names: Bool) -> Bool with actor_io {
+  if (run.whole()) {
+    let placed = run.more_names(kept.program, compiled);
+    if (placed || names) {
+      return placed;
+    }
+  }
+  let read = compiled.more(kept.program);
+  if (read || !run.whole()) {
+    return read;
+  }
+  return run.more_facts(kept.program, compiled);
+}
+
 actor Held [pinned: true] {
   state kept: Kept = Kept.none();
+  state compiled: Compiled = compile_names(Program.empty());   // what questions need of the program
   state run: Run = Run.none(Schema.of(Program.empty()), Nodes.of(Program.empty()), None);
 
-  // The program at `path` held before a question asks for it, so that the first has not to wait, and more of the links between near
-  // neighbours made, for about so long: whether all are. Until then `like` compares a name with every entry of the space.
-  on Hold(path: String, linking: Duration) -> Result<Bool, String> with io, actor_io {
-    try ready(path, inout kept, inout run);
-    return Ok(link_for(Meaning, linking));
+  // The program at `path` held before a question asks for it, and put in the space for about so long, and then the links between near
+  // neighbours made: whether nothing is left to do. Until all of these are there, `like` compares a name with every entry of the space.
+  on Hold(path: String, time: Duration) -> Result<Bool, String> with io, actor_io {
+    let start = clock_ns();
+    try ready(path, inout kept, inout compiled, inout run);
+    while (more(kept, inout compiled, inout run, false)) {
+      if (elapsed(start) >= time) {
+        return Ok(false);
+      }
+    }
+    return Ok(link_for(Meaning, time));
+  }
+
+  // The bytes of the program file that is to be at `path` checked and held.
+  on Take(path: String, data: Bytes) -> Result<Unit, String> with actor_io {
+    return take(path, data, inout kept, inout compiled, inout run);
+  }
+
+  // What `meaning info` says of the program at `path`, if that is held ("" for any other, and for a branch with sections).
+  on Told(path: String) -> String with io {
+    return match (kept.is(path)) { true => kept.info, false => "", };
   }
 
   on Answer(path: String, q: Question) -> Result<String, String> with io, actor_io, approx_route {
-    try ready(path, inout kept, inout run);
+    try ready(path, inout kept, inout compiled, inout run);
     if (len(kept.files.sections) > 0) {
       return kept.files.answer(q);
     }
+    while (more(kept, inout compiled, inout run, match (q) { Like(_, _) => true, _ => false, })) {
+    }
+    let _ = link_for(Meaning, 0ms);   // no question waits for the links between near neighbours (Hold)
     match (q) {
       Against(limit) => {
         if (is_none(kept.found)) {
-          let found = run.findings(kept.program, kept.compiled);
+          let found = run.findings(kept.program, compiled);
           run.answered();
           kept.found = Some(found);
         }
-        return Ok(findings_text(kept.program, kept.compiled, unwrap_or(kept.found, []), limit));
+        return Ok(findings_text(kept.program, compiled, unwrap_or(kept.found, []), limit));
       }
       _ => {}
     }
-    return run.answer(kept.program, kept.compiled, q);
+    return run.answer(kept.program, compiled, q);
   }
 
   // What is held let go, the space with it.
   on Forget() -> Bool with actor_io {
     let_go(inout run);
     kept = Kept.none();
+    compiled = compile_names(Program.empty());
     return true;
   }
 }

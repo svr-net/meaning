@@ -329,7 +329,11 @@ def files_of(branch: String) -> Result<Files, String> with io {
   return files_at(store_of(branch).path());
 }
 
-def info_of(branch: String) -> Result<String, String> with io {
+def info_of(branch: String) -> Result<String, String> with io, actor_io {
+  let held = await Held("main") ? Told(branch_path(REPO, branch));
+  if (held != "") {
+    return Ok(held);
+  }
   let f = try files_of(branch);
   return Ok(info_text(try decode(f.own), len(f.own), []));
 }
@@ -355,7 +359,7 @@ def told_facts(branch: String, most: Int) -> Result<String, String> with io {
   return Ok(text(try said()));
 }
 
-export def info(branch: String) -> String with io {
+export def info(branch: String) -> String with io, actor_io {
   return ok_or_fail(info_of(branch));
 }
 
@@ -464,12 +468,12 @@ def exported(branch: String) -> Result<Bytes, String> with io {
 }
 
 // Such a file put back as a branch's, as it was (a file imported). Checked whole first.
-export def restore(branch: String, data: Bytes) -> Bool with io {
+export def restore(branch: String, data: Bytes) -> Bool with io, actor_io {
   done(imported(store_of(branch), data));
   return true;
 }
 
-def imported(s: Store, data: Bytes) -> Result<Unit, String> with io {
+def imported(s: Store, data: Bytes) -> Result<Unit, String> with io, actor_io {
   try make_dir("/work");
   try make_dir(REPO);
   try write_file(SAID, data);
@@ -477,10 +481,13 @@ def imported(s: Store, data: Bytes) -> Result<Unit, String> with io {
   let own = try unbundled(from, REPO);
   try close(from);
   try remove_file(SAID);
+  try await Held("main") ? Take(s.path(), own);
   let its = try files_in(REPO, own, s.branch);
-  let to = try create(SAID);
-  let read_by = try its.verify(to);
-  try close(to);
-  try remove_file(SAID);
+  if (len(its.sections) > 0) {
+    let to = try create(SAID);
+    let read_by = try its.verify(to);
+    try close(to);
+    try remove_file(SAID);
+  }
   return write_file(s.path(), own);
 }

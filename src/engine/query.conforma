@@ -343,6 +343,26 @@ def Run.naming(r: Run, p: Program, n: Int) -> List<Said> with actor_io {
   return r.said(p, r.edges_naming(n));
 }
 
+// The facts that name `n`, in the same order: as its edges say them or, while the facts are still being put in, as the program does.
+def Run.facts_naming(r: Run, p: Program, n: Int) -> List<Gate> with actor_io {
+  var all: List<Said> = [];
+  match (r.picks) {
+    Some(k) => {
+      for i in k.naming([n]) {
+        let g = p.fact(i);
+        if (g.o != Ent(g.s)) {
+          all.append(Said(g, p.facts[g], [], "", i));
+        }
+      }
+      sort_by(inout all, said_less);
+    }
+    None => {
+      all = r.naming(p, n);
+    }
+  }
+  return collect(all, fn(s: Said) => s.fact);
+}
+
 // The edges of a name, as every text uses it.
 def Run.edges_naming(r: Run, name: Int) -> List<List<String>> with actor_io {
   var out: List<List<String>> = [];
@@ -1214,11 +1234,11 @@ def Run.said_of(r: Run, p: Program, name: Int) -> List<String> with actor_io {
       }
     }
   }
-  for f in r.naming(p, name) {
-    let says = said_str(p.kinds[f.fact.rel].words, f.fact.neg, f.fact.hedged);
-    match (f.fact.o) {
+  for f in r.facts_naming(p, name) {
+    let says = said_str(p.kinds[f.rel].words, f.neg, f.hedged);
+    match (f.o) {
       Ent(o) => {
-        out[match (f.fact.s == name) { true => says + " " + p.names[o].name, false => p.names[f.fact.s].name + " " + says, }] = true;
+        out[match (f.s == name) { true => says + " " + p.names[o].name, false => p.names[f.s].name + " " + says, }] = true;
       }
       _ => {}
     }
@@ -1243,10 +1263,28 @@ struct Near {
   both: List<String>,
 }
 
+// The `most` names of a grade nearest an entry, whatever else of the space lies between them.
+def Run.names_near(r: Run, grade: Int, entry: String, most: Int) -> List<Hit<Meaning>> with actor_io, approx_route {
+  let at = lookup(Meaning, entry);
+  var asked = most;
+  while (true) {
+    let all = nearest_grade(Meaning, grade, at, asked);
+    let names = keep(all, fn(h: Hit<Meaning>) => r.name_at(h.name) >= 0);
+    if (len(names) >= most || len(all) < asked) {
+      return slice(names, 0, min(most, len(names)));
+    }
+    asked *= 2;
+  }
+  return [];   // not reached
+}
+
 def Run.like(inout run: Run, p: Program, c: Compiled, name: String, limit: Int) -> Result<String, String> with actor_io, approx_route {
   let ids = c.asked(p, name);
   if (len(ids) == 0) {
     return Err("no name " + name + " in the program");
+  }
+  if (run.whole() && run.facts_in < len(p.facts) && is_none(run.picks)) {
+    run.picks = Some(Picks.of(p));   // until the facts are in the space too (facts_naming)
   }
   var out = "";
   for id in ids {
@@ -1254,9 +1292,9 @@ def Run.like(inout run: Run, p: Program, c: Compiled, name: String, limit: Int) 
     var at: Map<Int, Float> = map();       // the names near it, and how near
     for e in run.entries_of(id) {
       for grade in POINTS_AND_SPHERES {
-        for h in nearest_grade(Meaning, grade, lookup(Meaning, e), 4 * limit) {
+        for h in run.names_near(grade, e, 4 * limit) {
           let n = run.name_at(h.name);
-          if (n >= 0 && n != id && (!has(at, n) || h.dist < at[n])) {
+          if (n != id && (!has(at, n) || h.dist < at[n])) {
             at[n] = h.dist;
           }
         }

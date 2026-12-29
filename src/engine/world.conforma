@@ -65,7 +65,7 @@ const EDGE_BATCH = 65536;               // facts put in the space in one message
 struct Run {
   schema: Schema,
   nodes: Nodes,
-  picks: Option<Picks>,              // of a part: which facts to put in for a question; none when all of the program is in
+  picks: Option<Picks>,              // which facts name what: of a part, to put them in, and of a whole, until all are in
   trees: List<Geometry>,
   names: Map<Int, Bool>,             // of a part: the names, and uses of names, that are in
   wordings: Map<String, Wording>,    // the wordings put in, by their entries, which are the labels of the edges
@@ -76,12 +76,19 @@ struct Run {
   loose: Map<Int, Bool>,             // the nodes that do not lie in the sphere of every one that holds them
   made: Map<Int, Bool>,              // the names put in with the word they are made of
   begun: Bool,                       // whether the fixed part is in
+  part: Bool,                        // whether only what a question needs is put in
+  names_in: Int,                     // of a whole program: how many of its names and uses are in,
+  worded: Int,                       // of how many of its facts the wordings were read,
+  linked: Int,                       // how many of those wordings are in,
+  facts_in: Int,                     // how many of its facts are in,
+  made_in: Int,                      // and how many of the nouns made of other words
 }
 
 // Nothing put in yet.
 def Run.none(schema: Schema, nodes: Nodes, picks: Option<Picks>) -> Run {
   return Run(schema: schema, nodes: nodes, picks: picks, trees: [], names: map(), wordings: map(), doings: map(), stems: map(),
-             by_noun: map(), facts: map(), loose: map(), made: map(), begun: false);
+             by_noun: map(), facts: map(), loose: map(), made: map(), begun: false, part: is_some(picks), names_in: 0,
+             worded: 0, linked: 0, facts_in: 0, made_in: 0);
 }
 
 // What is the same in every program: the worlds of the kinds of link, of the figures and of the dates, and the suffixes. It is worked
@@ -110,11 +117,89 @@ def Run.begin(inout r: Run) with actor_io {
 // The whole program put in the space.
 def expand(p: Program, c: Compiled) -> Run with actor_io {
   var r = Run.none(c.schema, c.nodes, None);
-  r.put_trees(p, c.trees);
-  r.put_names(p, range(0, len(p.names) + len(c.nodes.uses)));
-  r.put(p, c, range(0, len(p.facts)));
-  r.put_made(p, c, keys(c.made));
+  while (r.more_names(p, c)) {
+  }
+  while (r.more_facts(p, c)) {
+  }
   return r;
+}
+
+const FACTS_AT_ONCE = 8192;             // facts put in the space in one piece, and wordings
+const WORDINGS_AT_ONCE = 2048;
+
+// A piece more of the whole program put in the space: the spheres of what lies in what, then the names. Whether there was any left.
+def Run.more_names(inout r: Run, p: Program, c: Compiled) -> Bool with actor_io {
+  if (!r.begun) {
+    r.put_trees(p, c.trees);
+    return true;
+  }
+  let at = r.names_in;
+  let to = min(len(p.names) + len(c.nodes.uses), at + BATCH);
+  r.put_names(p, range(at, to));
+  r.names_in = to;
+  return to > at;
+}
+
+// The same once the names are in and all of `c` is read: the wordings of the facts, the facts with their figures and dates, then the
+// nouns made of other words.
+def Run.more_facts(inout r: Run, p: Program, c: Compiled) -> Bool with actor_io {
+  if (r.worded < len(p.facts)) {
+    let from = r.worded;
+    let to = min(len(p.facts), from + FACTS_AT_ONCE);
+    let _ = r.word(p, c, range(from, to));
+    r.worded = to;
+    if (to == len(p.facts)) {
+      r.wordings = by_doing(r.wordings);
+    }
+    return true;
+  }
+  if (r.linked < len(r.wordings)) {
+    let doing = fn(i: Int) => r.wordings[key_at(r.wordings, i)].doing.words;
+    var to = min(len(r.wordings), r.linked + WORDINGS_AT_ONCE);
+    while (to < len(r.wordings) && doing(to) == doing(to - 1)) {
+      to += 1;
+    }
+    let labels = collect(range(r.linked, to), fn(i: Int) => key_at(r.wordings, i));
+    r.put_links(p, c, labels);
+    r.linked = to;
+    return true;
+  }
+  if (r.facts_in < len(p.facts)) {
+    let to = min(len(p.facts), r.facts_in + FACTS_AT_ONCE);
+    let facts = range(r.facts_in, to);
+    r.put_edges(p, c, facts);
+    r.facts_in = to;
+    return true;
+  }
+  r.picks = None;
+  if (r.made_in < len(c.made)) {
+    let to = min(len(c.made), r.made_in + BATCH);
+    let made = slice(keys(c.made), r.made_in, to);
+    r.put_made(p, c, made);
+    r.made_in = to;
+    return true;
+  }
+  return false;
+}
+
+// Wordings in the order they came, but those of one doing together, so that its sphere is put in before what lies in it.
+def by_doing(wordings: Map<String, Wording>) -> Map<String, Wording> {
+  var of: Map<String, List<String>> = map();
+  for label in keys(wordings) {
+    let doing = wordings[label].doing.words;
+    if (has(of, doing)) {
+      of[doing].append(label);
+    } else {
+      of[doing] = [label];
+    }
+  }
+  var out: Map<String, Wording> = map();
+  for labels in values(of) {
+    for label in labels {
+      out[label] = wordings[label];
+    }
+  }
+  return out;
 }
 
 // None of the program put in yet: each question puts in what it needs.
@@ -124,7 +209,7 @@ def Run.part(p: Program, c: Compiled) -> Run {
 
 // Whether the whole program is in the space.
 def Run.whole(r: Run) -> Bool {
-  return is_none(r.picks);
+  return !r.part;
 }
 
 // The part of the program's trees that a question about `seeds` needs (Compiled.part) placed, unless the whole is there.
@@ -618,7 +703,7 @@ def Run.put_values(r: Run, p: Program, facts: List<Int>) with actor_io {
       }
     }
     let label = value_entry(o);
-    if (!has(labels, label) && (r.whole() || grade(Meaning, label) == 0)) {
+    if (!has(labels, label) && grade(Meaning, label) == 0) {
       labels[label] = true;
       places.append(at);
     }
@@ -658,9 +743,15 @@ def Run.put(inout r: Run, p: Program, c: Compiled, facts: List<Int>) with actor_
     }
     r.put_names(p, names);
   }
-  // what each fact puts in is worked out on every thread, EDGE_BATCH facts at a time
-  var said: List<String> = [];         // the wordings that are new
-  for part in parted(fresh) {
+  let said = r.word(p, c, fresh);
+  r.put_links(p, c, said);
+  r.put_edges(p, c, fresh);
+}
+
+// The wordings of facts read, on every thread, EDGE_BATCH facts at a time: those that are new.
+def Run.word(inout r: Run, p: Program, c: Compiled, facts: List<Int>) -> List<String> {
+  var said: List<String> = [];
+  for part in parted(facts) {
     let labels = par_collect(part, fn(i: Int) => c.wording(p, p.fact(i)).label());
     for k in 0 .. len(part) {
       if (!has(r.wordings, labels[k])) {
@@ -669,9 +760,13 @@ def Run.put(inout r: Run, p: Program, c: Compiled, facts: List<Int>) with actor_
       }
     }
   }
-  r.put_links(p, c, said);
-  r.put_values(p, fresh);
-  for part in parted(fresh) {
+  return said;
+}
+
+// Facts put in whose names and wordings are: their figures and dates, and their edges.
+def Run.put_edges(r: Run, p: Program, c: Compiled, facts: List<Int>) with actor_io {
+  r.put_values(p, facts);
+  for part in parted(facts) {
     var froms: List<String> = [];
     var tos: List<String> = [];
     var labels: List<String> = [];
