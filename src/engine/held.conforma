@@ -105,13 +105,12 @@ def more(kept: Kept, inout compiled: Compiled, inout run: Run) -> Bool with acto
 
 // A question answered of the program held, whole or by its parts. A drawing of all of it waits until all of it is in the space, `like`
 // until its names are. For any other question what it needs goes in before its turn or, while the spheres of what lies in what are not all
-// in, alone, and is taken out again.
+// in, alone, and is taken out again. The program is read where it is held: a copy of it would take longer than most answers.
 def answer(kept: Kept, inout compiled: Compiled, inout run: Run, q: Question) -> Result<String, String> with actor_io, approx_route {
-  let p = kept.program;
   match (q) {
     Like(_, _) => {
-      while (run.whole() && !run.named(p, compiled)) {
-        let _ = run.more_names(p, compiled);
+      while (run.whole() && !run.named(kept.program, compiled)) {
+        let _ = run.more_names(kept.program, compiled);
       }
     }
     Drawing("", _) => {
@@ -119,22 +118,22 @@ def answer(kept: Kept, inout compiled: Compiled, inout run: Run, q: Question) ->
       }
     }
     _ => {
-      while (compiled.more(p)) {
+      while (compiled.more(kept.program)) {
       }
     }
   }
   if (run.whole() && !run.full()) {
-    run.ahead(p);
+    run.ahead(kept.program);
     if (!run.treed(compiled)) {
       renew(Meaning);
       var alone = Run.none(compiled.schema, compiled.nodes, run.picks);
       run = Run.none(compiled.schema, compiled.nodes, None);
       run.picks = alone.picks;
-      return alone.answer(p, compiled, q);
+      return alone.answer(kept.program, compiled, q);
     }
   }
   let _ = link_for(Meaning, 0ms);   // no question waits for the links between near neighbours (Hold)
-  return run.answer(p, compiled, q);
+  return run.answer(kept.program, compiled, q);
 }
 
 actor Held [pinned: true] {

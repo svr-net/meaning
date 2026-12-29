@@ -21,6 +21,9 @@
 //                    oil, "production by farmers" from the farmers to the production, "toxicity of mercury" from the mercury.
 //                    A fact of names told apart has one more, between the names themselves, whose label says so (JOINS): how two
 //                    names are joined is asked of the names, whichever text says each step
+//   what lies in     the edges of the facts that say it, whose label tells them from the rest ("w3^": Wording.label), and one from each
+//   what             name that says by its own words what it is, "smoke detector" to "detector" (NAMED). A walk up or down goes along these
+//                    (Run.next)
 //   the nouns made   edges, each from the noun to what it is made of, labelled with the suffix's entry: "production" to the
 //   of other words   sphere of "produce" by "-ion", "leadership" to the name "leader". They say how a word is made and nothing of
 //                    the world: nothing follows from them
@@ -61,24 +64,28 @@ const ARC: Float = 0.3;                 // how far from its world's centre a fig
 const STEM_BALL: Float = 0.03;          // a stem's radius, 0.84 from the centre of its world
 const DOING_BALL: Float = 0.0006;       // a doing's, 0.021 from the centre of its stem's
 const JOINS = "=";                      // before the label of an edge between two names of which a text's use is told apart
+const NAMED = "named";                  // the label of an edge from a name to what its own words say it is
 const CIRCLE = "circle ";               // before a tree's name: the tag of the names on a cycle of it
 const EDGE_BATCH = 65536;               // facts put in the space in one message
 
-// What a run holds beside the space: the trees it placed, and the wordings, which are more than their entries say. The other entries
-// are references into the program and say what they stand for themselves (`end_at`): a name by its number, a figure and a date by
-// their value. So nothing is kept here twice, and a walk of the space starts from the records a question is about.
+// What a run holds beside the space: the wordings, which are more than their entries say, and, until all of a program is in, the trees it
+// placed. The other entries are references into the program and say what they stand for themselves (`end_at`): a name by its number, a
+// figure and a date by their value. So nothing is kept here twice, and a walk of the space starts from the records a question is about.
 struct Run {
   schema: Schema,
   nodes: Nodes,
   picks: Option<Picks>,              // which facts name what: of a part, to put them in, and of a whole asked before all are in
-  trees: List<Geometry>,
+  trees: List<Geometry>,             // until all is in: where the next names go
   placing: List<Placing>,            // of a whole: the next of them, when some of its levels are in
+  tally: Tally,                      // how they came to lie
   names: Map<Int, Bool>,             // the names, and uses of names, that are in: of a whole, those put in before their turn
   wordings: Map<String, Wording>,    // the wordings put in, by their entries, which are the labels of the edges
   doings: Map<String, String>,       // the doings put in: a sphere's entry, or that of a doing's only wording
   stems: Map<String, Vec>,           // the stems put in, and where each lies
   by_noun: Map<String, List<String>>, // the wordings a noun says, by the doing and by the stem of their kinds' own words
   facts: Map<Int, Bool>,             // the facts that are in, by their numbers in the program: of a whole, those before their turn
+  ups: List<List<String>>,           // the labels of the edges, by tree, that go from what lies in something to that,
+  downs: List<List<String>>,         // and of those that go from that to what lies in it
   loose: Map<Int, Bool>,             // the nodes that do not lie in the sphere of every one that holds them
   made: Map<Int, Bool>,              // the names put in with the word they are made of, until all are
   begun: Bool,                       // whether the fixed part is in
@@ -89,14 +96,24 @@ struct Run {
   linked: Int,                       // how many of them are,
   facts_in: Int,                     // how many of its facts are in,
   made_in: Int,                      // how many of the nouns made of other words,
+  named_in: Int,                     // how many of the names that say what they are,
   all_in: Bool,                      // and whether that is all, the names on a cycle marked
+}
+
+// How the names of all trees came to lie in the space.
+struct Tally {
+  lens: Int,         // spheres that lie in two of their holders or more
+  stated: Int,       // holders that a sphere does not lie in
+  unplaced: Int,     // names that hold something and are no sphere
 }
 
 // Nothing put in yet.
 def Run.none(schema: Schema, nodes: Nodes, picks: Option<Picks>) -> Run {
-  return Run(schema: schema, nodes: nodes, picks: picks, trees: [], placing: [], names: map(), wordings: map(), doings: map(), stems: map(),
-             by_noun: map(), facts: map(), loose: map(), made: map(), begun: false, part: is_some(picks), names_in: 0,
-             worded: 0, waiting: map(), linked: 0, facts_in: 0, made_in: 0, all_in: false);
+  let trees = range(0, schema.count() + 1);
+  return Run(schema: schema, nodes: nodes, picks: picks, trees: [], placing: [], tally: Tally(0, 0, 0), names: map(), wordings: map(), doings: map(),
+             stems: map(), by_noun: map(), facts: map(), ups: collect(trees, fn(t: Int) => match (t) { 1 => [NAMED], _ => no_tags(), }),
+             downs: collect(trees, fn(t: Int) => no_tags()), loose: map(), made: map(), begun: false, part: is_some(picks), names_in: 0,
+             worded: 0, waiting: map(), linked: 0, facts_in: 0, made_in: 0, named_in: 0, all_in: false);
 }
 
 // What is the same in every program: the worlds of the kinds of link, of the figures and of the dates, and the suffixes. It is worked
@@ -205,10 +222,17 @@ def Run.more_facts(inout r: Run, p: Program, c: Compiled) -> Bool with actor_io 
     r.made_in = to;
     return true;
   }
+  if (r.named_in < len(c.named)) {
+    let to = min(len(c.named), r.named_in + BATCH);
+    r.put_named(c, slice(keys(c.named), r.named_in, to));
+    r.named_in = to;
+    return true;
+  }
   if (!r.all_in) {
     r.put_circles(c);
     r.all_in = true;
     r.picks = None;
+    r.trees = [];
     r.names = map();
     r.facts = map();
     r.made = map();
@@ -264,7 +288,7 @@ def Run.has_fact(r: Run, i: Int) -> Bool {
 
 // Whether all the trees of a whole program are in, whether its names are too, and whether all of it is.
 def Run.treed(r: Run, c: Compiled) -> Bool {
-  return len(r.trees) == len(c.trees);
+  return r.all_in || len(r.trees) == len(c.trees);
 }
 
 def Run.named(r: Run, p: Program, c: Compiled) -> Bool {
@@ -315,10 +339,39 @@ def Run.add_tree(inout r: Run, g: Geometry) {
   r.trees.append(g);
   for n in keys(g.of) {
     r.names[n] = true;
-    if (len(g.links_of(n)) > 0) {
-      r.loose[n] = true;
-    }
   }
+  for n in keys(g.links) {
+    r.loose[n] = true;
+    r.tally.stated += len(g.links[n]);
+  }
+  r.tally.lens += g.lens;
+  r.tally.unplaced += g.unplaced;
+}
+
+// Whether what is put in of a tree has a node that lies in another: all of them do once all is in.
+def Run.lies(r: Run, tree: Int, node: Int) -> Bool {
+  return r.all_in || has(r.trees[tree - 1].tree.parents, node);
+}
+
+// What some nodes lie in, in a tree, or what lies in them: a step of a walk (Nodes.ways) along the edges of the space that say so, in one
+// question however many nodes it is of; or, while the facts are still being put in, as the program compiled says it.
+def Run.next(r: Run, c: Compiled, tree: Int, nodes: List<Int>, up: Bool) -> List<Next> with actor_io {
+  if (is_some(r.picks)) {
+    return c.next(tree, nodes, up);
+  }
+  let from = collect(nodes, fn(n: Int) => entry_of(n));
+  let ups = r.ups[tree];
+  let downs = r.downs[tree];
+  let edges = match (up) {
+    true => match last (from) (-[ups]-> | <-[downs]-) () in Meaning,
+    false => match last (from) (<-[ups]- | -[downs]->) () in Meaning,
+  };
+  return c.nodes.in_order(collect(edges, fn(e: List<String>) => Next(node_at(e[0]), node_at(e[2]), e[1] == NAMED)));
+}
+
+// The walk up a tree, or down it, from a name and its uses, or from some (Nodes.ways).
+def Run.ways(r: Run, c: Compiled, tree: Int, from: List<Int>, up: Bool, turns: Int) -> Ways with actor_io {
+  return r.nodes.ways(from, up, turns, fn(nodes: List<Int>, up: Bool) => r.next(c, tree, nodes, up));
 }
 
 // ---------------------------------------------------------------- places
@@ -531,7 +584,7 @@ def Run.place_names(inout r: Run, p: Program, fresh: List<Int>) with actor_io {
     at = end;
   }
   // between the worlds: no part along the axes the worlds lie on, so that each is a quarter turn from every world's centre
-  let axes = max(2, (len(r.trees) + 1) / 2);
+  let axes = max(2, (r.schema.count() + 1) / 2);
   at = 0;
   while (at < len(free)) {
     let end = min(len(free), at + BATCH);
@@ -553,20 +606,25 @@ def Run.place_names(inout r: Run, p: Program, fresh: List<Int>) with actor_io {
 // ---------------------------------------------------------------- the kinds of link
 
 // The entry of a wording, which labels the edges of the facts worded so: its kind's number, then `n` when it is denied and `h`
-// when it is only said to be possible, then the noun that says it.
+// when it is only said to be possible, `^` or `v` when it says that who it is of lies in the other end or this in who it is of, then the
+// noun that says it.
 def Wording.label(w: Wording) -> String {
-  return plain_label(w.rel) + match (w.neg) { true => "n", false => "", } + match (w.hedged) { true => "h", false => "", } +
-         match (w.noun) { "" => "", _ => " " + w.noun, };
+  return "w" + str(w.rel) + w.marks() + match (w.noun) { "" => "", _ => " " + w.noun, };
 }
 
-// That of a kind of link stated as it is.
-def plain_label(rel: Int) -> String {
-  return "w" + str(rel);
+def Wording.marks(w: Wording) -> String {
+  let lies = match (w.lies == UP) { true => "^", false => match (w.lies == DOWN) { true => "v", false => "", }, };
+  return match (w.neg) { true => "n", false => "", } + match (w.hedged) { true => "h", false => "", } + lies;
+}
+
+// Those of a kind of link stated as it is.
+def plain_labels(rel: Int) -> List<String> {
+  return collect(["", "^", "v"], fn(mark: String) => "w" + str(rel) + mark);
 }
 
 // The text that says where a wording lies in its doing: no number of the program, so that it is the same in every one.
 def Wording.text(w: Wording, k: Kind) -> String {
-  return k.path + "\t" + k.words + "\t" + match (w.neg) { true => "n", false => "", } + match (w.hedged) { true => "h", false => "", } + "\t" + w.noun;
+  return k.path + "\t" + k.words + "\t" + w.marks() + "\t" + w.noun;
 }
 
 // Wordings put in, by their entries, those that are not there: each a point near where its doing lies, in the sphere of the doing when
@@ -578,6 +636,12 @@ def Run.put_links(inout r: Run, p: Program, c: Compiled, said: Map<String, Wordi
     if (!has(r.wordings, label)) {
       r.wordings[label] = said[label];
       labels.append(label);
+      let w = said[label];
+      if (w.lies == UP) {
+        r.ups[r.schema.places[w.rel]].append(label);
+      } else if (w.lies == DOWN) {
+        r.downs[r.schema.sorts[w.rel]].append(label);
+      }
     }
   }
   var of: Map<String, List<String>> = map();   // the new wordings of each doing
@@ -725,12 +789,25 @@ def Run.put_made(inout r: Run, p: Program, c: Compiled, ids: List<Int>) with act
   insert_edges(Meaning, froms, tos, labels);
 }
 
+// The edges of what some names say by themselves (NAMED).
+def Run.put_named(r: Run, c: Compiled, names: List<Int>) with actor_io {
+  var from: List<String> = [];
+  var to: List<String> = [];
+  for n in names {
+    for k in c.named[n] {
+      from.append(entry_of(n));
+      to.append(entry_of(k));
+    }
+  }
+  insert_edges(Meaning, from, to, collect(from, fn(e: String) => NAMED));
+}
+
 // The names on a cycle of what the texts say to lie in what, marked in the space, by tree: each lies in another that lies in it, so
 // that the space, which refuses to place them so, holds them side by side. Findings ask for them by that mark (Run.circle).
 def Run.put_circles(r: Run, c: Compiled) with actor_io {
   for t in 0 .. len(c.cycles) {
     for n in c.cycles[t] {
-      let _ = tag(Meaning, entry_of(n), CIRCLE + c.trees[t].name);
+      let _ = tag(Meaning, entry_of(n), CIRCLE + c.schema.names[t + 1]);
     }
   }
 }
@@ -826,7 +903,7 @@ def Run.put(inout r: Run, p: Program, c: Compiled, facts: List<Int>) with actor_
     let g = p.fact(i);
     names.append(g.s);
     match (g.o) { Ent(o) => { names.append(o); } _ => {} }
-    for used in r.as_used(p, g) {
+    for used in r.nodes.as_used(p, g) {
       names.append(used.s);
       match (used.o) { Ent(o) => { names.append(o); } _ => {} }
     }
@@ -838,12 +915,23 @@ def Run.put(inout r: Run, p: Program, c: Compiled, facts: List<Int>) with actor_
 
 // The wordings of facts, by their entries, each once: read on every thread, EDGE_BATCH facts at a time.
 def Compiled.wordings(c: Compiled, p: Program, facts: List<Int>) -> Map<String, Wording> {
+  let sc = c.schema;
   var said: Map<String, Wording> = map();
   for part in parted(facts) {
-    let labels = par_collect(part, fn(i: Int) => c.wording(p, p.fact(i)).label());
+    let labels = par_collect(part, fn(i: Int) -> List<String> {
+      let g = p.fact(i);
+      return match (sc.places[g.rel] + sc.sorts[g.rel] == 0) {
+        true => [c.wording(p, g).label()],
+        false => collect(c.nodes.as_used(p, g), fn(used: Gate) => c.worded(p, g, used).label()),
+      };
+    });
     for k in 0 .. len(part) {
-      if (!has(said, labels[k])) {
-        said[labels[k]] = c.wording(p, p.fact(part[k]));
+      if (any(labels[k], fn(label: String) => !has(said, label))) {
+        let g = p.fact(part[k]);
+        for used in c.nodes.as_used(p, g) {
+          let w = c.worded(p, g, used);
+          said[w.label()] = w;
+        }
       }
     }
   }
@@ -857,7 +945,7 @@ def Run.put_edges(r: Run, p: Program, c: Compiled, facts: List<Int>) with actor_
     var froms: List<String> = [];
     var tos: List<String> = [];
     var labels: List<String> = [];
-    for es in par_collect(part, fn(i: Int) => r.edges(p, p.fact(i), c.wording(p, p.fact(i)))) {
+    for es in par_collect(part, fn(i: Int) => c.edges(p, p.fact(i))) {
       for e in es {
         froms.append(e[0]);
         labels.append(e[1]);
@@ -871,15 +959,15 @@ def Run.put_edges(r: Run, p: Program, c: Compiled, facts: List<Int>) with actor_
 }
 
 // A fact between the names as the texts that say it use them, once for each two uses.
-def Run.as_used(r: Run, p: Program, g: Gate) -> List<Gate> {
+def Nodes.as_used(x: Nodes, p: Program, g: Gate) -> List<Gate> {
   let o = match (g.o) { Ent(n) => n, _ => -1, };
-  if (!has(r.nodes.of, g.s) && (o < 0 || !has(r.nodes.of, o))) {
+  if (!has(x.of, g.s) && (o < 0 || !has(x.of, o))) {
     return [g];
   }
   var out: List<Gate> = [];
   for w in p.places(g) {
-    let text = r.nodes.text_of(p, w);
-    let used = Gate(r.nodes.used(g.s, text), g.rel, match (o < 0) { true => g.o, false => Ent(r.nodes.used(o, text)), }, g.neg, g.hedged);
+    let text = x.text_of(p, w);
+    let used = Gate(x.used(g.s, text), g.rel, match (o < 0) { true => g.o, false => Ent(x.used(o, text)), }, g.neg, g.hedged);
     if (!contains(out, used)) {
       out.append(used);
     }
@@ -899,25 +987,25 @@ def parted(facts: List<Int>) -> List<List<Int>> {
   return out;
 }
 
-// The edges that say a fact put in, so worded: each the entry it comes from, its wording's, and the entry it goes to. A fact
-// from a name to itself has none.
-def Run.edges(r: Run, p: Program, g: Gate, w: Wording) -> List<List<String>> {
+// The edges that say a fact put in: each the entry it comes from, its wording's, and the entry it goes to. A fact from a name to itself has
+// none.
+def Compiled.edges(c: Compiled, p: Program, g: Gate) -> List<List<String>> {
   var out: List<List<String>> = [];
   if (g.o == Ent(g.s)) {
     return out;
   }
-  let all = r.as_used(p, g);
+  let all = c.nodes.as_used(p, g);
   for used in all {
-    out.append(r.edge(used, w));
+    out.append(edge(used, c.worded(p, g, used)));
   }
   if (!contains(all, g)) {
-    let e = r.edge(g, w);
+    let e = edge(g, c.worded(p, g, all[0]));
     out.append([e[0], JOINS + e[1], e[2]]);
   }
   return out;
 }
 
-def Run.edge(r: Run, g: Gate, w: Wording) -> List<String> {
+def edge(g: Gate, w: Wording) -> List<String> {
   let label = w.label();
   let from = entry_of(g.s);
   return match (g.o) {
@@ -935,10 +1023,4 @@ def Run.fact(r: Run, e: List<String>) -> Gate {
     return Gate(from, w.rel, unwrap(end_at(e[2])), w.neg, w.hedged);
   }
   return match (w.doing.turned) { true => Gate(to, w.rel, Ent(from), w.neg, w.hedged), false => Gate(from, w.rel, Ent(to), w.neg, w.hedged), };
-}
-
-// A copy of the geometry of tree `t` (from 1), every slot and map of it: a question reads `r.trees[t - 1]` in place,
-// which costs nothing, as a copy of the whole program's geometry costs tens of milliseconds.
-def Run.tree(r: Run, t: Int) -> Geometry {
-  return r.trees[t - 1];
 }
