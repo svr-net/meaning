@@ -391,6 +391,18 @@ took 11 and 12 ms along them, at 472 and 475 MiB. For 36 names, `like` answered 
 the first `like` as the first question took 48 and 64 ms when asked 5 s later (a third run, 6 s later, 35 ms), and 4.4 s when asked at once, as the program is put in the space first;
 with 10.2.0, asked at once, 14.9 s.
 
+10.4.0 puts the names in first. On the page in Chromium, with the program of the 10.7 MB text put in as a file, a new page for each time:
+
+| The first `like` asked | 10.4.0 | 10.3.0 |
+|---|---:|---:|
+| at once after loading | 1.13 and 1.16 s | 4.66 s |
+| 0.5 s, 1 s and 1.5 s after it | 0.72, 0.32 and 0.17 s | 3.05 s after 1.5 s |
+| 2.5 s and 4 s after it | 84 and 88 ms | |
+
+It waits for no more than the piece in hand, 0.15 s at most once the names are in. For 200 names `like` answered the same right after loading as
+later. Any other question waits for all of the program: `ask` after two `like` at once took 3.3 and 3.4 s more, which is as long in all as
+with 10.3.0. The file is read once, where 10.3.0 read it again for the first question and for `info`.
+
 In a browser (Chromium, 4 processors, the page and its engine in workers), 10.1.0 and 10.0.0 in turn, two runs each:
 
 | In the page | 10.1.0 | 10.0.0 |

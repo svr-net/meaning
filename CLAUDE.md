@@ -159,6 +159,10 @@
 - "Make the first Like on the page take ms" (settled as: a branch is put in the space as soon as it is written, not at the first question,
   and its links between near neighbours are made in steps of 20 ms while no question waits; `like` goes along them once they are all
   there, and until then compares the name with every entry, which finds the nearest exactly)
+- "Make Like right after loading take ms too" (settled as: a program is put in the space in pieces of some ten milliseconds while no
+  question waits, its names first, and `like` asks of no more: asked at once after a 10.7 MB text is loaded it takes 1.2 s in place of
+  4.7 s, the time its 131,000 names take to be placed, and 0.1 to 0.2 s once they are; every other question waits for all of the
+  program, as before)
 
 The specification these add up to, as confirmed with the owner:
 
