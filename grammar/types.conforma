@@ -18,7 +18,7 @@ import "../src/engine/english.conforma";
 import "../src/engine/grammar.conforma";
 import "../src/engine/spheres.conforma";
 
-space Types { dim: 16, model: spherical, seed: 1, channels: grade }
+space Types { seed: 1 }
 
 const SENSES = 2;   // how many senses of a word tell what types it is of: WordNet gives the usual ones first
 
@@ -379,11 +379,9 @@ def placed(w: WordNet, told: Map<Int, List<String>>) -> Map<Int, List<String>> w
       None => {}
     }
   }
-  insert_caps(Types, names, centres, radii);
+  put(Types, names, at: centres, radius: radii);
   for t in order {
-    for mark in told[t] {
-      tag(Types, str(t), mark);
-    }
+    put(Types, str(t), tags: told[t]);
   }
   var out: Map<Int, List<String>> = map();
   for t in order {

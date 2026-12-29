@@ -29,7 +29,7 @@
 //                    the world: nothing follows from them
 //
 // A fact is so found from who does it, from what is done, at the level of the wording, the doing or the stem, and from whom it is
-// done to, or from what any of these lies in (`edges_within`), whether a verb, an adjective or a noun made of one says it; a wording by
+// done to, or from what any of these lies in (`match all`), whether a verb, an adjective or a noun made of one says it; a wording by
 // a link type or a suffix, by its tag; a date or a figure by a sphere about a stretch of its arc. What a short form stands for is found
 // by the edges that say so, and what a word is made of, and what of it, by those of the suffixes. And how two names are joined is
 // one question of the edges, a pattern (`match`, Run.path).
@@ -86,7 +86,6 @@ struct Run {
   facts: Map<Int, Bool>,             // the facts that are in, by their numbers in the program: of a whole, those before their turn
   ups: List<List<String>>,           // the labels of the edges, by tree, that go from what lies in something to that,
   downs: List<List<String>>,         // and of those that go from that to what lies in it
-  loose: Map<Int, Bool>,             // the nodes that do not lie in the sphere of every one that holds them
   made: Map<Int, Bool>,              // the names put in with the word they are made of, until all are
   begun: Bool,                       // whether the fixed part is in
   part: Bool,                        // whether only what a question needs is put in
@@ -104,7 +103,7 @@ struct Run {
 struct Tally {
   lens: Int,         // spheres that lie in two of their holders or more
   stated: Int,       // holders that a sphere does not lie in
-  unplaced: Int,     // names that hold something and are no sphere
+  unplaced: Int,     // names that hold something and are no sphere, as they lie too deep
 }
 
 // Nothing put in yet.
@@ -112,7 +111,7 @@ def Run.none(schema: Schema, nodes: Nodes, picks: Option<Picks>) -> Run {
   let trees = range(0, schema.count() + 1);
   return Run(schema: schema, nodes: nodes, picks: picks, trees: [], placing: [], tally: Tally(0, 0, 0), names: map(), wordings: map(), doings: map(),
              stems: map(), by_noun: map(), facts: map(), ups: collect(trees, fn(t: Int) => match (t) { 1 => [NAMED], _ => no_tags(), }),
-             downs: collect(trees, fn(t: Int) => no_tags()), loose: map(), made: map(), begun: false, part: is_some(picks), names_in: 0,
+             downs: collect(trees, fn(t: Int) => no_tags()), made: map(), begun: false, part: is_some(picks), names_in: 0,
              worded: 0, waiting: map(), linked: 0, facts_in: 0, made_in: 0, named_in: 0, all_in: false);
 }
 
@@ -120,14 +119,14 @@ def Run.none(schema: Schema, nodes: Nodes, picks: Option<Picks>) -> Run {
 // out ahead of time and compiled into the engine as the space keeps it (`FIXED`, src/engine/fixed.conforma, which `fixed_make.conforma`
 // writes); the tests check that it is what this gives.
 def fixed_part() -> Bytes with actor_io {
-  renew(Meaning);
-  insert_caps(Meaning, [LINKS, FIGURES, DATES], [axis(0, -1.0), axis(1, 1.0), axis(1, -1.0)], [WORLD_RADIUS, SMALL_WORLD, SMALL_WORLD]);
+  clear(Meaning);
+  put(Meaning, [LINKS, FIGURES, DATES], at: [axis(0, -1.0), axis(1, 1.0), axis(1, -1.0)], radius: [WORLD_RADIUS, SMALL_WORLD, SMALL_WORLD]);
   let centre = near(axis(0, -1.0), MADE_BY, 0.7 * WORLD_RADIUS);
   let all = suffixes();
   put_in([MADE_BY], [centre], STEM_BALL, [[LINKS]], []);
   put_in(all, collect(all, fn(s: String) => near(centre, s, 0.7 * STEM_BALL)), 0.0, collect(all, fn(s: String) => [MADE_BY]), []);
-  let data = save_bytes(Meaning);
-  renew(Meaning);
+  let data = save(Meaning);
+  clear(Meaning);
   return data;
 }
 
@@ -135,7 +134,7 @@ def fixed_part() -> Bytes with actor_io {
 def Run.begin(inout r: Run) with actor_io {
   if (!r.begun) {
     r.begun = true;
-    let _ = unwrap(load_bytes(Meaning, FIXED));
+    let _ = unwrap(load(Meaning, FIXED));
   }
 }
 
@@ -321,7 +320,7 @@ def Run.need_facts(inout r: Run, p: Program, c: Compiled, picked: Fn(Picks) -> L
 // fresh program would.
 def Run.answered(inout r: Run) with actor_io {
   if (!r.whole()) {
-    renew(Meaning);
+    clear(Meaning);
     r = Run.none(r.schema, r.nodes, r.picks);
   }
 }
@@ -341,7 +340,6 @@ def Run.add_tree(inout r: Run, g: Geometry) {
     r.names[n] = true;
   }
   for n in keys(g.links) {
-    r.loose[n] = true;
     r.tally.stated += len(g.links[n]);
   }
   r.tally.lens += g.lens;
@@ -532,9 +530,8 @@ def Run.home(r: Run, p: Program, n: Int) -> Home {
 
 // The names, and uses of names, that have no entry yet put in as points. A name of a tree is a point where the spheres of what holds it overlap: it
 // is proposed in its holder, short of where the spheres it holds are proposed, or, with more holders, where their centres point
-// together, and Conforma puts it where it lies in as many of them as it can (`fit_caps` with a radius of 0), chosen by where they
-// lie. A holder it does not lie in is followed by the stated edge, as for a sphere. Every other name, and a name that found no
-// place, is a point between the worlds, in none of them.
+// together, and Conforma puts it where it lies in as many of them as it can, chosen by where they lie. One it has no room in is
+// followed by a link of the space, as for a sphere. Every other name is a point between the worlds, in none of them.
 def Run.put_names(inout r: Run, p: Program, ids: List<Int>) with actor_io {
   r.begin();
   var fresh: List<Int> = [];
@@ -567,20 +564,10 @@ def Run.place_names(inout r: Run, p: Program, fresh: List<Int>) with actor_io {
   while (at < len(names)) {
     let end = min(len(names), at + BATCH);
     var labels: List<String> = [];
-    var radii: List<Float> = [];
     for i in at .. end {
       labels.append(entry_of(names[i]));
-      radii.append(0.0);
     }
-    let lies = fit_caps(Meaning, labels, slice(centres, at, end), radii, slice(withins, at, end));
-    for i in at .. end {
-      if (len(lies[i - at]) < len(withins[i])) {
-        r.loose[names[i]] = true;
-      }
-      if (len(lies[i - at]) == 0) {
-        free.append(names[i]);
-      }
-    }
+    put(Meaning, labels, in: slice(withins, at, end), at: slice(centres, at, end));
     at = end;
   }
   // between the worlds: no part along the axes the worlds lie on, so that each is a quarter turn from every world's centre
@@ -598,7 +585,7 @@ def Run.place_names(inout r: Run, p: Program, fresh: List<Int>) with actor_io {
       labels.append(entry_of(n));
       places.append(v * (1.0 / norm(v)));
     }
-    insert_all(Meaning, labels, places);
+    put(Meaning, labels, at: places);
     at = end;
   }
 }
@@ -698,7 +685,7 @@ def Run.put_links(inout r: Run, p: Program, c: Compiled, said: Map<String, Wordi
   }
   put_in(doings, doing_centres, DOING_BALL, in_stems, []);
   if (len(around) > 0) {
-    insert_caps(Meaning, around, around_centres, collect(around, fn(d: String) => DOING_BALL));
+    put(Meaning, around, at: around_centres, radius: DOING_BALL);
   }
   let centres = par_collect(labels, fn(label: String) -> Vec {
     let w = r.wordings[label];
@@ -786,7 +773,7 @@ def Run.put_made(inout r: Run, p: Program, c: Compiled, ids: List<Int>) with act
     tos.append(match (m.of) { "n" => entry_of(p.ids[Named(m.stem, true)]), _ => m.key(), });
     labels.append(m.suffix);
   }
-  insert_edges(Meaning, froms, tos, labels);
+  link(Meaning, froms, labels, tos);
 }
 
 // The edges of what some names say by themselves (NAMED).
@@ -799,7 +786,7 @@ def Run.put_named(r: Run, c: Compiled, names: List<Int>) with actor_io {
       to.append(entry_of(k));
     }
   }
-  insert_edges(Meaning, from, to, collect(from, fn(e: String) => NAMED));
+  link(Meaning, from, NAMED, to);
 }
 
 // The names on a cycle of what the texts say to lie in what, marked in the space, by tree: each lies in another that lies in it, so
@@ -807,14 +794,14 @@ def Run.put_named(r: Run, c: Compiled, names: List<Int>) with actor_io {
 def Run.put_circles(r: Run, c: Compiled) with actor_io {
   for t in 0 .. len(c.cycles) {
     for n in c.cycles[t] {
-      let _ = tag(Meaning, entry_of(n), CIRCLE + c.schema.names[t + 1]);
+      put(Meaning, entry_of(n), tags: CIRCLE + c.schema.names[t + 1]);
     }
   }
 }
 
 // The names so marked for a tree, in the program's order.
 def Run.circle(r: Run, tree: String) -> List<Int> with actor_io {
-  var out = collect(exact_where(Meaning, axis(0, 1.0), size(Meaning), CIRCLE + tree), fn(h: Hit<Meaning>) => r.name_at(h.name));
+  var out = collect(nearest(Meaning, axis(0, 1.0), size(Meaning), tag: CIRCLE + tree, exact: true), fn(h: Hit<Meaning>) => r.name_at(h.name));
   sort(inout out);
   return out;
 }
@@ -825,15 +812,12 @@ def doing_entry(d: Doing) -> String {
 }
 
 // Spheres of one radius, or points (0), put where they fit, BATCH at a time.
-def put_in(names: List<String>, centres: List<Vec>, radius: Float, withins: List<List<String>>, tags: List<List<String>>) with actor_io {
+def put_in(names: List<String>, centres: List<Vec>, ball: Float, withins: List<List<String>>, tags: List<List<String>>) with actor_io {
   var at = 0;
   while (at < len(names)) {
     let end = min(len(names), at + BATCH);
-    let radii = collect(slice(names, at, end), fn(n: String) => radius);
     let its = match (len(tags) == 0) { true => collect(slice(names, at, end), fn(n: String) => no_tags()), false => slice(tags, at, end), };
-    for l in fit_caps(Meaning, slice(names, at, end), slice(centres, at, end), radii, slice(withins, at, end), its) {
-      assert(len(l) > 0, "a kind of link found no place in the space");
-    }
+    put(Meaning, slice(names, at, end), in: slice(withins, at, end), tags: its, at: slice(centres, at, end), radius: ball);
     at = end;
   }
 }
@@ -884,7 +868,7 @@ def Run.put_values(r: Run, p: Program, facts: List<Int>) with actor_io {
   var at = 0;
   while (at < len(names)) {
     let end = min(len(names), at + BATCH);
-    insert_all(Meaning, slice(names, at, end), slice(places, at, end));
+    put(Meaning, slice(names, at, end), at: slice(places, at, end));
     at = end;
   }
 }
@@ -953,7 +937,7 @@ def Run.put_edges(r: Run, p: Program, c: Compiled, facts: List<Int>) with actor_
       }
     }
     if (len(froms) > 0) {
-      insert_edges(Meaning, froms, tos, labels);
+      link(Meaning, froms, labels, tos);
     }
   }
 }

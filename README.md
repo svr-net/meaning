@@ -12,7 +12,7 @@ the page. It reads text by Conforma's grammar of English, linked by its `std:lin
 (`grammar/`); it learns nothing from text and counts nothing. No word of English is in its code: the words it goes by are lists in
 `grammar/words.txt`, compiled into it as tables when it is built. It has no C++ of its own.
 
-Release 10.6.0, program format 7, built with Conforma 4.5.0. Every release passes the quality gate of `tests/quality` (below),
+Release 10.7.0, program format 7, built with Conforma 5.0.0. Every release passes the quality gate of `tests/quality` (below),
 and carries its report.
 
 ## How it works
@@ -90,19 +90,19 @@ and carries its report.
    more has no first holder: it is proposed among them all. A conformal map cannot keep every pair of spheres nested or
    apart, so spheres may cross: a sphere leans toward the nearest of the spheres it shares a member with (mammal and
    pet share dog), and Conforma puts a name with two holders or more where as many of them as can cross
-   (`fit_caps`), which ones decided by where they lie, never by their order; a holder it cannot be put in is followed by
+   (`put` with `in:`), which ones decided by where they lie, never by their order; a holder it cannot be put in is followed by
    the stated edge, so none is lost. Nothing is counted and no holder is ranked above another. The links are
    Conforma's: the space keeps a router channel for each grade, and links each sphere to the smallest spheres that hold it and
    to those it crosses (`meets`, inside and overlaps), so that what is asked of a sphere is asked of all that lies in it (`find`).
    What lies in what is an edge as well: the edge of the fact that says it, told from the rest by its label, or one from a name
    that says it by itself, "smoke detector" to "detector". `ask`, `find`, `impact` and `findings` walk those edges up or down, a
    level in one question of the space (`match`), and so have the way to each name too. What an entry lies in is therefore what one text
-   says of it, step by step. The spheres go in 4,096 to a message (`fit_caps`) and come out the same way (`remove_all`), and
+   says of it, step by step. The spheres go in 4,096 to a message and come out the same way, and
    the space keeps links between near neighbours, the HNSW of its index, made for all names together: by `serve` when the program is loaded, on the page
    a little at a time between questions, so that none waits for them. `like` searches along those links, or, until they are all there, compares the name with
    every entry, and answers with the names near one of which the texts say something alike, the most said of both first. An entry of a name is called by the name's number in the program, so what a walk through the space
    comes to is the program's record itself, with no list between them. A poodle is a dog, a dog a mammal and a pet, so a poodle is a pet, a mammal and an animal.
-   A name that holds nothing is a point where the spheres of what holds it overlap (`fit_caps` with a radius of 0: Conforma
+   A name that holds nothing is a point where the spheres of what holds it overlap (Conforma
    chooses where by the spheres, not by their order); a name in no tree is a point on the band between the worlds, inside no
    sphere.
 6. **Place what is said.** Everything a question asks by lies in that one space (`src/engine/world.conforma`). What is the same in
@@ -122,7 +122,7 @@ and carries its report.
    end it leaves out: "production of oil" goes from the production to the oil, "production by farmers" from the farmers to the
    production, "toxicity of mercury" from the mercury. So the index
    routes a question from any side: by who, by the wording, the doing or the stem, by a link type or a suffix, by to whom, by all that lies
-   in any of these, or by a stretch of figures or years (`edges_within`, `edges_of`, `under`). `path A B` is one question of the
+   in any of these, or by a stretch of figures or years (`match all`, `under`). `path A B` is one question of the
    edges, a pattern (`match`): any number of them, either way, but none that says how a word is made or what a name says by itself, and
    by way of no figure or date. A fact of names that are told apart by text (below) has one edge more, between the names themselves, for that question.
 7. **Hold it all in the space, or expand what is asked.** The space is not stored in the file. The page and `meaning serve`, which

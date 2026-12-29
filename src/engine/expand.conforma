@@ -12,7 +12,7 @@
 // A name with two holders or more is to lie in each, and none of them comes first: it is proposed among them all, and the
 // spheres of what shares a name lean toward all of those placed, so that they cross: a conformal map cannot keep every
 // pair of spheres nested or apart, and two kinds that share a member (mammal and pet) cross, as do two places that share
-// a town. Conforma puts each sphere where it fits (`fit_caps`): in the lens of as many of its holders as can hold it
+// a town. Conforma puts each sphere where it fits (`put` with `in:`): in the lens of as many of its holders as can hold it
 // together, which of them decided by where they lie and not by their order, inside no sphere but those and what holds
 // them, and holding no sphere. A holder its sphere does not lie in is followed by the stated edge, so no holder is lost.
 // Nothing is counted and no holder is ranked above another. The edges on a cycle
@@ -32,7 +32,7 @@ import "program.conforma";
 import "english.conforma";
 import "spheres.conforma";
 
-space Meaning { dim: 16, model: spherical, seed: 1, channels: grade }
+space Meaning { seed: 1 }
 
 const MAX_DEPTH = 20;
 const WORLD_RADIUS = 1.2;        // two trees: their worlds, on the two ends of one axis, lie apart
@@ -602,7 +602,7 @@ struct Geometry {
   holders: Map<Int, List<Int>>,  // a name's holders, less those above another of them, by name
   links: Map<Int, List<Int>>,    // the holders a name lies in by the stated edge alone: its sphere is not in theirs
   lens: Int,                     // names whose sphere lies in two of its holders or more
-  unplaced: Int,                 // names that hold something and are no sphere: too deep, or no place found
+  unplaced: Int,                 // names that hold something and are no sphere: too deep
 }
 
 // The entry of a name, or of a use of one (Nodes), in the space: its number, so that an entry says which record of the program it
@@ -696,7 +696,7 @@ def Program.before(p: Program, x: Nodes, a: Int, b: Int) -> Bool {
 // the first tree on the first axis's positive end, the second on its negative end, then the next axis, apart from the
 // worlds of the other trees, `count` in all), each name after its holders. A name with one holder is proposed in it (or
 // in a group sphere in it), where it crosses the spheres it shares a name with; a name with more, among all of them. Then
-// Conforma puts it where it fits (`fit_caps`): in the lens of as many of its holders as can hold it, inside no other
+// Conforma puts it where it fits: in the lens of as many of its holders as can hold it, inside no other
 // sphere, holding none. A holder its sphere does not lie in is followed by the stated edge (`links`).
 def place(t: Tree, p: Program, x: Nodes, count: Int) -> Geometry with actor_io {
   var all = Placing.of(t, p, x, count);
@@ -864,7 +864,7 @@ def Placing.of(t: Tree, p: Program, x: Nodes, count: Int) -> Placing with actor_
   if (len(levels) > 0) {
     levels[0] = roots;
   }
-  insert_caps(Meaning, [t.name + "world"], [world], [world_radius]);
+  put(Meaning, t.name + "world", at: world, radius: world_radius);
   g.put(-2, t.name + "world", world, world_radius, 0, -1);
   var out = Placing(g: g, levels: levels, at: 0, kids_of: kids_of, partners: partners, first_of: map(), next_dir: map(), bases: map());
   out.grouped(0, roots);
@@ -979,8 +979,8 @@ def Placing.more(inout a: Placing, p: Program, x: Nodes) -> Bool with actor_io {
   for s in start .. len(a.g.slots) {
     let n = a.g.slots[s].node;
     if (n >= 0) {
-      a.g.slots[s].centre = lookup(Meaning, a.g.slots[s].name).vec;
-      a.g.slots[s].radius = cap_radius(Meaning, a.g.slots[s].name);
+      a.g.slots[s].centre = point(Meaning, a.g.slots[s].name).vec;
+      a.g.slots[s].radius = radius(Meaning, a.g.slots[s].name);
     }
     if (has(a.kids_of, n)) {
       if (len(a.kids_of[n]) > dirs) {
@@ -1019,8 +1019,8 @@ def Placing.grouped(inout a: Placing, f: Int, members: List<Int>) with actor_io 
     var s = f;
     if (has(a.g.by_name, nm)) {
       s = a.g.by_name[nm];
-      a.g.slots[s].centre = lookup(Meaning, nm).vec;
-      a.g.slots[s].radius = cap_radius(Meaning, nm);
+      a.g.slots[s].centre = point(Meaning, nm).vec;
+      a.g.slots[s].radius = radius(Meaning, nm);
     }
     for m in slice(members, j * per, min(len(members), (j + 1) * per)) {
       a.first_of[m] = s;
@@ -1050,9 +1050,19 @@ def Geometry.lifted(g: Geometry, n: Int) -> List<Int> {
   return out;
 }
 
-// The spheres asked for put in the space by Conforma, BATCH at a time (`fit_caps`, one message each). A sphere that
-// found a place is kept; for a name, the holders its sphere does not lie in are followed by the stated edge, and a name
-// that found none is followed by the stated edges alone.
+// Whether a sphere of the space lies in another by its place. One that has none there is held by a link of the space.
+def lies_in(name: String, holder: String) -> Bool with actor_io {
+  return dist(point(Meaning, name), point(Meaning, holder)) + radius(Meaning, name) <= radius(Meaning, holder) + 1e-9;
+}
+
+// The spheres right around one, by its place: what it lies in by a link of the space alone is not among them.
+def placed_in(name: String) -> List<String> with actor_io {
+  let around = meets(Meaning, name, "inside");
+  return match (len(around) < 2) { true => around, false => keep(around, fn(h: String) => lies_in(name, h)), };
+}
+
+// The spheres asked for put in the space, BATCH at a time, each where it fits in what it is to lie in; of a name, the holders
+// its sphere has no room in are followed by the space's links alone.
 def Geometry.fit(inout g: Geometry, asks: List<Ask>) with actor_io {
   var at = 0;
   while (at < len(asks)) {
@@ -1069,23 +1079,17 @@ def Geometry.fit(inout g: Geometry, asks: List<Ask>) with actor_io {
       radii.append(asks[i].radius);
       withins.append(asks[i].within);
     }
-    let lies = fit_caps(Meaning, names, centres, radii, withins, tags);
+    put(Meaning, names, in: withins, tags: tags, at: centres, radius: radii);
     for i in at .. end {
       let a = asks[i];
-      let held = lies[i - at];
-      if (len(held) == 0) {
-        if (a.node >= 0) {
-          g.unplaced += 1;
-        }
-        continue;
-      }
       g.put(a.node, a.name, a.centre, a.radius, a.depth, a.up);
       if (a.node < 0) {
         continue;
       }
       // the names it lies in: a group stands for the name it is in
+      let around = match (len(a.within) < 2) { true => a.within, false => keep(a.within, fn(h: String) => lies_in(a.name, h)), };
       var in_names: List<Int> = [];
-      for nm in held {
+      for nm in around {
         let s = g.slots[g.by_name[nm]];
         let n = match (s.node == -1) { true => g.slots[s.up].node, false => s.node, };
         if (n >= 0 && !contains(in_names, n)) {

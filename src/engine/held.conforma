@@ -80,7 +80,7 @@ def ready(path: String, inout kept: Kept, inout compiled: Compiled, inout run: R
 
 // The space emptied, and what the run held of it let go.
 def let_go(inout run: Run) with actor_io {
-  renew(Meaning);
+  clear(Meaning);
   run = Run.none(Schema.of(Program.empty()), Nodes.of(Program.empty()), None);
 }
 
@@ -125,14 +125,14 @@ def answer(kept: Kept, inout compiled: Compiled, inout run: Run, q: Question) ->
   if (run.whole() && !run.full()) {
     run.ahead(kept.program);
     if (!run.treed(compiled)) {
-      renew(Meaning);
+      clear(Meaning);
       var alone = Run.none(compiled.schema, compiled.nodes, run.picks);
       run = Run.none(compiled.schema, compiled.nodes, None);
       run.picks = alone.picks;
       return alone.answer(kept.program, compiled, q);
     }
   }
-  let _ = link_for(Meaning, 0ms);   // no question waits for the links between near neighbours (Hold)
+  let _ = prepare(Meaning, 0ms);   // no question waits for the links between near neighbours (Hold)
   return run.answer(kept.program, compiled, q);
 }
 
@@ -151,7 +151,7 @@ actor Held [pinned: true] {
         return Ok(false);
       }
     }
-    return Ok(link_for(Meaning, time));
+    return Ok(prepare(Meaning, time));
   }
 
   // The bytes of the program file that is to be at `path` checked and held.
@@ -174,7 +174,7 @@ actor Held [pinned: true] {
         if (is_none(kept.found)) {
           while (more(kept, inout compiled, inout run)) {
           }
-          let _ = link_for(Meaning, 0ms);
+          let _ = prepare(Meaning, 0ms);
           let found = run.findings(kept.program, compiled);
           run.answered();
           kept.found = Some(found);
