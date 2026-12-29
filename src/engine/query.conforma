@@ -1283,9 +1283,6 @@ def Run.like(inout run: Run, p: Program, c: Compiled, name: String, limit: Int) 
   if (len(ids) == 0) {
     return Err("no name " + name + " in the program");
   }
-  if (run.whole() && run.facts_in < len(p.facts) && is_none(run.picks)) {
-    run.picks = Some(Picks.of(p));   // until the facts are in the space too (facts_naming)
-  }
   var out = "";
   for id in ids {
     let own = run.said_of(p, id);
@@ -1697,7 +1694,7 @@ def link_spheres(p: Program, c: Compiled, run: Run, labels: List<String>, all: B
     if (w.noun != "") {
       continue;   // the stem and the doing have their own words
     }
-    let plain = [match (starts_with(v, "a ")) { true => slice(v, 2, len(v)), false => verb_said(words), }, words];
+    let plain = [match (starts_with(v, "a ")) { true => slice(v, 2, len(v)), false => verb_said(words, map()), }, words];
     let whose = [v, d];
     for i in 0 .. 2 {
       if (plainer(plain[i], match (get(called, whose[i])) { Some(c) => c, None => "", })) {

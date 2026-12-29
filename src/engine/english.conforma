@@ -330,6 +330,16 @@ def verb_mark(w: String, done: Bool) -> String {
   return match (ends_with(w, W_PAST_ENDING)) { true => w, false => "", };
 }
 
+// Both marks of a word (verb_mark), so that of the many kinds of link of a program each word is looked up once (compiled.conforma, Words).
+struct Marks {
+  verb: String,
+  done: String,
+}
+
+def marked(marks: Map<String, Marks>, w: String, done: Bool) -> String {
+  return match (get(marks, w)) { Some(m) => match (done) { true => m.done, false => m.verb, }, None => verb_mark(w, done), };
+}
+
 def mark_of(base: String) -> String {
   return match (is_known_verb(base)) { true => base, false => regular(base), };
 }
@@ -409,17 +419,6 @@ def says_what(w: String) -> Bool {
 // The rules of a table that a word's ending may be of.
 def rules_for(rules: Map<String, List<List<String>>>, word: String) -> List<List<String>> {
   return match (get(rules, slice(word, max(0, len(word) - 2), len(word)))) { Some(rs) => rs, None => [], };
-}
-
-// The adjectives such a noun may be made of if the program has them: "scarce" and "scarc" of "scarcity".
-def adjectives_of(noun: String) -> List<String> {
-  var out: List<String> = [];
-  for s in rules_for(S_OF_WORD, noun) {
-    if (contains_text(s[3], "a") && ends_with(noun, s[0])) {
-      out.append(slice(noun, 0, len(noun) - len(s[0])) + s[1]);
-    }
-  }
-  return out;
 }
 
 // The word that a suffix makes this noun of, and the suffix: a verb where there is one, else an adjective or a noun. `used`: whether

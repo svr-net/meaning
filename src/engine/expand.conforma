@@ -750,6 +750,28 @@ struct Ask {
   within: List<String>,
 }
 
+// A tree on its way into the space.
+struct Placing {
+  g: Geometry,
+  levels: List<List<Int>>,         // its names, each after all of its holders
+  at: Int,                         // how many of those levels are placed
+  kids_of: Map<Int, List<Int>>,    // the names each is the only holder of
+  partners: Map<Int, List<Int>>,   // what each shares a name with
+  first_of: Map<Int, Int>,         // the slot each name with one holder (or none) is proposed in: its holder's own, the world's, or a group's
+  next_dir: Map<Int, Int>,         // how many names were proposed in a slot
+  bases: Map<Int, List<Vec>>,      // the directions of a slot
+}
+
+// By name, a name before its uses, and those in the order of the texts.
+def Program.before(p: Program, x: Nodes, a: Int, b: Int) -> Bool {
+  let i = x.name(a);
+  let j = x.name(b);
+  if (i == j) {
+    return a < b;
+  }
+  return p.names[i].name < p.names[j].name || (p.names[i].name == p.names[j].name && !p.names[i].kind && p.names[j].kind);
+}
+
 // The tree placed in the space, one sphere for each name that holds something: from its world (a sphere on its own axis,
 // the first tree on the first axis's positive end, the second on its negative end, then the next axis, apart from the
 // worlds of the other trees, `count` in all), each name after its holders. A name with one holder is proposed in it (or
@@ -757,16 +779,16 @@ struct Ask {
 // Conforma puts it where it fits (`fit_caps`): in the lens of as many of its holders as can hold it, inside no other
 // sphere, holding none. A holder its sphere does not lie in is followed by the stated edge (`links`).
 def place(t: Tree, p: Program, x: Nodes, count: Int) -> Geometry with actor_io {
+  var all = Placing.of(t, p, x, count);
+  while (all.more(p, x)) {
+  }
+  return all.g;
+}
+
+// Its names put in levels, and the world they go in.
+def Placing.of(t: Tree, p: Program, x: Nodes, count: Int) -> Placing with actor_io {
   var g = Geometry(tree: t, slots: [], of: map(), by_name: map(), holders: map(), links: map(), lens: 0, unplaced: 0);
-  // by name, a name before its uses, and those in the order of the texts
-  let by_name = fn(a: Int, b: Int) -> Bool {
-    let i = x.name(a);
-    let j = x.name(b);
-    if (i == j) {
-      return a < b;
-    }
-    return p.names[i].name < p.names[j].name || (p.names[i].name == p.names[j].name && !p.names[i].kind && p.names[j].kind);
-  };
+  let by_name = fn(a: Int, b: Int) => p.before(x, a, b);
   // Each name's holders, less those above another of them (they follow from it), and the names each is the only holder of.
   var kids_of: Map<Int, List<Int>> = map();
   var caps: List<Int> = keys(t.children);
@@ -924,160 +946,164 @@ def place(t: Tree, p: Program, x: Nodes, count: Int) -> Geometry with actor_io {
   }
   insert_caps(Meaning, [t.name + "world"], [world], [world_radius]);
   g.put(-2, t.name + "world", world, world_radius, 0, -1, roots);
+  var out = Placing(g: g, levels: levels, at: 0, kids_of: kids_of, partners: partners, first_of: map(), next_dir: map(), bases: map());
+  out.grouped(0, roots);
+  return out;
+}
+
+// The next level placed: whether there was one. A name with one holder is proposed in its holder's slot (or a group's in it), leaning
+// toward what it shares a name with; a name with more is proposed among all of them (where their centres point together), and Conforma
+// puts it in the lens of as many of them as can hold it together, chosen by where they lie, not by their order.
+def Placing.more(inout a: Placing, p: Program, x: Nodes) -> Bool with actor_io {
+  if (a.at == len(a.levels)) {
+    return false;
+  }
   let dirs = direction_count();
-  var next_dir: Map<Int, Int> = map();
-  var bases: Map<Int, List<Vec>> = map();
-  // the slot each name with one holder (or none) is proposed in: its holder's own, the world's, or a group's
-  var first_of: Map<Int, Int> = map();
-  g.grouped(0, roots, inout first_of);
-  // Level by level. A name with one holder is proposed in its holder's slot (or a group's in it), leaning toward what it
-  // shares a name with; a name with more is proposed among all of them (where their centres point together), and Conforma
-  // puts it in the lens of as many of them as can hold it together, chosen by where they lie, not by their order.
-  for lv in levels {
-    var asks: List<Ask> = [];
-    var proposed: Map<Int, Vec> = map();
-    var proposed_r: Map<Int, Float> = map();
-    for n in lv {
-      var within: List<String> = [];
-      var slots: List<Int> = [];
-      if (has(first_of, n)) {
-        slots.append(first_of[n]);
-        within.append(g.slots[first_of[n]].name);
-      }
-      if (has(g.holders, n)) {
-        for h in g.holders[n] {
-          for s in g.lifted(h) {
-            let nm = g.slots[s].name;
-            if (!contains(within, nm)) {
-              within.append(nm);
-              slots.append(s);
-            }
-          }
-        }
-      }
-      if (len(slots) == 0) {
-        slots.append(0);
-        within.append(g.slots[0].name);
-      }
-      var c: Vec = g.slots[slots[0]].centre;
-      var f = slots[0];
-      if (len(slots) > 1 && !has(first_of, n)) {
-        // among all its holders: where their centres point together, in the one that point lies deepest in
-        var sum: Vec = g.slots[slots[0]].centre * 0.0;
-        for s in slots {
-          sum = sum + g.slots[s].centre;
-        }
-        let m = norm(sum);
-        c = match (m > 1e-12) { true => sum * (1.0 / m), false => g.slots[slots[0]].centre, };
-        for s in slots {
-          let slack = g.slots[s].radius - angle(c, g.slots[s].centre);
-          let best = g.slots[f].radius - angle(c, g.slots[f].centre);
-          if (slack > best || (slack == best && g.slots[s].radius > g.slots[f].radius)) {
-            f = s;
-          }
-        }
-      }
-      let fs = g.slots[f];
-      if (fs.depth + 1 > MAX_DEPTH) {
-        g.unplaced += 1;
-        continue;
-      }
-      let r = SHRINK * fs.radius;
-      if (len(slots) == 1 || has(first_of, n)) {
-        if (!has(bases, f)) {
-          bases[f] = tangent_basis(fs.centre);
-        }
-        let i = match (has(next_dir, f)) { true => next_dir[f], false => 0, };
-        next_dir[f] = i + 1;
-        c = fs.centre * cos(RHO * fs.radius) + direction(bases[f], i % dirs) * sin(RHO * fs.radius);
-        // toward the sphere it shares a name with that is placed already and lies nearest (by how far out of it the slot
-        // is; of two as near, the wider): which, is decided by where they lie
-        if (has(partners, n)) {
-          var near = -1;
-          var near_c: Vec = c;
-          var near_r = 0.0;
-          var near_gap = 0.0;
-          for q in partners[n] {
-            var qc: Vec = c;
-            var qr = -1.0;
-            if (has(proposed, q)) {
-              qc = proposed[q];
-              qr = proposed_r[q];
-            } else if (has(g.of, q)) {
-              qc = g.slots[g.of[q]].centre;
-              qr = g.slots[g.of[q]].radius;
-            }
-            if (qr > 0.0) {
-              let gap = angle(c, qc) - qr;
-              if (near < 0 || gap < near_gap || (gap == near_gap && qr > near_r)) {
-                near = q;
-                near_c = qc;
-                near_r = qr;
-                near_gap = gap;
-              }
-            }
-          }
-          if (near >= 0) {
-            c = leaning(c, near_c, near_r, r, fs.centre, fs.radius);
-          }
-        }
-      }
-      proposed[n] = c;
-      proposed_r[n] = r;
-      asks.append(Ask(n, entry_of(n), c, r, fs.depth + 1, f, within));
+  let lv = a.levels[a.at];
+  a.at += 1;
+  var asks: List<Ask> = [];
+  var proposed: Map<Int, Vec> = map();
+  var proposed_r: Map<Int, Float> = map();
+  for n in lv {
+    var within: List<String> = [];
+    var slots: List<Int> = [];
+    if (has(a.first_of, n)) {
+      slots.append(a.first_of[n]);
+      within.append(a.g.slots[a.first_of[n]].name);
     }
-    let start = len(g.slots);
-    g.fit(asks);
-    // where the space put each sphere a name will be proposed in, and the groups of one with more than the directions
-    for s in start .. len(g.slots) {
-      let n = g.slots[s].node;
-      if (n >= 0) {
-        g.slots[s].centre = lookup(Meaning, g.slots[s].name).vec;
-        g.slots[s].radius = cap_radius(Meaning, g.slots[s].name);
-      }
-      if (has(kids_of, n)) {
-        if (len(kids_of[n]) > dirs) {
-          var members = kids_of[n];
-          sort_by(inout members, by_name);
-          g.grouped(s, members, inout first_of);
+    if (has(a.g.holders, n)) {
+      for h in a.g.holders[n] {
+        for s in a.g.lifted(h) {
+          let nm = a.g.slots[s].name;
+          if (!contains(within, nm)) {
+            within.append(nm);
+            slots.append(s);
+          }
         }
+      }
+    }
+    if (len(slots) == 0) {
+      slots.append(0);
+      within.append(a.g.slots[0].name);
+    }
+    var c: Vec = a.g.slots[slots[0]].centre;
+    var f = slots[0];
+    if (len(slots) > 1 && !has(a.first_of, n)) {
+      // among all its holders: where their centres point together, in the one that point lies deepest in
+      var sum: Vec = a.g.slots[slots[0]].centre * 0.0;
+      for s in slots {
+        sum = sum + a.g.slots[s].centre;
+      }
+      let m = norm(sum);
+      c = match (m > 1e-12) { true => sum * (1.0 / m), false => a.g.slots[slots[0]].centre, };
+      for s in slots {
+        let slack = a.g.slots[s].radius - angle(c, a.g.slots[s].centre);
+        let best = a.g.slots[f].radius - angle(c, a.g.slots[f].centre);
+        if (slack > best || (slack == best && a.g.slots[s].radius > a.g.slots[f].radius)) {
+          f = s;
+        }
+      }
+    }
+    let fs = a.g.slots[f];
+    if (fs.depth + 1 > MAX_DEPTH) {
+      a.g.unplaced += 1;
+      continue;
+    }
+    let r = SHRINK * fs.radius;
+    if (len(slots) == 1 || has(a.first_of, n)) {
+      if (!has(a.bases, f)) {
+        a.bases[f] = tangent_basis(fs.centre);
+      }
+      let i = match (has(a.next_dir, f)) { true => a.next_dir[f], false => 0, };
+      a.next_dir[f] = i + 1;
+      c = fs.centre * cos(RHO * fs.radius) + direction(a.bases[f], i % dirs) * sin(RHO * fs.radius);
+      // toward the sphere it shares a name with that is placed already and lies nearest (by how far out of it the slot
+      // is; of two as near, the wider): which, is decided by where they lie
+      if (has(a.partners, n)) {
+        var near = -1;
+        var near_c: Vec = c;
+        var near_r = 0.0;
+        var near_gap = 0.0;
+        for q in a.partners[n] {
+          var qc: Vec = c;
+          var qr = -1.0;
+          if (has(proposed, q)) {
+            qc = proposed[q];
+            qr = proposed_r[q];
+          } else if (has(a.g.of, q)) {
+            qc = a.g.slots[a.g.of[q]].centre;
+            qr = a.g.slots[a.g.of[q]].radius;
+          }
+          if (qr > 0.0) {
+            let gap = angle(c, qc) - qr;
+            if (near < 0 || gap < near_gap || (gap == near_gap && qr > near_r)) {
+              near = q;
+              near_c = qc;
+              near_r = qr;
+              near_gap = gap;
+            }
+          }
+        }
+        if (near >= 0) {
+          c = leaning(c, near_c, near_r, r, fs.centre, fs.radius);
+        }
+      }
+    }
+    proposed[n] = c;
+    proposed_r[n] = r;
+    asks.append(Ask(n, entry_of(n), c, r, fs.depth + 1, f, within));
+  }
+  let start = len(a.g.slots);
+  a.g.fit(asks);
+  // where the space put each sphere a name will be proposed in, and the groups of one with more than the directions
+  for s in start .. len(a.g.slots) {
+    let n = a.g.slots[s].node;
+    if (n >= 0) {
+      a.g.slots[s].centre = lookup(Meaning, a.g.slots[s].name).vec;
+      a.g.slots[s].radius = cap_radius(Meaning, a.g.slots[s].name);
+    }
+    if (has(a.kids_of, n)) {
+      if (len(a.kids_of[n]) > dirs) {
+        var members = a.kids_of[n];
+        sort_by(inout members, fn(m: Int, n: Int) => p.before(x, m, n));
+        a.grouped(s, members);
       }
     }
   }
-  return g;
+  return true;
 }
 
 // The names to be proposed in slot `f`: in it when they fit in its directions, else shared out among group spheres in
 // it, at most as many as the directions in each, in the order given. Gives, in `first_of`, the slot each is proposed in.
-def Geometry.grouped(inout g: Geometry, f: Int, members: List<Int>, inout first_of: Map<Int, Int>) with actor_io {
+def Placing.grouped(inout a: Placing, f: Int, members: List<Int>) with actor_io {
   let dirs = direction_count();
   if (len(members) <= dirs) {
     for m in members {
-      first_of[m] = f;
+      a.first_of[m] = f;
     }
     return;
   }
-  let fs = g.slots[f];
+  let fs = a.g.slots[f];
   let per = (len(members) + dirs - 1) / dirs;
   let basis = tangent_basis(fs.centre);
   var asks: List<Ask> = [];
   var k = 0;
   while (k * per < len(members)) {
     let c = fs.centre * cos(RHO * fs.radius) + direction(basis, k) * sin(RHO * fs.radius);
-    asks.append(Ask(-1, g.tree.name + "g" + str(f) + "." + str(k), c, SHRINK * fs.radius, fs.depth + 1, f, [fs.name]));
+    asks.append(Ask(-1, a.g.tree.name + "g" + str(f) + "." + str(k), c, SHRINK * fs.radius, fs.depth + 1, f, [fs.name]));
     k += 1;
   }
-  g.fit(asks);
+  a.g.fit(asks);
   for j in 0 .. k {
-    let nm = g.tree.name + "g" + str(f) + "." + str(j);
+    let nm = a.g.tree.name + "g" + str(f) + "." + str(j);
     var s = f;
-    if (has(g.by_name, nm)) {
-      s = g.by_name[nm];
-      g.slots[s].centre = lookup(Meaning, nm).vec;
-      g.slots[s].radius = cap_radius(Meaning, nm);
+    if (has(a.g.by_name, nm)) {
+      s = a.g.by_name[nm];
+      a.g.slots[s].centre = lookup(Meaning, nm).vec;
+      a.g.slots[s].radius = cap_radius(Meaning, nm);
     }
     for m in slice(members, j * per, min(len(members), (j + 1) * per)) {
-      first_of[m] = s;
+      a.first_of[m] = s;
     }
   }
 }
