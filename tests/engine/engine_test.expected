@@ -135,6 +135,9 @@ ok a long line is cut where a sentence ends, not after "Ms.", in parts of 90
 ok rows: the source is the rows' texts
 ok rows: an answer without a text is an error
 ok rows: an answer that ends inside a text is an error
+ok rows: an answer cut short after its last text is an error that says where
+ok rows: a text that is no JSON is an error
+ok rows: JSON lines as other programs write them
 ok short forms: after a text says what one stands for, its facts name that
 ok short forms: from one part of a text to the next
 ok short forms: each text says for itself, from there on, in parts of 65536
@@ -241,6 +244,8 @@ ok sections: what one text says of what another says lies in a name is found
 ok sections: and that a name is the name of a kind in another
 ok sections: a name no file holds is an error
 ok sections: a question that names nothing is asked file by file
+ok sections: like answers from the facts of all files
+ok sections: like of a name no file holds is an error
 ok sections: a branch of them is held for questions
 ok sections: names are counted in all files
 ok sections: the grammar of the last source is found where it is
@@ -328,6 +333,11 @@ ok findings: dates a lifetime apart are two of one name
 ok findings: dates that differ
 ok path: the fewest facts between two names
 ok impact: what depends on a name
+ok like: the names nearest one, with what is said of both, once
+ok like: nothing said alike
+ok like: a name the program does not hold
+ok like: the most said of both comes first
+ok like: no more than asked for
 ok space: the fixed part is what world.conforma says it is (else run src/engine/fixed_make.conforma)
 ok space: a sphere lies inside what holds it, by the space's links
 ok space: a name that holds nothing lies in the sphere of what holds it
@@ -392,6 +402,7 @@ ok held: ask Marie Curie answers as the file read alone, round 2
 ok held: ask mammal answers as the file read alone, round 2
 ok held: ask poodle answers as the file read alone, round 2
 ok held: impact answers as the file read alone
+ok held: like answers as the file read alone
 ok held: findings answer as the file read alone
 ok held: a path answers as the file read alone
 ok held: the whole space is drawn as the file read alone

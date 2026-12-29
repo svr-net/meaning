@@ -83,10 +83,11 @@ RUN for f in en.grammar en.words; do sha256sum /$f | cut -c1-64 > /$f.sha256; do
 # ---------------------------------------------------------------- the engine
 # The executable reads its grammar from MEANING_GRAMMAR, else from en.grammar beside where it was built (/app/build), and en.words beside it.
 FROM conforma AS engine-build
-COPY src/bridge.hpp src/bridge.cpp src/
 COPY src/engine/ src/engine/
 COPY --from=words /words.conforma src/engine/
-RUN mkdir -p build && /opt/conforma/bin/conforma build src/engine/main.conforma -o build/meaning
+# A warning fails the build too: the space's links between near neighbours made and used by no question (W0601) is one.
+RUN mkdir -p build && /opt/conforma/bin/conforma check --strict src/engine/main.conforma \
+ && /opt/conforma/bin/conforma build src/engine/main.conforma -o build/meaning
 COPY --from=grammar /en.grammar /en.words build/
 
 FROM scratch AS tools
@@ -113,7 +114,6 @@ COPY --from=test-run /out/ /
 # the development sentences and the checks of tests/quality. It fails when fewer than 95 of 100 lines of src/engine run; the report is
 # out/coverage.md.
 FROM conforma AS coverage-build
-COPY src/bridge.hpp src/bridge.cpp src/
 COPY src/engine/ src/engine/
 COPY --from=words /words.conforma src/engine/
 COPY tests/engine/ tests/engine/
@@ -159,7 +159,6 @@ COPY --from=quality-run /out/ /
 # The engine as a WebAssembly library (`export def` in src/engine/lib.conforma): meaning-core.js and meaning-core.wasm.
 FROM conforma AS wasm-build
 COPY --from=conforma-wasm /wasm/libconforma.a /opt/conforma/lib/wasm/libconforma.a
-COPY src/bridge.hpp src/bridge.cpp src/
 COPY src/engine/ src/engine/
 COPY --from=words /words.conforma src/engine/
 RUN mkdir -p build/wasm && /opt/conforma/bin/conforma build --target wasm --lib src/engine/lib.conforma -o build/wasm/meaning-core

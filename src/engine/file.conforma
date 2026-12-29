@@ -1107,8 +1107,8 @@ def Lookup.having(l: Lookup, name: String) -> List<Int> {
 // Of a program file, a section or a branch's own, the facts that name one of `about` or, with `way` UP or DOWN, that say what
 // one of them lies in or what lies in it; what follows from them is asked for next, step by step (asking.conforma). A name is asked for in
 // any case, and with it every kind whose name says that it is one ("oil price" with "price"). Of the names in `also` only that the file
-// has them is read: a name says it is another where there is one.
-def Lookup.about(inout l: Lookup, about: List<String>, way: Int, also: List<String>) -> Result<Program, String> {
+// has them is read: a name says it is another where there is one. With `ends`, only the facts that have one of them.
+def Lookup.about(inout l: Lookup, about: List<String>, way: Int, also: List<String>, ends: List<OpenEnd>) -> Result<Program, String> {
   var p = l.columns.begun();
   for name in also {
     for id in l.having(name) {
@@ -1138,11 +1138,51 @@ def Lookup.about(inout l: Lookup, about: List<String>, way: Int, also: List<Stri
   l.facts = [];
   var to = Numbers(none_yet(len(l.columns.names)), none_yet(len(l.columns.kinds)), none_yet(len(l.columns.sources)));
   var last = Last.none(true);
+  let wanted = l.ends_of(ends);
   for i in l.rows.naming(names, way, list.collect(l.columns.kinds, fn(k: Kind) => k.lies())) {
-    let f = l.rows.at(i);
-    try l.columns.put(inout p, inout to, inout last, f);
+    if (len(ends) == 0 || l.rows.has_end(i, wanted)) {
+      let f = l.rows.at(i);
+      try l.columns.put(inout p, inout to, inout last, f);
+    }
   }
   return Ok(p);
+}
+
+// What is said of a name, whatever is at the other end: that it does something, or with `who` false, that something is done to it.
+struct OpenEnd {
+  name: String,
+  words: String,
+  who: Bool,
+}
+
+def end_key(name: Int, kind: Int, who: Bool) -> Int {
+  return (name << 32) | (kind << 1) | int(who);
+}
+
+// Those of them the file has, by their numbers in it.
+def Lookup.ends_of(l: Lookup, ends: List<OpenEnd>) -> Map<Int, Bool> {
+  var kinds: Map<String, List<Int>> = map();
+  for k in 0 .. len(l.columns.kinds) {
+    let words = l.columns.kinds[k].words;
+    kinds[words] = push(get_or(kinds, words, []), k);
+  }
+  var out: Map<Int, Bool> = map();
+  for e in ends {
+    for id in l.having(e.name) {
+      if (l.columns.names[id].name == e.name) {
+        for k in get_or(kinds, e.words, []) {
+          out[end_key(id, k, e.who)] = true;
+        }
+      }
+    }
+  }
+  return out;
+}
+
+def Rows.has_end(r: Rows, i: Int, wanted: Map<Int, Bool>) -> Bool {
+  let kind = int(r.kinds[i]);
+  let o = int(r.objects[i]);
+  return has(wanted, end_key(int(r.subjects[i]), kind, true)) || (o >= 0 && has(wanted, end_key(o, kind, false)));
 }
 
 def none_yet(count: Int) -> List<Int> {

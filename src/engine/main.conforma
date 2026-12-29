@@ -28,6 +28,8 @@
 //   Reading the branch's program:
 //     info | verify | sources | facts [--fields] [N] | entities [N] | findings [N]
 //     ask NAME [--limit N] | path A B | impact NAME [HOPS] [--limit N]
+//     like NAME [--limit N]
+//                        the names nearest NAME, and what the texts say of both
 //     find SUBJECT KIND OBJECT [--limit N]
 //                        the facts that say KIND ("causes", "is caused by") between two ends, each a name with what lies in it, a
 //                        number, a year or a stretch of them ("1800..1900"), or "?" for any: find ? causes cholera
@@ -35,8 +37,8 @@
 //                        the space a question about NAME runs in (every name, without one), as Conforma holds it: the
 //                        spheres, and the links it keeps between them, at most N spheres (200)
 //     serve              questions on the standard input, one a line, their fields separated by tabs (ask NAME [LIMIT],
-//                        find SUBJECT KIND OBJECT [LIMIT], impact NAME [HOPS [LIMIT]], findings [LIMIT], path A B,
-//                        space [NAME [LIMIT]]), each answered and followed by a line ".": the program is read once for
+//                        find SUBJECT KIND OBJECT [LIMIT], impact NAME [HOPS [LIMIT]], like NAME [LIMIT], findings [LIMIT],
+//                        path A B, space [NAME [LIMIT]]), each answered and followed by a line ".": the program is read once for
 //                        them all
 //   Branches:
 //     branches | branch NAME [FROM] | delete-branch NAME | merge NAME | export [FILE] | import [FILE|-]
@@ -77,7 +79,7 @@ def usage() -> String {
          "  put [--grammar SHA256] [FILE|-] | ingest [--rows] [--commit-bytes N] [--max-segment N] [--batch N] [--section N]\n" +
          "    [--grammar SHA256] [FILE...|-]\n" +
          "  info | verify | sources | facts [--fields] [N] | entities [N] | findings [N] | ask NAME [--limit N] | path A B\n" +
-         "  impact NAME [HOPS] [--limit N] | space [NAME] [--limit N] | serve | branches | branch NAME [FROM] | delete-branch NAME\n" +
+         "  impact NAME [HOPS] [--limit N] | like NAME [--limit N] | space [NAME] [--limit N] | serve | branches | branch NAME [FROM] | delete-branch NAME\n" +
          "  merge NAME | export [FILE] | import [FILE|-] | tidy | keygen [FILE] | version";
 }
 
@@ -421,6 +423,12 @@ def run(c: Cli) -> Result<Unit, String> with io, actor_io, approx_route {
       return Err("impact NAME [HOPS] [--limit N]");
     }
     return c.answer(From(f.rest[0], match (len(f.rest) == 2) { true => try number(f.rest[1], "HOPS"), false => 2, }, f.value));
+  } else if (cmd == "like") {
+    let f = try flag_number(a, "--limit", 10);
+    if (len(f.rest) != 1) {
+      return Err("like NAME [--limit N]");
+    }
+    return c.answer(Like(f.rest[0], f.value));
   } else if (cmd == "space") {
     let f = try flag_number(a, "--limit", 200);
     if (len(f.rest) > 1) {
@@ -542,6 +550,8 @@ def asked_by(f: List<String>) -> Result<Question, String> {
   } else if (cmd == "impact" && n >= 2 && n <= 4) {
     let hops = match (n >= 3) { true => try number(f[2], "HOPS"), false => 2, };
     return Ok(From(f[1], hops, match (n == 4) { true => try number(f[3], "LIMIT"), false => 50, }));
+  } else if (cmd == "like" && (n == 2 || n == 3)) {
+    return Ok(Like(f[1], match (n == 3) { true => try number(f[2], "LIMIT"), false => 10, }));
   } else if (cmd == "findings" && n <= 2) {
     return Ok(Against(match (n == 2) { true => try number(f[1], "LIMIT"), false => 50, }));
   } else if (cmd == "path" && n == 3) {
@@ -549,7 +559,7 @@ def asked_by(f: List<String>) -> Result<Question, String> {
   } else if (cmd == "space" && n <= 3) {
     return Ok(Drawing(match (n >= 2) { true => f[1], false => "", }, match (n == 3) { true => try number(f[2], "LIMIT"), false => 200, }));
   }
-  return Err("a question is ask, find, impact, findings, path or space, its fields separated by tabs: " + join(f, " "));
+  return Err("a question is ask, find, impact, like, findings, path or space, its fields separated by tabs: " + join(f, " "));
 }
 
 def served(path: String, f: List<String>) -> Result<String, String> with actor_io, approx_route {

@@ -78,8 +78,8 @@ try {
   // the page opens with a question to the example answered; a kind of question shows what it takes, and no more
   check('a first answer is there', (await page.textContent('#out')).includes('Marie Curie be born in Warsaw') && await page.inputValue('#branch') === 'example', await page.textContent('#out'));
   const takes = {};
-  for (const kind of ['ask', 'path', 'impact', 'findings', 'find']) { await page.click('#' + kind); takes[kind] = await page.evaluate(() => ['name', 'kind', 'name2'].filter(id => document.getElementById(id).offsetParent).join(' ')); }
-  check('each kind of question shows what it takes', JSON.stringify(takes) === JSON.stringify({ ask: 'name', path: 'name name2', impact: 'name', findings: '', find: 'name kind name2' }), JSON.stringify(takes));
+  for (const kind of ['ask', 'path', 'impact', 'like', 'findings', 'find']) { await page.click('#' + kind); takes[kind] = await page.evaluate(() => ['name', 'kind', 'name2'].filter(id => document.getElementById(id).offsetParent).join(' ')); }
+  check('each kind of question shows what it takes', JSON.stringify(takes) === JSON.stringify({ ask: 'name', path: 'name name2', impact: 'name', like: 'name', findings: '', find: 'name kind name2' }), JSON.stringify(takes));
   await page.waitForFunction(() => document.getElementById('status').textContent === '', null, { timeout: 60000 });
   await page.fill('#branch', 'page-test');
   await page.fill('#name2', 'Warsaw');
@@ -272,6 +272,19 @@ try {
   check('phone: the page is no wider than the screen', await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), '');
   check('phone: no error on the page', phoneErrors.length === 0, phoneErrors.join('; '));
   await phone.close();
+
+  // The drawing of the whole index: its facts, its entries and the sizes of its files are what the engine gives now.
+  const whole = await page.evaluate(async () => {
+    const svg = document.querySelector('.whole svg'), m = await (await import('./meaning.js')).loadMeaning({ persist: '' });
+    await m.put('whole', svg.dataset.text);
+    const mb = async name => ((await (await fetch(name)).arrayBuffer()).byteLength / 1e6).toFixed(2) + ' MB';
+    return { facts: [...svg.querySelectorAll('[data-fact]')].map(f => f.dataset.fact).sort().join('; '), read: (await m.facts('whole')).trim().split('\n').map(l => l.split('\t')[0]).sort().join('; '),
+             entries: [svg.dataset.entries, /^entries\t(\d+)/m.exec(await m.space('whole'))[1]], bytes: [+svg.dataset.bytes, (await m.exportProgram('whole')).length],
+             drawn: svg.textContent, sizes: [await mb('en.grammar'), await mb('en.words')] };
+  });
+  check('the whole index: the facts drawn are those the engine reads', whole.facts === whole.read, 'drawn ' + whole.facts + ', read ' + whole.read);
+  check('the whole index: its entries', whole.entries[0] === whole.entries[1] && whole.drawn.includes('10 entries') && whole.drawn.includes('27 entries'), whole.entries.join(', '));
+  check('the whole index: the sizes of the files', whole.bytes[0] === whole.bytes[1] && whole.drawn.includes(whole.bytes[1] + ' bytes') && whole.sizes.every(s => whole.drawn.includes(s)), JSON.stringify([whole.bytes, whole.sizes]));
 
   // Meaning and Conforma in tandem: the facts, the answers and the file's size it shows are what the engine gives now.
   const tandem = await browser.newPage({ viewport: { width: 380, height: 800 } });

@@ -13,7 +13,7 @@ const has = (what, text, part) => check(what, text.includes(part), JSON.stringif
 let threw = '';
 
 const meaning = await loadMeaning({ base: dir, persist: null });
-has('version', (await meaning.version()), 'meaning 10.1.0, program format 7, reading by the English link grammar');
+has('version', (await meaning.version()), 'meaning 10.2.0, program format 7, reading by the English link grammar');
 const world = readFileSync('tests/texts/world.txt');
 const sha = createHash('sha1').update(world).digest('hex');
 // in pieces of 100 bytes, as a stream would come
@@ -52,6 +52,7 @@ has('ask: is', (await meaning.ask('main', 'poodle')), 'is         dog');
 has('space: the spheres of a question', (await meaning.space('main', 'mammal')), '\tmammal\t');
 has('space: every name, and how many entries and edges the space holds', (await meaning.space('main')), '\nentries\t');
 has('path', (await meaning.path('main', 'Marie Curie', 'Europe')), 'Poland be located in Europe');
+has('like', (await meaning.like('main', 'dog')), 'both: be mammal');
 has('impact', (await meaning.impact('main', 'Poland')), 'Warsaw');
 has('find: who', (await meaning.find('main', '?', 'is born in', 'Warsaw')), 'Marie Curie be born in Warsaw');
 has('find: a stretch of years', (await meaning.find('main', '', 'born in', '1860..1870')), 'Marie Curie be born in 1867');

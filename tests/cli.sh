@@ -15,7 +15,7 @@ has() { if printf '%s\n' "$2" | grep -qF -- "$3"; then ok "$1"; else bad "$1: no
 lacks() { if printf '%s\n' "$2" | grep -qF -- "$3"; then bad "$1: \"$3\" in:"; printf '%s\n' "$2" | sed 's/^/    /'; else ok "$1"; fi; }
 size() { wc -c < "$1" | tr -d ' '; }
 
-out=$("$M" version); has "version" "$out" "meaning 10.1.0, program format 7, reading by the English link grammar"
+out=$("$M" version); has "version" "$out" "meaning 10.2.0, program format 7, reading by the English link grammar"
 has "math: the CPU when the host chose none" "$out" "math cpu"
 # The engine's kernels on the math backend the host chose in CONFORMA_MATH (Conforma's chains, each taking the first of its
 # levels that is there): the level is named, and the program file and the answers are the CPU's.
@@ -49,6 +49,7 @@ lacks "facts: no text" "$out" "Remarkably"
 out=$("$M" --repo "$R" ask poodle); has "ask: follows" "$out" "poodle be animal"; has "ask: is" "$out" "is         dog"; has "ask: by way of" "$out" "poodle be animal, by way of dog, mammal"
 out=$("$M" --repo "$R" path "Marie Curie" Europe); has "path" "$out" "Poland be located in Europe"
 out=$("$M" --repo "$R" impact Poland); has "impact" "$out" "Warsaw"
+out=$("$M" --repo "$R" like dog); has "like: the names near it, and what is said of both" "$out" "    dolphin   both: be mammal"
 out=$("$M" --repo "$R" find "?" "is born in" Warsaw); has "find: who it is said of" "$out" "Marie Curie be born in Warsaw"
 out=$("$M" --repo "$R" find "Marie Curie" "born in" 1860..1870); has "find: a stretch of years" "$out" "Marie Curie be born in 1867"
 out=$("$M" --repo "$R" find "Marie Curie" "is born in" 1700..1800); has "find: nothing says so" "$out" "nothing says so"
@@ -112,7 +113,7 @@ else has "words: other words than the grammar's are refused" "$(cat "$T/g.txt")"
 
 # serve: the program read once and all of it put in the space, then each question of the standard input answered from there, as
 # the command alone answers it from the part it puts in, each answer ended by a line ".", and read while the input is still open
-printf 'ask\tMarie Curie\nask\tpoodle\t5\nimpact\tPoland\npath\tMarie Curie\tEurope\nfindings\nspace\nspace\tmammal\nask\tAtlantis\nask\tMarie Curie\nfind\t?\tis born in\tWarsaw\n' \
+printf 'ask\tMarie Curie\nask\tpoodle\t5\nimpact\tPoland\npath\tMarie Curie\tEurope\nfindings\nspace\nspace\tmammal\nask\tAtlantis\nask\tMarie Curie\nfind\t?\tis born in\tWarsaw\nlike\tdog\nlike\tdog\t1\n' \
   | "$M" --repo "$R" serve > "$T/served.txt" 2>&1
 awk -v dir="$T" 'BEGIN { n = 1; f = dir "/answer.1" } /^\.$/ { close(f); n++; f = dir "/answer." n; next } { print > f }' "$T/served.txt"
 same() { if [ "$2" = "$(cat "$T/answer.$1")" ]; then ok "serve: $3"; else bad "serve: $3:"; sed 's/^/    /' "$T/answer.$1"; fi; }
@@ -128,6 +129,8 @@ if [ "$(grep "^entries" "$T/answer.7")" = "$(grep "^entries" "$T/answer.6")" ]; 
 has "serve: an unknown name is an error, and serving goes on" "$(cat "$T/answer.8")" "error: "
 same 9 "$("$M" --repo "$R" ask "Marie Curie")" "the next question after an error"
 same 10 "$("$M" --repo "$R" find "?" "is born in" Warsaw)" "find"
+same 11 "$("$M" --repo "$R" like dog)" "like"
+same 12 "$("$M" --repo "$R" like dog --limit 1)" "like with a limit"
 mkfifo "$T/questions"
 "$M" --repo "$R" serve < "$T/questions" > "$T/live.txt" 2>&1 &
 serving=$!
@@ -257,6 +260,8 @@ refused "ask without a name" "ask NAME" ask
 refused "find without its three" "find SUBJECT KIND OBJECT" find dog
 refused "path without its two" "path A B" path dog
 refused "impact without a name" "impact NAME" impact
+refused "like without a name" "like NAME" like
+refused "like of a name that is not there" "no name Atlantis" like Atlantis
 refused "space of two names" "space [NAME]" space dog cat
 refused "serve with an argument" "serve takes its questions on the standard input" serve dog
 refused "branch without a name" "branch NAME [FROM]" branch
@@ -265,7 +270,7 @@ refused "merge without a name" "merge NAME" merge
 printf 'abcd\n' > "$T/short.key"; refused "a key of another length" "a key file holds a seed of 32 bytes" --key "$T/short.key" info
 printf 'wxyz\n' > "$T/no.key"; refused "a key that is not hexadecimal" "not hexadecimal: wxyz" --key "$T/no.key" info
 printf 'not a program' > "$T/other.txt"; refused "import of what is no program" "$T/other.txt: " import "$T/other.txt"
-out=$(printf 'dance\tdog\n\nask\tdog\n' | "$M" --repo "$R" serve 2>&1); has "serve: what is no question is an error, and serving goes on" "$out" "a question is ask, find, impact, findings, path or space"
+out=$(printf 'dance\tdog\n\nask\tdog\n' | "$M" --repo "$R" serve 2>&1); has "serve: what is no question is an error, and serving goes on" "$out" "a question is ask, find, impact, like, findings, path or space"
 has "serve: the question after it is answered" "$out" "dog be mammal"
 
 # a program and a key by the standard streams, options of streaming, and a key written in capitals

@@ -92,9 +92,13 @@ actor Held [pinned: true] {
   state kept: Kept = Kept.none();
   state run: Run = Run.none(Schema.of(Program.empty()), Nodes.of(Program.empty()), None);
 
-  // The program at `path` held before a question asks for it, so that the first has not to wait.
-  on Hold(path: String) -> Result<Unit, String> with io, actor_io {
+  // The program at `path` held before a question asks for it, so that the first has not to wait, and the links between near
+  // neighbours made, which the first search along them would do.
+  on Hold(path: String) -> Result<Unit, String> with io, actor_io, approx_route {
     try ready(path, inout kept, inout run);
+    if (size(Meaning) > 0) {
+      let _ = nearest_grade(Meaning, 1, [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], 1);
+    }
     return Ok();
   }
 
