@@ -96,9 +96,8 @@ and carries its report.
    to those it crosses (`meets`, inside and overlaps), and `over` and `under` walk those links up and down without
    scanning the space. What holds an entry is therefore what one text says of it, step by step. Two places lie apart when neither holds the other and nothing lies in both, whether or not their
    spheres touch. The spheres go in 4,096 to a message (`fit_caps`) and come out the same way (`remove_all`), and
-   the space keeps links between near neighbours, the HNSW of its index, made for all names together when the program is loaded. A name
-   lies the way its facts lead, so names of which the texts say the same are near each other; `like` searches along those links, and
-   answers with the nearest names of which the texts say something alike, and what that is. An entry of a name is called by the name's number in the program, so what a walk through the space
+   the space keeps links between near neighbours, the HNSW of its index, made for all names together when the program is loaded. `like` searches along
+   those links and answers with the names near one of which the texts say something alike, the most said of both first. An entry of a name is called by the name's number in the program, so what a walk through the space
    comes to is the program's record itself, with no list between them. A poodle is a dog, a dog a mammal and a pet, so a poodle is a pet, a mammal and an animal.
    A name that holds nothing is a point where the spheres of what holds it overlap (`fit_caps` with a radius of 0: Conforma
    chooses where by the spheres, not by their order); a name in no tree is a point on the band between the worlds, inside no

@@ -173,8 +173,6 @@ def Run.put_trees(inout r: Run, p: Program, ts: List<Tree>) with actor_io {
 
 // ---------------------------------------------------------------- places
 
-const OWN_SHARE = 0.05;
-
 // Sixteen numbers from -1 to 1 drawn from a text: the same ones for the same text in every program.
 def drawn(text: String) -> Vec {
   var v: Vec = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
@@ -188,15 +186,11 @@ def drawn(text: String) -> Vec {
   return v;
 }
 
-// The point `dist` from the unit point `at`, the way `v` leads.
-def leading(at: Vec, v: Vec, dist: Float) -> Vec {
+// The point `dist` from the unit point `at`, in a direction drawn from a text.
+def near(at: Vec, text: String, dist: Float) -> Vec {
+  let v = drawn(text);
   let d = v - at * dot(v, at);
   return at * cos(dist) + d * (sin(dist) / norm(d));
-}
-
-// The same in a direction drawn from a text.
-def near(at: Vec, text: String, dist: Float) -> Vec {
-  return leading(at, drawn(text), dist);
 }
 
 // The unit point on axis `k` of the space, `sign` its side.
@@ -293,33 +287,6 @@ def Run.entry(r: Run, n: Int) -> String {
   return match (n >= 0 && (r.whole() || has(r.names, n))) { true => entry_of(n), false => "", };
 }
 
-// Which way each name, and each use of one, lies from where it belongs: the sum of directions drawn from what each fact says of it, so
-// that names of which the texts say the same lie near each other. A little of its own text keeps apart those that are said alike.
-def Run.ways_of(r: Run, p: Program) -> List<Vec> {
-  var out: List<Vec> = [];
-  for n in 0 .. r.nodes.names + len(r.nodes.uses) {
-    out.append(drawn(r.seed(p, n)) * OWN_SHARE);
-  }
-  for i in 0 .. len(p.facts) {
-    for g in r.as_used(p, p.fact(i)) {
-      match (g.o) {
-        Ent(o) => {
-          let says = p.kinds[g.rel].path + "\t" + said_str(p.kinds[g.rel].words, g.neg, g.hedged) + "\t";
-          out[g.s] = out[g.s] + drawn(says + p.names[r.nodes.name(o)].name);
-          out[o] = out[o] + drawn(p.names[r.nodes.name(g.s)].name + "\t" + says);
-        }
-        _ => {}
-      }
-    }
-  }
-  return out;
-}
-
-// The way of one: `ways` has them for a whole program alone.
-def Run.way(r: Run, p: Program, ways: List<Vec>, n: Int) -> Vec {
-  return match (len(ways) > 0) { true => ways[n], false => drawn(r.seed(p, n)), };
-}
-
 // Where a name that holds no other goes: about the middle of the spheres of what the texts say it is, and the entries of those
 // (none: no tree has it).
 struct Home {
@@ -327,7 +294,7 @@ struct Home {
   within: List<String>,
 }
 
-def Run.home(r: Run, p: Program, n: Int, way: Vec) -> Home {
+def Run.home(r: Run, p: Program, n: Int) -> Home {
   var t = 0;
   while (t < len(r.trees) && !has(r.trees[t].tree.parents, n)) {
     t += 1;
@@ -345,7 +312,8 @@ def Run.home(r: Run, p: Program, n: Int, way: Vec) -> Home {
   }
   var c: Vec = r.trees[t].slots[slots[0]].centre;
   if (len(slots) == 1) {
-    c = leading(c, way, r.trees[t].slots[slots[0]].radius * (0.22 + 0.17 * drawn(r.seed(p, n))[0]));
+    let word = r.seed(p, n);
+    c = near(c, word, r.trees[t].slots[slots[0]].radius * (0.22 + 0.17 * drawn(word)[0]));
   } else {
     var sum: Vec = c * 0.0;
     for s in slots {
@@ -380,9 +348,8 @@ def Run.put_names(inout r: Run, p: Program, ids: List<Int>) with actor_io {
     }
     fresh.append(n);
   }
-  // where each belongs, worked out on every thread; how near two names lie is asked of a whole program alone
-  let ways = match (r.whole()) { true => r.ways_of(p), false => [], };
-  let homes = par_collect(fresh, fn(n: Int) => r.home(p, n, r.way(p, ways, n)));
+  // where each belongs, worked out on every thread
+  let homes = par_collect(fresh, fn(n: Int) => r.home(p, n));
   var free: List<Int> = [];
   var names: List<Int> = [];
   var centres: List<Vec> = [];
@@ -424,7 +391,7 @@ def Run.put_names(inout r: Run, p: Program, ids: List<Int>) with actor_io {
     var labels: List<String> = [];
     var places: List<Vec> = [];
     for n in slice(free, at, end) {
-      var v = r.way(p, ways, n);
+      var v = drawn(r.seed(p, n));
       for k in 0 .. axes {
         v[k] = 0.0;
       }

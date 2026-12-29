@@ -228,7 +228,6 @@ for q in "ask kind77" "ask kind3999" "ask Region5" "path Town1 $near" "path kind
   if [ -n "$whole" ] && [ "$cut" = "$whole" ]; then ok "sections: $q answers as in one file"; else bad "sections: $q answers as in one file"; fi
 done
 out=$(printf 'ask\tkind77\nask\tRegion5\n' | "$M" --repo "$D" serve); has "sections: serve answers" "$out" "kind77 be "
-out=$("$M" --repo "$D" like kind77); has "sections: like answers from each file" "$out" "   both: "
 out=$("$M" --repo "$D" verify); has "sections: verify reads each" "$out" "ok: section "; has "sections: and the index" "$out" "ok: index "
 out=$("$M" --repo "$D" sources); has "sections: provenance" "$out" "$(sha1sum "$T/spread.txt" | cut -c1-40)"
 out=$("$M" --repo "$D" facts 5); has "sections: the first facts, and how many more" "$out" " more"
@@ -271,7 +270,7 @@ refused "merge without a name" "merge NAME" merge
 printf 'abcd\n' > "$T/short.key"; refused "a key of another length" "a key file holds a seed of 32 bytes" --key "$T/short.key" info
 printf 'wxyz\n' > "$T/no.key"; refused "a key that is not hexadecimal" "not hexadecimal: wxyz" --key "$T/no.key" info
 printf 'not a program' > "$T/other.txt"; refused "import of what is no program" "$T/other.txt: " import "$T/other.txt"
-out=$(printf 'dance\tdog\n\nask\tdog\n' | "$M" --repo "$R" serve 2>&1); has "serve: what is no question is an error, and serving goes on" "$out" "a question is ask, find, impact, findings, path or space"
+out=$(printf 'dance\tdog\n\nask\tdog\n' | "$M" --repo "$R" serve 2>&1); has "serve: what is no question is an error, and serving goes on" "$out" "a question is ask, find, impact, like, findings, path or space"
 has "serve: the question after it is answered" "$out" "dog be mammal"
 
 # a program and a key by the standard streams, options of streaming, and a key written in capitals

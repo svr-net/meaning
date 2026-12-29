@@ -995,6 +995,9 @@ def check_sections(g: Grammared, o: Options) -> Result<Unit, String> with io, ac
   check("sections: a name no file holds is an error", is_err(f.answer(About("Atlantis", 5))) && is_err(f.answer(Between("Atlantis", "Paris"))), "");
   let any = try f.answer(Saying("?", "causes", "?", 5));
   check("sections: a question that names nothing is asked file by file", contains_text(any, "ercury cause damage") && contains_text(any, "each by itself"), any);
+  let alike = try f.answer(Like("kind7", 50));
+  check("sections: like answers from each file by itself", contains_text(alike, "kind7 (kind)\n") && contains_text(alike, "   both: "), alike);
+  check("sections: like of a name no file holds is an error", is_err(f.answer(Like("Atlantis", 5))), "");
   let held = try await Held("main") ? Answer(parts.path(), About("mammal", 50));
   check("sections: a branch of them is held for questions", held == try w.answer(compiled, About("mammal", 50)) && size(Meaning) == 0, held);
   forget_held();
