@@ -146,6 +146,16 @@ ok short forms: of one thing
 ok short forms: the sentence that gives one keeps the name it uses
 ok ask: a name asks for its short form too
 ok short forms: one given twice stands for the last, and is asked for by neither name
+ok short forms: the questions of a program held leave all of it in the space
+ok short forms: those of a part leave the space empty
+ok short forms: 34 questions answered the same of the whole as of a part
+ok short forms: the same asked before all of it is in, and again after
+ok short forms: then all of it is in, each once
+ok a short form of one thing: the questions of a program held leave all of it in the space
+ok a short form of one thing: those of a part leave the space empty
+ok a short form of one thing: 14 questions answered the same of the whole as of a part
+ok a short form of one thing: the same asked before all of it is in, and again after
+ok a short form of one thing: then all of it is in, each once
 ok ask: a short form asks for what it stands for
 ok find: by a short form
 ok short forms: by the letters of the words
@@ -295,6 +305,7 @@ ok caps: a name with two holders lies in their lens
 ok caps: holders that share a name cross
 ok caps: concepts that cross
 ok caps: below a cycle, what is on it does not follow
+ok caps: the names on a cycle are marked in the space
 ok names: the kinds a name says it is
 ok caps: a kind lies in the kind its name says it is
 ok caps: but where the text denies it

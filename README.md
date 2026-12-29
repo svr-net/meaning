@@ -12,7 +12,7 @@ the page. It reads text by Conforma's grammar of English, linked by its `std:lin
 (`grammar/`); it learns nothing from text and counts nothing. No word of English is in its code: the words it goes by are lists in
 `grammar/words.txt`, compiled into it as tables when it is built. It has no C++ of its own.
 
-Release 10.5.0, program format 7, built with Conforma 4.5.0. Every release passes the quality gate of `tests/quality` (below),
+Release 10.5.1, program format 7, built with Conforma 4.5.0. Every release passes the quality gate of `tests/quality` (below),
 and carries its report.
 
 ## How it works
@@ -132,9 +132,11 @@ and carries its report.
    what lies in what. A command that answers one question puts in only what that one needs, picked by lists of the facts by name and by kind, and leaves the space
    empty: putting all of it in takes longer than the answer is worth. `Held` does the same for a branch in
    sections, of which a question reads the facts that name what it is about. The answers are the same in each of these ways, which the tests check, as no answer
-   depends on what else is in the space or on where anything was placed. What a question needs of the whole program besides (what lies in
-   what, what each kind says is done) is compiled from the facts first (`src/engine/compiled.conforma`), the same every time; no
-   file holds it. A doing is one doing whichever way the text says it: "bacteria
+   depends on what else is in the space or on where anything was placed. What a short form stands for, what a word is made of and what is
+   made of it, the word the text has for a verb, and which names are on a cycle are asked of the space too: the tables that say what of
+   these to put there are let go once all of the program is in. What a question needs of the whole program besides (what lies in
+   what, what each kind says is done) is compiled from the facts first (`src/engine/compiled.conforma`), the same every time, and stays
+   beside the space; no file holds it. A doing is one doing whichever way the text says it: "bacteria
    cause cholera", "bacteria can cause cholera" and "cholera is caused by bacteria" are one, for the links tell how a sentence
    was built, a modal how sure it is, and a passive with "by" is its verb with the two sides exchanged (`Kind.doing` in
    `src/engine/program.conforma`; the file keeps each fact as it was read). `ask` gives it on one line, with each wording and
@@ -316,7 +318,7 @@ puts the same sentences and questions to the site's engine and fails when a fact
 
 ## Measured
 
-10.5.0 reads as 10.0.0 does and writes the same file. What was new in 10.2.0 is measured below, in turn with 10.0.0, and after it what was
+10.5.1 reads as 10.0.0 does and writes the same file. What was new in 10.2.0 is measured below, in turn with 10.0.0, and after it what was
 new in 10.3.0 and 10.4.0, the first `like` on the page, and is in 10.5.0, the first `ask`. The table of texts is 10.0.0's.
 
 Release 10.0.0, the native executable, 4 processors, `ingest --rows`, with nothing else running; the times and memory of 9.0.0 were measured
@@ -449,10 +451,10 @@ checks of what is read, what follows and what is found, and reads back sentences
 WordNet. CI deploys and releases only after it passes, and the release carries its report (`quality-<version>.md`). It fails when a check
 fails or a number falls below `tests/quality/baseline.txt`.
 
-Release 10.5.0 on the three sets. It reads as 9.0.0 to 10.4.0 do, by the same grammar, and its numbers are the same. 8.5.0 is scored on the same
+Release 10.5.1 on the three sets. It reads as 9.0.0 to 10.5.0 do, by the same grammar, and its numbers are the same. 8.5.0 is scored on the same
 sentences, with the facts judged for 9.0.0 listed, so that both are scored the same way:
 
-| Set | Sentences | Precision 10.5.0 | Precision 8.5.0 | Recall 10.5.0 | Recall 8.5.0 |
+| Set | Sentences | Precision 10.5.1 | Precision 8.5.0 | Recall 10.5.1 | Recall 8.5.0 |
 |---|---:|---:|---:|---:|---:|
 | Held out | 150 | 78.3% (397 of 507) | 75.4% (362 of 480) | 80.1% (121 of 151) | 74.2% (112 of 151) |
 | In whole documents of 449 to 641 KB | 117 | 67.0% (234 of 349) | 70.1% (211 of 301) | 67.6% (50 of 74) | 63.5% (47 of 74) |
@@ -465,7 +467,7 @@ sentences, with the facts judged for 9.0.0 listed, so that both are scored the s
   117 sentences (D088, D097, D100, D112) give 30 of the 115, and gave 3 of the 90. Without the four it is 72.7%, and 69.8% with 8.5.0. What is
   misread in them was not looked at and the grammar was not changed for them, as this set and the held-out one are never used for that.
 - **From facts to sentences and back:** 35 sentence patterns state known facts by how they are made ("Farmers need foods such as {as}, {bs},
-  and {cs}."). Filled with the 8,180 common nouns and 2,501 verbs of WordNet, 10.5.0 finds 99.0% of the 299,954 facts they state and 8.5.0 96.5%;
+  and {cs}."). Filled with the 8,180 common nouns and 2,501 verbs of WordNet, 10.5.1 finds 99.0% of the 299,954 facts they state and 8.5.0 96.5%;
   99.8% and 99.5% of the facts read are stated. The weakest pattern is a list of verbs ("Farmers buy bricks, sell tiles, and ..."), 96.0%. The
   table is in every release's report. It says that these kinds of sentence are read whatever the word, not how good the reader is on real
   text.
