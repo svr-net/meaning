@@ -89,6 +89,7 @@ int main(int argc, char** argv) {
   has("find", told(find_facts(m.data(), m.size(), any.data(), 1, "be", 2, dog.data(), dog.size(), 50)), "poodle be dog");
   has("findings", told(findings(m.data(), m.size(), 1000)), "denied, yet follows");
   has("path", told(path(m.data(), m.size(), "Marie Curie", 11, "Europe", 6)), "Poland be located in Europe");
+  has("like", told(like(m.data(), m.size(), dog.data(), dog.size(), 10)), "both: be mammal");
   has("impact", told(impact(m.data(), m.size(), "Poland", 6, 3, 50)), "Warsaw");
   has("the spheres of a question", told(space_lines(m.data(), m.size(), dog.data(), dog.size(), 1000)), "\tdog\t");
   has("the whole space", told(space_lines(m.data(), m.size(), none.data(), 0, 100)), "\nentries\t");

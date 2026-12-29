@@ -28,12 +28,6 @@
 //
 // A text is read as its levels: the sentences and the items of its lists, with quotation marks left out, which join nothing; and
 // below them what their brackets and pairs of dashes hold, each read by itself, a bracket said of the name before it.
-//
-// The C++ that remains (src/bridge.cpp) splits a datasets-server answer into the texts of its rows.
-
-extern "../bridge.hpp", "../bridge.cpp" {
-  def row_texts_packed(data: Bytes, last: Bool) -> Bytes = "bridge::row_texts";
-}
 
 import "std:links";
 import "std:list" as list;
@@ -3995,16 +3989,6 @@ def read_facts_packed(g: Grammared, text: String) -> Bytes {
       return [];
     }
   }
-}
-
-// The texts of a piece of a datasets-server answer (src/bridge.hpp, row_texts): the bytes of the piece used, and the texts.
-struct RowTexts {
-  used: Int,
-  texts: List<String>,
-}
-
-def row_texts(data: Bytes, last: Bool) -> Result<RowTexts, String> {
-  return unpack(row_texts_packed(data, last));
 }
 
 // A sentence with the links of one reading of one of its phrases alone.

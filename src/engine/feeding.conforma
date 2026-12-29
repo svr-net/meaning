@@ -198,7 +198,7 @@ def read_path(path: String, o: Options) -> Result<Source, String> with io, actor
     if (len(chunk) == 0) {
       break;
     }
-    try r.feed(chunk, false, o);
+    try r.feed(chunk, o);
     if (len(r.parts) >= o.batch) {
       let b = r.batch();
       hand(b);

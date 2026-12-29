@@ -25,6 +25,7 @@ enum Question {
   From(String, Int, Int),                   // a name, and how many steps
   Against(Int),
   Drawing(String, Int),
+  Like(String, Int),
 }
 
 // A question of a program, asked of the space.
@@ -50,6 +51,9 @@ def Run.answer(inout run: Run, p: Program, c: Compiled, q: Question) -> Result<S
     Drawing(name, most) => {
       out = run.drawn(p, c, name, most);
     }
+    Like(name, limit) => {
+      out = run.like(p, c, name, limit);
+    }
   }
   run.answered();
   return out;
@@ -57,7 +61,7 @@ def Run.answer(inout run: Run, p: Program, c: Compiled, q: Question) -> Result<S
 
 // One question alone: what it needs of the program put in the space, the answer, and the space empty again.
 def Program.answer(p: Program, c: Compiled, q: Question) -> Result<String, String> with actor_io, approx_route {
-  var run = Run.part(p, c);
+  var run = match (q) { Like(_, _) => expand(p, c), _ => Run.part(p, c), };   // what is near a name is asked of all of them
   let out = run.answer(p, c, q);
   renew(Meaning);   // a drawing without a name puts the whole program in
   return out;
@@ -473,6 +477,9 @@ def Files.answer(f: Files, q: Question) -> Result<String, String> with io, actor
       }
     }
     Against(limit) => {
+      return f.one_by_one(q, limit);
+    }
+    Like(_, limit) => {
       return f.one_by_one(q, limit);
     }
     Drawing(name, _) => {

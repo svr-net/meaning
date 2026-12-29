@@ -35,7 +35,7 @@ import "program.conforma";
 import "english.conforma";
 import "spheres.conforma";
 
-space Meaning { dim: 16, model: spherical, seed: 1, channels: grade, M: 0 }
+space Meaning { dim: 16, model: spherical, seed: 1, channels: grade }
 
 const MAX_DEPTH = 20;
 const WORLD_RADIUS = 1.2;        // two trees: their worlds, on the two ends of one axis, lie apart

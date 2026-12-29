@@ -1203,6 +1203,83 @@ struct Reached {
   names: List<Int>,
 }
 
+// What the texts say of a name that they may say of another as well: what it lies in, and each of its facts with a name.
+def Run.said_of(r: Run, p: Program, name: Int) -> List<String> with actor_io {
+  var out: Map<String, Bool> = map();
+  for e in r.entries_of(name) {
+    for k in meets(Meaning, e, "inside") {
+      let holder = r.name_at(k);
+      if (holder >= 0) {
+        out[LIES_IN + p.names[holder].name] = true;
+      }
+    }
+  }
+  for f in r.naming(p, name) {
+    let says = said_str(p.kinds[f.fact.rel].words, f.fact.neg, f.fact.hedged);
+    match (f.fact.o) {
+      Ent(o) => {
+        out[match (f.fact.s == name) { true => says + " " + p.names[o].name, false => p.names[f.fact.s].name + " " + says, }] = true;
+      }
+      _ => {}
+    }
+  }
+  return keys(out);
+}
+
+const POINTS_AND_SPHERES: List<Int> = [1, 4];
+const LIES_IN = "in ";
+
+// What is said of two names, without that both lie in a thing where a fact of both says so already.
+def once_each(both: List<String>) -> List<String> {
+  return keep(both, fn(s: String) => !starts_with(s, LIES_IN) ||
+                                      len(keep(both, fn(t: String) => t != s && ends_with(t, slice(s, len(LIES_IN) - 1, len(s))))) == 0);
+}
+
+// The names nearest a name, found along the space's links between near neighbours, with what the texts say of both: the most said of
+// both first, then the nearest. A name near it of which they say nothing alike lies there by chance, and is left out.
+struct Near {
+  name: Int,
+  at: Float,
+  both: List<String>,
+}
+
+def Run.like(inout run: Run, p: Program, c: Compiled, name: String, limit: Int) -> Result<String, String> with actor_io, approx_route {
+  let ids = c.asked(p, name);
+  if (len(ids) == 0) {
+    return Err("no name " + name + " in the program");
+  }
+  var out = "";
+  for id in ids {
+    let own = run.said_of(p, id);
+    var at: Map<Int, Float> = map();       // the names near it, and how near
+    for e in run.entries_of(id) {
+      for grade in POINTS_AND_SPHERES {
+        for h in nearest_grade(Meaning, grade, lookup(Meaning, e), 4 * limit) {
+          let n = run.name_at(h.name);
+          if (n >= 0 && n != id && (!has(at, n) || h.dist < at[n])) {
+            at[n] = h.dist;
+          }
+        }
+      }
+    }
+    var near: List<Near> = [];
+    for n in keys(at) {
+      let both = once_each(keep(run.said_of(p, n), fn(s: String) => contains(own, s)));
+      if (len(both) > 0) {
+        near.append(Near(n, at[n], both));
+      }
+    }
+    sort_by(inout near, fn(a: Near, b: Near) => len(a.both) > len(b.both) || (len(a.both) == len(b.both) && a.at < b.at));
+    if (len(near) > 0) {
+      out += p.names[id].name + " (" + kind_word(p.names[id]) + ")\n";
+    }
+    for n in slice(near, 0, min(limit, len(near))) {
+      out += "    " + p.names[n.name].name + "   both: " + join(slice(n.both, 0, min(len(n.both), 3)), ", ") + "\n";
+    }
+  }
+  return Ok(match (out == "") { true => NOTHING_SAYS, false => out, });
+}
+
 def Run.reached(inout run: Run, p: Program, c: Compiled, name: String, hops: Int, limit: Int) -> Result<Reached, String> with actor_io {
   let ids = c.asked(p, name);
   if (len(ids) == 0) {

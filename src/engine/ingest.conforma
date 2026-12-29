@@ -7,14 +7,16 @@
 // written again (Full, sections.conforma); the program starts anew. Nothing of the text is kept: a part is let go once read. The
 // source is known by the SHA-1 of its text, worked out as it streams by.
 //
-// A datasets-server answer (`rows`: FineWeb-Edu's /rows or /filter) is read the same way; its source's text is the texts
-// of its rows, each after a blank line but the first.
+// A dataset in JSON (`rows`: a datasets-server answer, FineWeb-Edu's /rows or /filter, or JSON lines) is read the same way, by
+// Conforma's JsonStream; its source's text is the texts of its rows, each `"text"` of an object that is a string, each after a
+// blank line but the first.
 //
 // Once a text has said what a short form stands for, "the Climate Action Fund (CAF)", its facts that name the CAF name the
 // fund, to the end of that text (Shorts): another text's CAF may be something else. Where each text of a source starts is kept, as
 // what is said in one text need not go with what another says (Program.starts).
 
 import "std:hash";
+import "std:json" as json;
 import "std:list";
 import "program.conforma";
 
@@ -40,7 +42,7 @@ struct Reading {
   base: Int,              // where `pending` starts in its text
   parts: List<String>,    // parts cut, not read yet
   bases: List<Int>,       // where each starts in its text
-  raw: Bytes,             // with rows: bytes of the answer not scanned yet
+  rows: json.JsonStream,  // with rows: the answer, read for its texts
   texts: Int,             // with rows: the rows read so far
   starts: List<Int>,      // with rows: where the texts of those whose parts are not taken yet start in its text
 }
@@ -176,7 +178,7 @@ def Shorts.written_out(inout s: Shorts, facts: List<Read>, base: Int, next: Int)
 }
 
 def Reading.start() -> Reading {
-  return Reading(sha: Sha1.start(), pending: [], base: 0, parts: [], bases: [], raw: [], texts: 0, starts: []);
+  return Reading(sha: Sha1.start(), pending: [], base: 0, parts: [], bases: [], rows: json.JsonStream.lenient(["**", "text"]), texts: 0, starts: []);
 }
 
 // Adding to source number `source` of a program: its number of sources so far.
@@ -385,31 +387,36 @@ def Reading.take(inout r: Reading, data: Bytes, o: Options) {
   r.cut(o.max_segment, false);
 }
 
+// The texts among what a piece of an answer completed.
+def Reading.take_rows(inout r: Reading, found: List<json.Json>, o: Options) {
+  for v in found {
+    match (v) {
+      Text(t) => {
+        var piece: Bytes = [];
+        if (r.texts > 0) {
+          piece = [u8(10), u8(10)];
+        }
+        for b in bytes(t) {
+          piece.append(b);
+        }
+        r.starts.append(r.base + len(r.pending) + len(piece) - len(t));
+        r.take(piece, o);
+        r.texts += 1;
+      }
+      _ => {}
+    }
+  }
+}
+
 // A piece of the source as it comes: its text, or with rows, bytes of the answer. It is cut into parts, which wait to be
 // taken (Reading.batch).
-def Reading.feed(inout r: Reading, data: Bytes, last: Bool, o: Options) -> Result<Unit, String> {
+def Reading.feed(inout r: Reading, data: Bytes, o: Options) -> Result<Unit, String> {
   if (!o.rows) {
     r.take(data, o);
     return Ok();
   }
-  for b in data {
-    r.raw.append(b);
-  }
-  let got = try row_texts(r.raw, last);
-  for t in got.texts {
-    var piece: Bytes = [];
-    if (r.texts > 0) {
-      piece = [u8(10), u8(10)];
-    }
-    for b in bytes(t) {
-      piece.append(b);
-    }
-    let start = r.base + len(r.pending) + len(piece) - len(t);
-    r.starts.append(start);
-    r.take(piece, o);
-    r.texts += 1;
-  }
-  r.raw = slice(r.raw, got.used, len(r.raw));
+  let found = try r.rows.add(data);
+  r.take_rows(found, o);
   return Ok();
 }
 
@@ -417,12 +424,10 @@ def Reading.feed(inout r: Reading, data: Bytes, last: Bool, o: Options) -> Resul
 // that read it).
 def Reading.end(inout r: Reading, o: Options) -> Result<Source, String> {
   if (o.rows) {
-    try r.feed([], true, o);
-    if (len(r.raw) > 0) {
-      return Err("the answer ends inside a row's text");
-    }
+    let found = try r.rows.finish();
+    r.take_rows(found, o);
     if (r.texts == 0) {
-      return Err("no row with a text (not a datasets-server answer?)");
+      return Err("no row with a text (not a datasets-server answer or JSON lines?)");
     }
   }
   r.cut(o.max_segment, true);
@@ -439,7 +444,7 @@ def read_pieces(inout p: Program, inout full: List<Full>, g: Grammared, source: 
   var at = 0;
   while (true) {
     let to = min(len(source), at + piece);
-    try r.feed(slice(source, at, to), false, o);
+    try r.feed(slice(source, at, to), o);
     at = to;
     let ends = at == len(source);
     var src = stand_in(0);

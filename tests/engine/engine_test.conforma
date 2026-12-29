@@ -928,7 +928,7 @@ def check_sections(g: Grammared, o: Options) -> Result<Unit, String> with io, ac
   let dir = "engine_test_sections";
   try make_dir(dir);
   try write_file(dir + "/towns", bytes(towns(400)));
-  try write_file(dir + "/world", bytes("{\"rows\":[{\"row\":{\"text\":\"" + WORLD + "\"}},{\"row\":{\"text\":\"Poodles like rivers.\"}},{\"row\":{\"text\":\"A ferry is a small river barge.\"}}]}"));
+  try write_file(dir + "/world", bytes("{\"rows\":[{\"row\":{\"text\":\"" + join(split(WORLD, "\n"), "\\n") + "\"}},{\"row\":{\"text\":\"Poodles like rivers.\"}},{\"row\":{\"text\":\"A ferry is a small river barge.\"}}]}"));
   try write_file(dir + "/barges", bytes("{\"rows\":[{\"row\":{\"text\":\"A river barge carries coal.\"}}]}"));
   let paths = [dir + "/barges", dir + "/towns", dir + "/world"];
   var rows = o;
@@ -1350,6 +1350,17 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   check("rows: an answer without a text is an error", is_err(textless), str(textless));
   let half = read_pieces(inout no_rows, inout full, g, slice(ab, 0, 70), 100, rows);
   check("rows: an answer that ends inside a text is an error", is_err(half), str(half));
+  let cut_short = read_pieces(inout no_rows, inout full, g, slice(ab, 0, len(ab) - 2), 100, rows);
+  check("rows: an answer cut short after its last text is an error that says where",
+        cut_short == Err("`,` or `]` expected, found the end of the text at line 1, column " + str(len(ab) - 1)), str(cut_short));
+  let broken = read_pieces(inout no_rows, inout full, g, bytes("{\"text\": \"A cow is a mammal.\"}\n{\"text\": \"A hen\\q\"}\n"), 9, rows);
+  check("rows: a text that is no JSON is an error", is_err(broken), str(broken));
+  // What Python writes and JSON does not have, half a pair, a "text" that is no string, and one inside a row's other values.
+  var odd = Program.empty();
+  let lines = "{\"score\": NaN, \"text\": \"A cow is a mammal.\"}\n{\"text\": null, \"meta\": {\"text\": \"A hen\\ud83d is a bird.\"}}\n[\"text\", 5]\n";
+  let osrc = try read_pieces(inout odd, inout full, g, bytes(lines), 7, rows);
+  check("rows: JSON lines as other programs write them",
+        osrc.sha1 == sha1(bytes("A cow is a mammal.\n\nA hen\u{FFFD} is a bird.")), str(osrc));
   // ---- short forms: what each stands for, from where a text says so to its end
   let fund_text = "The Climate Action Fund (CAF) supports farmers. The CAF was founded in 1990. " + WORLD + " CAF opposes tariffs.";
   let funds = try read_text(g, fund_text, o);
@@ -1781,6 +1792,18 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   let impact = try p.answer(compile_program(p), From("Poland", 2, 50));
   check("impact: what depends on a name", contains_text(impact, "Warsaw") && contains_text(impact, "Marie Curie"), impact);
 
+  let likened = try p.answer(compile_program(p), Like("dog", 5));
+  check("like: the names nearest one, with what is said of both, once", contains_text(likened, "both: be mammal\n") && !contains_text(likened, "in mammal"), likened);
+  check("like: nothing said alike", try p.answer(compile_program(p), Like("poodle", 5)) == NOTHING_SAYS, "");
+  check("like: a name the program does not hold", match (p.answer(compile_program(p), Like("Atlantis", 5))) { Err(e) => contains_text(e, "no name Atlantis"), Ok(_) => false, }, "");
+  let many = program_of([is_a("robin", "bird", 0), said("robin", "S O", "eat", "worm", 20), said("robin", "S O", "build", "nest", 40),
+                         is_a("finch", "bird", 60), said("finch", "S O", "eat", "worm", 80), said("finch", "S O", "build", "nest", 100),
+                         is_a("heron", "bird", 120), said("heron", "S O", "eat", "fish", 140)], "likes");
+  let robins = try many.answer(compile_program(many), Like("robin", 5));
+  check("like: the most said of both comes first", contains_text(robins, "    finch   both: ") && contains_text(robins, "    heron   both: be bird\n") &&
+        len(split(robins, "finch")[0]) < len(split(robins, "heron")[0]), robins);
+  check("like: no more than asked for", len(split(try many.answer(compile_program(many), Like("robin", 1)), "both: ")) == 2, "");
+
   // ---- the part of the space that is the same in every program is compiled into the engine
   check("space: the fixed part is what world.conforma says it is (else run src/engine/fixed_make.conforma)", fixed_part() == FIXED, str(len(fixed_part())) + " bytes");
 
@@ -1949,6 +1972,7 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
     alone.append(try q.answer(compile_program(q), About(who, 50)));
   }
   let alone_impact = try q.answer(compile_program(q), From("mammal", 2, 50));
+  let alone_like = try q.answer(compile_program(q), Like("dog", 5));
   let alone_findings = findings_in(q, 50);
   let alone_path = try q.answer(compile_program(q), Between("Marie Curie", "Europe"));
   let alone_drawn = try q.answer(compile_program(q), Drawing("mammal", 50));
@@ -1960,6 +1984,8 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   }
   let kept_impact = try await Held("main") ? Answer(held_path, From("mammal", 2, 50));
   check("held: impact answers as the file read alone", kept_impact == alone_impact, kept_impact);
+  let kept_like = try await Held("main") ? Answer(held_path, Like("dog", 5));
+  check("held: like answers as the file read alone", kept_like == alone_like && kept_like != NOTHING_SAYS, kept_like);
   let kept_findings = try await Held("main") ? Answer(held_path, Against(50));
   check("held: findings answer as the file read alone", kept_findings == alone_findings, kept_findings);
   let kept_path = try await Held("main") ? Answer(held_path, Between("Marie Curie", "Europe"));

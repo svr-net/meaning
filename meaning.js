@@ -17,7 +17,7 @@
 //     source is JSON whose "text" values are the text (a datasets-server answer, or JSON lines). progress(bytes) says how much of it
 //     has been read. A test's: section, the facts a section holds, and fold, the bytes of facts the engine logs before it brings its
 //     program up to date (0: its own). Gives the line the engine wrote.
-//   info, verify, sources, facts, entities, findings, ask, path, impact: the engine's answers, as text (each a Promise).
+//   info, verify, sources, facts, entities, findings, ask, path, impact, like: the engine's answers, as text (each a Promise).
 //   find(branch, subject, kind, object): the facts that say it, '?' or '' for any of the three; object may be a figure, a
 //     year, or a stretch of either ('1800..1900').
 //   space(branch, name, most): the space a question about name runs in (every name, when name is ''), as lines.
@@ -150,6 +150,7 @@ export async function loadMeaning({ base = './', suffix = '', persist = 'idb', g
     findings: asked((branch, limit = 50) => m.findings(branch, limit)),
     ask: asked((branch, name, limit = 20) => m.ask(branch, name, limit)),
     path: asked((branch, a, b) => m.path(branch, a, b)),
+    like: asked((branch, name, limit = 10) => m.like(branch, name, limit)),
     impact: asked((branch, name, hops = 2, limit = 50) => m.impact(branch, name, hops, limit)),
     find: asked((branch, subject, kind, object, limit = 50) => m.find_facts(branch, subject, kind, object, limit)),
     space: asked((branch, name = '', most = 200) => m.space_lines(branch, name, most)),

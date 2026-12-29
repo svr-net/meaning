@@ -10,10 +10,9 @@ The engine is a [Conforma](https://github.com/svr-net/conforma) program (`src/en
 the Conforma compiler of the `conforma/` submodule into one native executable, `meaning`, and into a WebAssembly library for
 the page. It reads text by Conforma's grammar of English, linked by its `std:links`, with definitions of what goes with what
 (`grammar/`); it learns nothing from text and counts nothing. No word of English is in its code: the words it goes by are lists in
-`grammar/words.txt`, compiled into it as tables when it is built. The only C++ of its own splits a datasets-server answer into its
-texts (`src/bridge.cpp`, through Conforma's `extern`).
+`grammar/words.txt`, compiled into it as tables when it is built. It has no C++ of its own.
 
-Release 10.1.0, program format 7, built with Conforma 4.3.0. Every release passes the quality gate of `tests/quality` (below),
+Release 10.2.0, program format 7, built with Conforma 4.4.0. Every release passes the quality gate of `tests/quality` (below),
 and carries its report.
 
 ## How it works
@@ -97,8 +96,9 @@ and carries its report.
    to those it crosses (`meets`, inside and overlaps), and `over` and `under` walk those links up and down without
    scanning the space. What holds an entry is therefore what one text says of it, step by step. Two places lie apart when neither holds the other and nothing lies in both, whether or not their
    spheres touch. The spheres go in 4,096 to a message (`fit_caps`) and come out the same way (`remove_all`), and
-   the space keeps no graph of neighbours (`M: 0`): no question searches by nearness, so such a graph would only say again what the
-   spheres, the tags and the edges say. An entry of a name is called by the name's number in the program, so what a walk through the space
+   the space keeps links between near neighbours, the HNSW of its index, made for all names together when the program is loaded. A name
+   lies the way its facts lead, so names of which the texts say the same are near each other; `like` searches along those links, and
+   answers with the nearest names of which the texts say something alike, and what that is. An entry of a name is called by the name's number in the program, so what a walk through the space
    comes to is the program's record itself, with no list between them. A poodle is a dog, a dog a mammal and a pet, so a poodle is a pet, a mammal and an animal.
    A name that holds nothing is a point where the spheres of what holds it overlap (`fit_caps` with a radius of 0: Conforma
    chooses where by the spheres, not by their order); a name in no tree is a point on the band between the worlds, inside no
@@ -215,15 +215,15 @@ meaning [--threads N] [--repo DIR] [--branch NAME] [--file FILE] [--key FILE] [-
                               one source into the branch
   ingest [--rows] [--commit-bytes N] [--max-segment N] [--batch N] [--section N] [--grammar SHA256] [FILE...|-]
                               sources streamed in; with --rows each FILE is a datasets-server answer (FineWeb-Edu's /rows
-                              or /filter) and its source the texts of its rows; with --grammar, read by the grammar the
+                              or /filter) or JSON lines, and its source the texts of its rows; with --grammar, read by the grammar the
                               store keeps under that SHA-256; --section is the facts a section holds (524,288; tests use fewer)
   info | verify | sources | facts [--fields] [N] | entities [N] | findings [N]
-  ask NAME [--limit N] | path A B | impact NAME [HOPS] [--limit N] | space [NAME] [--limit N]
+  ask NAME [--limit N] | path A B | impact NAME [HOPS] [--limit N] | like NAME [--limit N] | space [NAME] [--limit N]
   find SUBJECT KIND OBJECT [--limit N]
                               the facts that say it, and what follows from what is said of what lies in a name; "?" for
                               any of the three, and a figure, a year or a stretch (1800..1900) for the object
   serve                       questions on standard input, one a line, fields separated by tabs (ask NAME [LIMIT],
-                              impact NAME [HOPS [LIMIT]], find S K O [LIMIT], findings [LIMIT], path A B, space [NAME [LIMIT]]), each
+                              impact NAME [HOPS [LIMIT]], like NAME [LIMIT], find S K O [LIMIT], findings [LIMIT], path A B, space [NAME [LIMIT]]), each
                               answered from the program read once and held whole in the space, then a line "."
   branches | branch NAME [FROM] | delete-branch NAME | merge NAME | export [FILE] | import [FILE|-]
   tidy                        the sections that no branch of the store names are removed
@@ -501,7 +501,6 @@ every pull request and on the deployed site.
 | Path | What it is |
 |---|---|
 | `src/engine/` | the engine, in Conforma: reader, program, ingest, file, store, the space (expand, world, fixed), compiled, query, main (the executable), lib (the page's library) |
-| `src/bridge.*` | the C++ the engine calls through `extern`: the texts of a datasets-server answer |
 | `grammar/` | what the engine knows of English: the words it goes by (`words.txt`), which word a phrase belongs to (`phrases.txt`, with WordNet's types, `types.conforma`), how the grammar file and its words file are made of these and Conforma's grammar (`compile.conforma`), and the license of WordNet |
 | `conforma/` | the Conforma compiler and runtime (submodule, pinned) |
 | `tests/` | `engine/` (the modules), `cli.sh` (the executable), `wasm_test.mjs`, `page_test.mjs`, `quality/` (the quality gate), `texts/` |

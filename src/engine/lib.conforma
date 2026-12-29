@@ -190,7 +190,7 @@ def start_reading(branch: String, rows: Bool, section: Int, fold: Int) -> Result
 def cut_reading(data: Bytes) -> Result<Bytes, String> with io {
   var p = try load_pending();
   let o = p.options;
-  try p.reading.feed(data, false, o);
+  try p.reading.feed(data, o);
   let parts = p.handed();
   try write_file(STATE, pack(p));
   return Ok(parts);
@@ -400,6 +400,11 @@ export def space_lines(branch: String, name: String, most: Int) -> String with i
 
 export def path(branch: String, a: String, b: String) -> String with io, actor_io {
   return ok_or_fail(await Held("main") ? Answer(branch_path(REPO, branch), Between(a, b)));
+}
+
+// The names nearest a name of which the texts say something alike, and what.
+export def like(branch: String, name: String, limit: Int) -> String with io, actor_io {
+  return ok_or_fail(await Held("main") ? Answer(branch_path(REPO, branch), Like(name, limit)));
 }
 
 export def impact(branch: String, name: String, hops: Int, limit: Int) -> String with io, actor_io {
