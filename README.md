@@ -400,8 +400,25 @@ with 10.2.0, asked at once, 14.9 s.
 | 2.5 s and 4 s after it | 84 and 88 ms | |
 
 It waits for no more than the piece in hand, 0.15 s at most once the names are in. For 200 names `like` answered the same right after loading as
-later. Any other question waits for all of the program: `ask` after two `like` at once took 3.3 and 3.4 s more, which is as long in all as
+later. Any other question waited for all of the program: `ask` after two `like` at once took 3.3 and 3.4 s more, which is as long in all as
 with 10.3.0. The file is read once, where 10.3.0 read it again for the first question and for `info`.
+
+10.5.0 puts what a question needs in before its turn. The same page and program, a new page for each time:
+
+| The first question asked | 10.5.0 | 10.4.0 |
+|---|---:|---:|
+| `ask`, at once after loading | 0.37, 0.40 and 0.41 s | 5.7 s |
+| 0.2 s and 0.5 s after it | 0.25 and 0.15 s | |
+| 1 s after it | 64 and 66 ms | 5.7 s |
+| 2 s after it | 0.11 s | |
+| `like`, at once after loading | 1.22 s | 1.13 and 1.16 s |
+| 1.5 s and 2.5 s after it | 0.38 and 0.12 s | 0.17 s and 84 ms |
+
+What is left at once after loading is reading what the 69,531 kinds of link and the names say, which every question but `like` needs. It is done
+first now, each word looked up once, so the names are in a little later and `like` with them. Of 570 questions of five kinds (`ask`, `like`,
+`find`, `path`, `impact`) none was answered otherwise before all of the program was in than after. Along the links between near names, once those are
+made, 18 of the 200 `like` among them were answered a little otherwise than by comparing every name, as such a search is approximate; with 10.4.0
+12 of 200.
 
 In a browser (Chromium, 4 processors, the page and its engine in workers), 10.1.0 and 10.0.0 in turn, two runs each:
 
