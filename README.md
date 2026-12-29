@@ -320,8 +320,8 @@ puts the same sentences and questions to the site's engine and fails when a fact
 
 ## Measured
 
-10.6.0 reads as 10.0.0 does and writes the same file. What was new in 10.2.0 is measured below, in turn with 10.0.0, and after it what was
-new in 10.3.0 and 10.4.0, the first `like` on the page, in 10.5.0, the first `ask`, and is in 10.6.0, every question after it. The table of texts is 10.0.0's.
+10.7.0 reads as 10.0.0 does and writes the same file. What was new in 10.2.0 is measured below, in turn with 10.0.0, and after it what was
+new in 10.3.0 and 10.4.0, the first `like` on the page, in 10.5.0, the first `ask`, in 10.6.0, every question after it, and last how 10.7.0 compares. The table of texts is 10.0.0's.
 
 Release 10.0.0, the native executable, 4 processors, `ingest --rows`, with nothing else running; the times and memory of 9.0.0 were measured
 earlier on the same day (two runs each of the first text, one of the others):
@@ -446,6 +446,23 @@ says before what a name says by itself, and each of the two by name, so a list c
 On the page in Chromium, three times each, the first `ask` takes 0.34, 0.35 and 0.45 s at once after loading (10.5.1: 0.36, 0.46 and 0.56 s)
 and 42 to 57 ms when asked 1 s after it (69 to 94 ms); the first `like` at once 1.2, 1.2 and 1.8 s (1.2, 1.3 and 1.3 s).
 
+10.7.0 is built with Conforma 5.0.0, whose spaces have nineteen calls in place of more than eighty, and does what 10.6.0 does: of 463,123
+bytes of FineWeb-Edu both write the same file to the byte. In the page's engine under Node.js, the same program of the 10.7 MB, both in one
+process and each question asked of both in turn, 299 of 300 answers are the same; the other is a `like`, whose search is approximate.
+
+| Question, of 50 names each | 10.7.0 | 10.6.0 |
+|---|---:|---:|
+| `ask` | 3.1 ms, at most 17 ms | 3.4 ms, at most 16 ms |
+| `find`, what causes it | 3.7 ms, at most 23 ms | 4.1 ms, at most 24 ms |
+| `find`, all it does | 8.9 ms, at most 33 ms | 9.2 ms, at most 34 ms |
+| `path` | 1.3 ms, at most 3 ms | 1.2 ms, at most 3 ms |
+| `impact` | 0.8 ms, at most 5 ms | 0.8 ms, at most 3 ms |
+| `like` | 26 ms, at most 132 ms | 27 ms, at most 128 ms |
+| `findings` asked after the first question, so that all goes in, three runs | 4.6, 5.1 and 5.3 s | 4.4, 4.5 and 5.3 s |
+
+The command that answers one `like`, three runs each in turn, took 5.2 to 5.3 s (10.6.0: 4.8 to 5.1 s), a part of it as the kinds of link take
+0.1 s longer to go in; the others took as long as before.
+
 In a browser (Chromium, 4 processors, the page and its engine in workers), 10.1.0 and 10.0.0 in turn, two runs each:
 
 | In the page | 10.1.0 | 10.0.0 |
@@ -475,10 +492,10 @@ checks of what is read, what follows and what is found, and reads back sentences
 WordNet. CI deploys and releases only after it passes, and the release carries its report (`quality-<version>.md`). It fails when a check
 fails or a number falls below `tests/quality/baseline.txt`.
 
-Release 10.6.0 on the three sets. It reads as 9.0.0 to 10.5.1 do, by the same grammar, and its numbers are the same. 8.5.0 is scored on the same
+Release 10.7.0 on the three sets. It reads as 9.0.0 to 10.6.0 do, by the same grammar, and its numbers are the same. 8.5.0 is scored on the same
 sentences, with the facts judged for 9.0.0 listed, so that both are scored the same way:
 
-| Set | Sentences | Precision 10.6.0 | Precision 8.5.0 | Recall 10.6.0 | Recall 8.5.0 |
+| Set | Sentences | Precision 10.7.0 | Precision 8.5.0 | Recall 10.7.0 | Recall 8.5.0 |
 |---|---:|---:|---:|---:|---:|
 | Held out | 150 | 78.3% (397 of 507) | 75.4% (362 of 480) | 80.1% (121 of 151) | 74.2% (112 of 151) |
 | In whole documents of 449 to 641 KB | 117 | 67.0% (234 of 349) | 70.1% (211 of 301) | 67.6% (50 of 74) | 63.5% (47 of 74) |
@@ -491,7 +508,7 @@ sentences, with the facts judged for 9.0.0 listed, so that both are scored the s
   117 sentences (D088, D097, D100, D112) give 30 of the 115, and gave 3 of the 90. Without the four it is 72.7%, and 69.8% with 8.5.0. What is
   misread in them was not looked at and the grammar was not changed for them, as this set and the held-out one are never used for that.
 - **From facts to sentences and back:** 35 sentence patterns state known facts by how they are made ("Farmers need foods such as {as}, {bs},
-  and {cs}."). Filled with the 8,180 common nouns and 2,501 verbs of WordNet, 10.6.0 finds 99.0% of the 299,954 facts they state and 8.5.0 96.5%;
+  and {cs}."). Filled with the 8,180 common nouns and 2,501 verbs of WordNet, 10.7.0 finds 99.0% of the 299,954 facts they state and 8.5.0 96.5%;
   99.8% and 99.5% of the facts read are stated. The weakest pattern is a list of verbs ("Farmers buy bricks, sell tiles, and ..."), 96.0%. The
   table is in every release's report. It says that these kinds of sentence are read whatever the word, not how good the reader is on real
   text.
