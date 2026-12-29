@@ -63,7 +63,7 @@ def Run.answer(inout run: Run, p: Program, c: Compiled, q: Question) -> Result<S
 def Program.answer(p: Program, c: Compiled, q: Question) -> Result<String, String> with actor_io, approx_route {
   var run = match (q) { Like(_, _) => expand(p, c), _ => Run.part(p, c), };   // what is near a name is asked of all of them
   let out = run.answer(p, c, q);
-  renew(Meaning);   // a drawing without a name puts the whole program in
+  clear(Meaning);   // a drawing without a name puts the whole program in
   return out;
 }
 

@@ -27,7 +27,7 @@ import "sections.conforma";
 import "asking.conforma";
 import "held.conforma";
 
-// A message to the space fits up to 4,096 spheres (fit_caps), which can take more than the default 5 s in WebAssembly:
+// A message to the space puts in up to 4,096 spheres, which can take more than the default 5 s in WebAssembly:
 // an answer may take 300 s.
 system { ask_timeout: 300s }
 

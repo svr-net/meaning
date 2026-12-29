@@ -12,7 +12,7 @@ the page. It reads text by Conforma's grammar of English, linked by its `std:lin
 (`grammar/`); it learns nothing from text and counts nothing. No word of English is in its code: the words it goes by are lists in
 `grammar/words.txt`, compiled into it as tables when it is built. It has no C++ of its own.
 
-Release 10.6.0, program format 7, built with Conforma 4.5.0. Every release passes the quality gate of `tests/quality` (below),
+Release 10.7.0, program format 7, built with Conforma 5.0.0. Every release passes the quality gate of `tests/quality` (below),
 and carries its report.
 
 ## How it works
@@ -90,19 +90,19 @@ and carries its report.
    more has no first holder: it is proposed among them all. A conformal map cannot keep every pair of spheres nested or
    apart, so spheres may cross: a sphere leans toward the nearest of the spheres it shares a member with (mammal and
    pet share dog), and Conforma puts a name with two holders or more where as many of them as can cross
-   (`fit_caps`), which ones decided by where they lie, never by their order; a holder it cannot be put in is followed by
+   (`put` with `in:`), which ones decided by where they lie, never by their order; a holder it cannot be put in is followed by
    the stated edge, so none is lost. Nothing is counted and no holder is ranked above another. The links are
    Conforma's: the space keeps a router channel for each grade, and links each sphere to the smallest spheres that hold it and
    to those it crosses (`meets`, inside and overlaps), so that what is asked of a sphere is asked of all that lies in it (`find`).
    What lies in what is an edge as well: the edge of the fact that says it, told from the rest by its label, or one from a name
    that says it by itself, "smoke detector" to "detector". `ask`, `find`, `impact` and `findings` walk those edges up or down, a
    level in one question of the space (`match`), and so have the way to each name too. What an entry lies in is therefore what one text
-   says of it, step by step. The spheres go in 4,096 to a message (`fit_caps`) and come out the same way (`remove_all`), and
+   says of it, step by step. The spheres go in 4,096 to a message and come out the same way, and
    the space keeps links between near neighbours, the HNSW of its index, made for all names together: by `serve` when the program is loaded, on the page
    a little at a time between questions, so that none waits for them. `like` searches along those links, or, until they are all there, compares the name with
    every entry, and answers with the names near one of which the texts say something alike, the most said of both first. An entry of a name is called by the name's number in the program, so what a walk through the space
    comes to is the program's record itself, with no list between them. A poodle is a dog, a dog a mammal and a pet, so a poodle is a pet, a mammal and an animal.
-   A name that holds nothing is a point where the spheres of what holds it overlap (`fit_caps` with a radius of 0: Conforma
+   A name that holds nothing is a point where the spheres of what holds it overlap (Conforma
    chooses where by the spheres, not by their order); a name in no tree is a point on the band between the worlds, inside no
    sphere.
 6. **Place what is said.** Everything a question asks by lies in that one space (`src/engine/world.conforma`). What is the same in
@@ -122,7 +122,7 @@ and carries its report.
    end it leaves out: "production of oil" goes from the production to the oil, "production by farmers" from the farmers to the
    production, "toxicity of mercury" from the mercury. So the index
    routes a question from any side: by who, by the wording, the doing or the stem, by a link type or a suffix, by to whom, by all that lies
-   in any of these, or by a stretch of figures or years (`edges_within`, `edges_of`, `under`). `path A B` is one question of the
+   in any of these, or by a stretch of figures or years (`match all`, `under`). `path A B` is one question of the
    edges, a pattern (`match`): any number of them, either way, but none that says how a word is made or what a name says by itself, and
    by way of no figure or date. A fact of names that are told apart by text (below) has one edge more, between the names themselves, for that question.
 7. **Hold it all in the space, or expand what is asked.** The space is not stored in the file. The page and `meaning serve`, which
@@ -320,8 +320,8 @@ puts the same sentences and questions to the site's engine and fails when a fact
 
 ## Measured
 
-10.6.0 reads as 10.0.0 does and writes the same file. What was new in 10.2.0 is measured below, in turn with 10.0.0, and after it what was
-new in 10.3.0 and 10.4.0, the first `like` on the page, in 10.5.0, the first `ask`, and is in 10.6.0, every question after it. The table of texts is 10.0.0's.
+10.7.0 reads as 10.0.0 does and writes the same file. What was new in 10.2.0 is measured below, in turn with 10.0.0, and after it what was
+new in 10.3.0 and 10.4.0, the first `like` on the page, in 10.5.0, the first `ask`, in 10.6.0, every question after it, and last how 10.7.0 compares. The table of texts is 10.0.0's.
 
 Release 10.0.0, the native executable, 4 processors, `ingest --rows`, with nothing else running; the times and memory of 9.0.0 were measured
 earlier on the same day (two runs each of the first text, one of the others):
@@ -446,6 +446,23 @@ says before what a name says by itself, and each of the two by name, so a list c
 On the page in Chromium, three times each, the first `ask` takes 0.34, 0.35 and 0.45 s at once after loading (10.5.1: 0.36, 0.46 and 0.56 s)
 and 42 to 57 ms when asked 1 s after it (69 to 94 ms); the first `like` at once 1.2, 1.2 and 1.8 s (1.2, 1.3 and 1.3 s).
 
+10.7.0 is built with Conforma 5.0.0, whose spaces have nineteen calls in place of more than eighty, and does what 10.6.0 does: of 463,123
+bytes of FineWeb-Edu both write the same file to the byte. In the page's engine under Node.js, the same program of the 10.7 MB, both in one
+process and each question asked of both in turn, 299 of 300 answers are the same; the other is a `like`, whose search is approximate.
+
+| Question, of 50 names each | 10.7.0 | 10.6.0 |
+|---|---:|---:|
+| `ask` | 3.1 ms, at most 17 ms | 3.4 ms, at most 16 ms |
+| `find`, what causes it | 3.7 ms, at most 23 ms | 4.1 ms, at most 24 ms |
+| `find`, all it does | 8.9 ms, at most 33 ms | 9.2 ms, at most 34 ms |
+| `path` | 1.3 ms, at most 3 ms | 1.2 ms, at most 3 ms |
+| `impact` | 0.8 ms, at most 5 ms | 0.8 ms, at most 3 ms |
+| `like` | 26 ms, at most 132 ms | 27 ms, at most 128 ms |
+| `findings` asked after the first question, so that all goes in, three runs | 4.6, 5.1 and 5.3 s | 4.4, 4.5 and 5.3 s |
+
+The command that answers one `like`, three runs each in turn, took 5.2 to 5.3 s (10.6.0: 4.8 to 5.1 s), a part of it as the kinds of link take
+0.1 s longer to go in; the others took as long as before.
+
 In a browser (Chromium, 4 processors, the page and its engine in workers), 10.1.0 and 10.0.0 in turn, two runs each:
 
 | In the page | 10.1.0 | 10.0.0 |
@@ -475,10 +492,10 @@ checks of what is read, what follows and what is found, and reads back sentences
 WordNet. CI deploys and releases only after it passes, and the release carries its report (`quality-<version>.md`). It fails when a check
 fails or a number falls below `tests/quality/baseline.txt`.
 
-Release 10.6.0 on the three sets. It reads as 9.0.0 to 10.5.1 do, by the same grammar, and its numbers are the same. 8.5.0 is scored on the same
+Release 10.7.0 on the three sets. It reads as 9.0.0 to 10.6.0 do, by the same grammar, and its numbers are the same. 8.5.0 is scored on the same
 sentences, with the facts judged for 9.0.0 listed, so that both are scored the same way:
 
-| Set | Sentences | Precision 10.6.0 | Precision 8.5.0 | Recall 10.6.0 | Recall 8.5.0 |
+| Set | Sentences | Precision 10.7.0 | Precision 8.5.0 | Recall 10.7.0 | Recall 8.5.0 |
 |---|---:|---:|---:|---:|---:|
 | Held out | 150 | 78.3% (397 of 507) | 75.4% (362 of 480) | 80.1% (121 of 151) | 74.2% (112 of 151) |
 | In whole documents of 449 to 641 KB | 117 | 67.0% (234 of 349) | 70.1% (211 of 301) | 67.6% (50 of 74) | 63.5% (47 of 74) |
@@ -491,7 +508,7 @@ sentences, with the facts judged for 9.0.0 listed, so that both are scored the s
   117 sentences (D088, D097, D100, D112) give 30 of the 115, and gave 3 of the 90. Without the four it is 72.7%, and 69.8% with 8.5.0. What is
   misread in them was not looked at and the grammar was not changed for them, as this set and the held-out one are never used for that.
 - **From facts to sentences and back:** 35 sentence patterns state known facts by how they are made ("Farmers need foods such as {as}, {bs},
-  and {cs}."). Filled with the 8,180 common nouns and 2,501 verbs of WordNet, 10.6.0 finds 99.0% of the 299,954 facts they state and 8.5.0 96.5%;
+  and {cs}."). Filled with the 8,180 common nouns and 2,501 verbs of WordNet, 10.7.0 finds 99.0% of the 299,954 facts they state and 8.5.0 96.5%;
   99.8% and 99.5% of the facts read are stated. The weakest pattern is a list of verbs ("Farmers buy bricks, sell tiles, and ..."), 96.0%. The
   table is in every release's report. It says that these kinds of sentence are read whatever the word, not how good the reader is on real
   text.
