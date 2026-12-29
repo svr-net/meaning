@@ -102,6 +102,8 @@ struct Compiled {
   doers: Map<Int, Made>,         // the kinds of link that say by such a noun what their subject does: "be producer of"
   full: Map<Int, List<Int>>,     // what each short form stands for
   short: Map<Int, List<Int>>,    // the short forms of each name that stand for it alone
+  links: List<KindRead>,         // the kinds of link read so far, until all are (Compiled.more)
+  left: Bool,                    // whether some are not, and with them what the doings, stems, verbs and nouns made are
 }
 
 // How a fact is worded: its kind, denied or not, said to be possible or not, and what that says is done, which is the kind's own
@@ -239,7 +241,17 @@ def Nodes.tell_apart(inout x: Nodes, p: Program, facts: List<Gate>, stated: List
   }
 }
 
+const KINDS_AT_ONCE = 2048;      // kinds of link read in one piece
+
 def compile_program(p: Program) -> Compiled {
+  var c = compile_names(p);
+  while (c.more(p)) {
+  }
+  return c;
+}
+
+// What places the names and finds them, compiled; the kinds of link and the nouns made of other words are left to be read (Compiled.more).
+def compile_names(p: Program) -> Compiled {
   let sc = Schema.of(p);
   let facts = keys(p.facts);
   let named = named_kinds(p, facts);
@@ -298,17 +310,32 @@ def compile_program(p: Program) -> Compiled {
     let alone = one.within(its);
     cycles.append(x.names_of(alone.on_cycles(alone.components(count))));
   }
-  // each kind of link read once: what it says is done, by which verb, and by which noun if it says it by one
-  let links = par_collect(p.kinds, fn(k: Kind) -> KindRead {
-    let doing = k.doing();
-    return KindRead(doing, verb_of(k, doing), doer_said(k));
-  });
-  let doings = collect(links, fn(l: KindRead) => l.doing);
-  let said = collect(links, fn(l: KindRead) => l.noun);
-  let verbs = verbs_of(links);
-  var stems: Map<String, Bool> = map();
-  for d in doings {
-    stems[d.stem] = true;
+  let full = short_forms(p, facts);
+  return Compiled(schema: sc, nodes: x, trees: trees, cycles: cycles, doings: [], stems: map(), verbs: map(), made: map(), makes: map(),
+                  doers: map(), full: full, short: short_ones(full), links: [], left: true);
+}
+
+// A piece more of the kinds of link read, each once: what it says is done, by which verb, and by which noun if it says it by one; and,
+// once all are, the nouns. Whether there was any left.
+def Compiled.more(inout c: Compiled, p: Program) -> Bool {
+  if (!c.left) {
+    return false;
+  }
+  let at = len(c.links);
+  if (at < len(p.kinds)) {
+    for l in par_collect(slice(p.kinds, at, min(len(p.kinds), at + KINDS_AT_ONCE)), fn(k: Kind) -> KindRead {
+      let doing = k.doing();
+      return KindRead(doing, verb_of(k, doing), doer_said(k));
+    }) {
+      c.links.append(l);
+    }
+    return true;
+  }
+  c.doings = collect(c.links, fn(l: KindRead) => l.doing);
+  let said = collect(c.links, fn(l: KindRead) => l.noun);
+  let verbs = verbs_of(c.links);
+  for d in c.doings {
+    c.stems[d.stem] = true;
   }
   // the nouns, each once however many names end in it, and what each is made of
   let heads = par_collect(p.names, fn(n: Named) => match (n.kind) { true => head_word(n.name), false => "", });
@@ -332,31 +359,30 @@ def compile_program(p: Program) -> Compiled {
     "a" => has(sorts, stem),
     _ => has(p.ids, Named(stem, true)),
   }));
-  var made: Map<Int, Made> = map();
-  var makes: Map<String, List<Int>> = map();
   for n in 0 .. len(heads) {
     if (heads[n] == "") {
       continue;
     }
     let m = its[numbers[heads[n]]];
     if (m.of != "") {
-      made[n] = m;
+      c.made[n] = m;
       let key = m.key();
-      if (has(makes, key)) {
-        makes[key].append(n);
+      if (has(c.makes, key)) {
+        c.makes[key].append(n);
       } else {
-        makes[key] = [n];
+        c.makes[key] = [n];
       }
     }
   }
-  var doers: Map<Int, Made> = map();
   for k in 0 .. len(said) {
     if (said[k] != "" && its[numbers[said[k]]].is_doer()) {
-      doers[k] = its[numbers[said[k]]];
+      c.doers[k] = its[numbers[said[k]]];
     }
   }
-  let full = short_forms(p, facts);
-  return Compiled(sc, x, trees, cycles, doings, stems, verbs, made, makes, doers, full, short_ones(full));
+  c.verbs = verbs;
+  c.links = [];
+  c.left = false;
+  return true;
 }
 
 // What each short form stands for, by the facts that say so (reader.conforma, Read.stands).

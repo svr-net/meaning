@@ -368,8 +368,7 @@ def check_both_ways(what: String, p: Program, names: List<String>, finds: List<L
   let c = compile_program(p);
   var answers: List<List<String>> = [];
   for whole in [true, false] {
-    let most = match (whole) { true => 1 << 20, false => 0, };
-    var r = run_of(p, c, most);
+    var r = match (whole) { true => expand(p, c), false => Run.part(p, c), };
     let there = [size(Meaning), edge_count(Meaning)];
     var its: List<String> = [];
     for n in names {
@@ -398,8 +397,8 @@ def check_both_ways(what: String, p: Program, names: List<String>, finds: List<L
     let against = r.findings(p, c);
     its.append("findings\n" + str(against));
     r.answered();
-    check(what + match (most > 0) { true => ": the questions of a program held leave all of it in the space", false => ": those of a part leave the space empty", },
-          [size(Meaning), edge_count(Meaning)] == there && r.whole() == (most > 0) && (there[0] > 0) == (most > 0), str(there) + " " + str([size(Meaning), edge_count(Meaning)]));
+    check(what + match (whole) { true => ": the questions of a program held leave all of it in the space", false => ": those of a part leave the space empty", },
+          [size(Meaning), edge_count(Meaning)] == there && r.whole() == whole && (there[0] > 0) == whole, str(there) + " " + str([size(Meaning), edge_count(Meaning)]));
     answers.append(its);
     renew(Meaning);
   }
@@ -426,7 +425,7 @@ def check_paths() with actor_io, approx_route {
   var ways: List<List<String>> = [];
   var counts: List<Int> = [];
   for whole in [true, false] {
-    var r = run_of(p, c, match (whole) { true => 1 << 20, false => 0, });
+    var r = match (whole) { true => expand(p, c), false => Run.part(p, c), };
     var its: List<String> = [];
     for pair in asked {
       let said = r.path(p, c, pair[0], pair[1]);
@@ -2019,6 +2018,30 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   check("held: what is held is let go before a program is written", await Held("main") ? Forget(), "");
   let after_forget = try await Held("main") ? Answer(held_path, About("mammal", 50));
   check("held: once let go, the next question reads its file", after_forget == alone[1], after_forget);
+  // more facts than are put in the space at once, with the same figures in each piece: `like` asked when only the names are in answers as
+  // when all of it is, and so does every question after it
+  var towns: List<Read> = [];
+  for i in 0 .. FACTS_AT_ONCE + 500 {
+    towns.append(Read(named("town" + str(i)), Kind("S O", "have population"), Value(float(1000 + i % 7), 0, 0), false, false, u32(9 * i)));
+  }
+  for i in 0 .. 40 {
+    towns.append(is_a("town" + str(i), "place", 9 * (len(towns) + i)));
+  }
+  let settled = program_of(towns, "towns");
+  let emptied = await Held("main") ? Forget();
+  let like_alone = try settled.answer(compile_program(settled), Like("town1", 5));
+  let town_alone = try settled.answer(compile_program(settled), About("town1", 5));
+  check("pieces: the import holds what it checked", is_ok(await Held("main") ? Take(held_path, sealed(encode_body(settled, [])))), "");
+  try write_file(held_path, sealed(encode_body(settled, [])));
+  let like_first = try await Held("main") ? Answer(held_path, Like("town1", 5));
+  check("pieces: like asked before the facts are in", like_first == like_alone && like_first != NOTHING_SAYS && edge_count(Meaning) == 0, like_first);
+  let town_next = try await Held("main") ? Answer(held_path, About("town1", 5));
+  check("pieces: the next question asked of all of it", town_next == town_alone && edge_count(Meaning) == len(settled.facts), town_next);
+  let like_next = try await Held("main") ? Answer(held_path, Like("town1", 5));
+  check("pieces: and like again", like_next == like_alone, like_next);
+  let told = await Held("main") ? Told(held_path);
+  check("held: what info says of the program held, and of no other", told == info_text(try decode(try read_file(held_path)), len(try read_file(held_path)), []) &&
+        await Held("main") ? Told(held_dir + "/none.meaning") == "", told);
   for fname in try list_dir(held_dir) {
     try remove_file(held_dir + "/" + fname);
   }
