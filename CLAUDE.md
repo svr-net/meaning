@@ -167,6 +167,11 @@
   needs goes in before its turn, and the rest after it, with the same answers; and what the kinds of link and the names say is read first,
   each word looked up once. Asked at once after a 10.7 MB text is loaded, `ask` takes 0.4 s in place of 5.7 s, the time that reading takes,
   and about 0.1 s or less from 1 s after loading on; `like` still waits for the names, `findings` and a drawing of everything for all of it)
+- "Why we have lists again?!?! ... Everything must be in EC-HNSW!!!!", then "Move them into the space" (settled as: what a short form
+  stands for, what a word is made of and what is made of it, the word the text has for a verb, and which names are on a cycle are asked of
+  the space, by its edges and tags, and the tables that said so beside it are let go once all of the program is in, as is the list of which
+  fact names what; while the page is still loading, and in a command that answers one question, those only choose what to put in, or are
+  read where the facts are not in yet. Still beside the space are what lies in what, by which text, and what each kind of link says is done)
 
 The specification these add up to, as confirmed with the owner:
 

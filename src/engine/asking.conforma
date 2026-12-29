@@ -514,7 +514,7 @@ def Files.answer(f: Files, q: Question) -> Result<String, String> with io, actor
     Like(name, _) => {
       // its facts, and those that say the same of another: alike but for the end where it stands
       try f.gather(inout g, forms_asked(name), 0);
-      let ends = g.program.ends_beside(compile_program(g.program).asked(g.program, name));
+      let ends = g.program.ends_beside(g.program.asked_all([name]));
       try f.gather_ends(inout g, ends);
     }
     Drawing(name, _) => {
@@ -525,7 +525,7 @@ def Files.answer(f: Files, q: Question) -> Result<String, String> with io, actor
       } else {
         try f.named(inout g, [name], DOWN, NEVER);
         let c = compile_program(g.program);
-        let its = c.beyond(g.program, c.asked(g.program, name), false, NEVER);
+        let its = c.beyond(g.program, g.program.asked_all([name]), false, NEVER);
         try f.follow(inout g, concat([name], its), UP, NEVER);
       }
     }
@@ -559,26 +559,28 @@ def Files.named(f: Files, inout g: Gathered, names: List<String>, way: Int, turn
   for name in names {
     try f.gather(inout g, forms_asked(name), 0);
   }
-  let also = g.program.names_at(compile_program(g.program).asked_all(g.program, names));
+  let also = g.program.names_at(g.program.asked_all(names));
   try f.gather(inout g, also, 0);
   try f.follow(inout g, names, way, turns);
   if (way == DOWN) {
     let c = compile_program(g.program);
-    let its = c.beyond(g.program, c.asked_all(g.program, names), false, turns);
+    let its = c.beyond(g.program, g.program.asked_all(names), false, turns);
     try f.gather(inout g, its, 0);
   }
   return Ok();
 }
 
-def Compiled.asked_all(c: Compiled, p: Program, names: List<String>) -> List<Int> {
-  return dedup(fold(names, [], fn(ids: List<Int>, name: String) => concat(ids, c.asked(p, name))));
+// The names some names ask about in what was gathered, as its facts say (Run.asked).
+def Program.asked_all(p: Program, names: List<String>) -> List<Int> with actor_io {
+  let r = Run.none(Schema.of(p), Nodes.of(p), Some(Picks.of(p)));
+  return dedup(fold(names, [], fn(ids: List<Int>, name: String) => concat(ids, r.asked(p, name))));
 }
 
 // The facts that say what some names lie in, or what lies in them, and so on from what was gathered, until there are no more.
 def Files.follow(f: Files, inout g: Gathered, names: List<String>, way: Int, turns: Int) -> Result<Unit, String> with io, actor_io {
   while (true) {
     let c = compile_program(g.program);
-    var ids = c.asked_all(g.program, names);
+    var ids = g.program.asked_all(names);
     var next: List<String> = [];
     if (way == UP) {
       let more = c.lifted(g.program, ids);
@@ -625,7 +627,7 @@ def Files.path(f: Files, a: String, b: String) -> Result<String, String> with io
     for i in 0 .. 2 {
       var ids: Map<Int, Bool> = map();
       for name in last[i] {
-        for id in match (steps == 2) { true => c.asked(p, name), false => p.called(name), } {
+        for id in match (steps == 2) { true => p.asked_all([name]), false => p.called(name), } {
           ids[id] = true;
         }
       }

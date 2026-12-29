@@ -411,13 +411,15 @@ def check_both_ways(what: String, p: Program, names: List<String>, finds: List<L
   let c = compile_program(p);
   var answers: List<List<String>> = [];
   var full = [0, 0];
+  var held = c;       // what is beside a program held whole in the space, less what only said what to put there
+  held.let_go();
   for whole in [true, false] {
     var r = match (whole) { true => expand(p, c), false => Run.part(p, c), };
     let there = [size(Meaning), edge_count(Meaning)];
     if (whole) {
       full = there;
     }
-    let its = asked_all(inout r, p, c, names, finds);
+    let its = asked_all(inout r, p, match (whole) { true => held, false => c, }, names, finds);
     answers.append(its);
     check(what + match (whole) { true => ": the questions of a program held leave all of it in the space", false => ": those of a part leave the space empty", },
           [size(Meaning), edge_count(Meaning)] == there && r.whole() == whole && (there[0] > 0) == whole, str(there) + " " + str([size(Meaning), edge_count(Meaning)]));
@@ -436,10 +438,10 @@ def check_both_ways(what: String, p: Program, names: List<String>, finds: List<L
   }
   while (r.more_facts(p, c)) {
   }
-  let late = asked_all(inout r, p, c, names, finds);
+  let late = asked_all(inout r, p, held, names, finds);
   check(what + ": the same asked before all of it is in, and again after", differing(answers[0], early) + differing(answers[0], late) == "",
         differing(answers[0], early) + differing(answers[0], late));
-  check(what + ": then all of it is in, each once", [size(Meaning), edge_count(Meaning)] == full && r.full(p, c) && some[0] > 0, str(full) + " " + str(some) + " " +
+  check(what + ": then all of it is in, each once", [size(Meaning), edge_count(Meaning)] == full && r.full() && some[0] > 0, str(full) + " " + str(some) + " " +
         str([size(Meaning), edge_count(Meaning)]));
   renew(Meaning);
 }
@@ -1427,9 +1429,11 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   check("ask: a name asks for its short form too", contains_text(long_name, "TEALS train teacher") &&
         contains_text(long_name, "Technology Education and Literacy in Schools need money"), long_name);
   let two_things = try read_text(g, "The Climate Action Fund (CAF) helps farmers. The Canadian Armed Forces (CAF) use ships. The CAF needs sailors.", o);
-  let of_two = compile_program(two_things);
   check("short forms: one given twice stands for the last, and is asked for by neither name", contains(lines_of(two_things), "Canadian Armed Forces be CAF") &&
-        contains(lines_of(two_things), "Canadian Armed Forces need sailor") && len(of_two.full) == 1 && len(of_two.short) == 0, str(lines_of(two_things)));
+        contains(lines_of(two_things), "Canadian Armed Forces need sailor") && len(two_things.asked_all(["CAF"])) == 3 &&
+        len(two_things.asked_all(["Canadian Armed Forces"])) == 1 && len(two_things.asked_all(["Climate Action Fund"])) == 1, str(lines_of(two_things)));
+  check_both_ways("short forms", two_things, ["CAF", "Climate Action Fund", "Canadian Armed Forces", "sailor"], [["CAF", "?", "?"]]);
+  check_both_ways("a short form of one thing", funds, ["CAF", "Climate Action Fund"], [["CAF", "opposes", "?"]]);
   let caf = try funds.answer(compile_program(funds), About("CAF", 20));
   check("ask: a short form asks for what it stands for", contains_text(caf, "\nClimate Action Fund (individual)\n") &&
         contains_text(caf, "Climate Action Fund oppose tariff"), caf);
@@ -1772,9 +1776,11 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   for k in run2.tree(kind).above(below_cycle.id_of(Named("feline", true))) {
     feline_is.append(below_cycle.names[k].name);
   }
+  let on_it = collect(run2.circle(sc.names[kind]), fn(k: Int) => below_cycle.names[k].name);
   renew(Meaning);
   check("caps: below a cycle, what is on it does not follow", kitten_is == ["cat"] && feline_is == ["animal"],
         str(kitten_is) + " " + str(feline_is));
+  check("caps: the names on a cycle are marked in the space", on_it == ["cat", "feline"], str(on_it));
 
   // ---- what names say, and what places nothing
   check("names: the kinds a name says it is", wider_names("low air quality") == ["air quality", "quality"] &&

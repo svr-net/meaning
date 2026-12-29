@@ -1,4 +1,4 @@
-// A program compiled for its questions: what they need of all of it, worked out once and the same every time from its facts
+// A program compiled for its questions: what they and the space need of all of it, worked out once and the same every time from its facts
 // alone. The page and `meaning serve` hold it beside the program for as long as the file stays as it is, and with it the space
 // the whole program expands into (held.conforma, world.conforma); a command that answers one question compiles it for that one,
 // with the lists that say which facts to put in the space for it (Picks). No file holds it: it follows from the facts.
@@ -10,7 +10,6 @@
 //   the doings       what each kind says is done (program.conforma, Kind.doing)
 //   the nouns made   the kinds a suffix makes of another word the program has: "production" and "crop production" of the verb
 //   of other words   "produce", "toxicity" of the adjective "toxic", "leadership" of the noun "leader" (english.conforma, made_of)
-//   the short forms  what each stands for, as the texts say ("CAF": the Climate Action Fund)
 //   the wordings     what a fact says is done, in the words of its kind or, by such a noun, of its stem (Compiled.wording)
 
 import "std:list";
@@ -93,15 +92,14 @@ struct Compiled {
   schema: Schema,
   nodes: Nodes,
   trees: List<Tree>,             // of every name and use of one, without cycles
-  cycles: List<List<Int>>,       // the names of each on a cycle, as one text states it
+  cycles: List<List<Int>>,       // the names of each on a cycle, as one text states it. This, the stems, the verbs, the nouns made, what they
+                                 // are made of and the doers only say what to put in the space, and are let go once all is there (let_go)
   doings: List<Doing>,           // of each kind
   stems: Map<String, Bool>,      // the stems those say something by
   verbs: Map<String, String>,    // the verbs the facts are said by: each one's mark, and the verb as the text gives it
   made: Map<Int, Made>,          // the kinds made of one of them, of an adjective or of another kind
   makes: Map<String, List<Int>>, // and those of each (Made.key)
   doers: Map<Int, Made>,         // the kinds of link that say by such a noun what their subject does: "be producer of"
-  full: Map<Int, List<Int>>,     // what each short form stands for
-  short: Map<Int, List<Int>>,    // the short forms of each name that stand for it alone
   words: Words,                // what the doings, stems, verbs and nouns made are worked out from, until they are (Compiled.more)
   left: Bool,                    // whether they are not yet
 }
@@ -362,9 +360,18 @@ def compile_names(p: Program) -> Compiled {
     let alone = one.within(its);
     cycles.append(x.names_of(alone.on_cycles(alone.components(count))));
   }
-  let full = short_forms(p, facts);
   return Compiled(schema: sc, nodes: x, trees: trees, cycles: cycles, doings: [], stems: map(), verbs: map(), made: map(), makes: map(),
-                  doers: map(), full: full, short: short_ones(full), words: Words.none(), left: true);
+                  doers: map(), words: Words.none(), left: true);
+}
+
+// What only says what to put in the space let go, once all of the program is there: the space says it from then on (Run.more_facts).
+def Compiled.let_go(inout c: Compiled) {
+  c.cycles = [];
+  c.stems = map();
+  c.verbs = map();
+  c.made = map();
+  c.makes = map();
+  c.doers = map();
 }
 
 // A piece more of the kinds of link read, then of the names; and, once all are, what they say by and the nouns made. Whether there was
@@ -430,54 +437,31 @@ def Compiled.more(inout c: Compiled, p: Program) -> Bool {
   return true;
 }
 
-// What each short form stands for, by the facts that say so (reader.conforma, Read.stands).
-def short_forms(p: Program, facts: List<Gate>) -> Map<Int, List<Int>> {
-  var out: Map<Int, List<Int>> = map();
-  let says = Kind("MX", W_BE);
-  if (!has(p.kind_ids, says)) {
-    return out;
-  }
-  let by = p.kind_ids[says];
-  for g in facts {
-    if (g.rel != by || g.neg || g.hedged) {
-      continue;
-    }
-    match (g.o) {
-      Ent(o) => {
-        for turned in [false, true] {
-          let short = match (turned) { true => g.s, false => o, };
-          let full = match (turned) { true => o, false => g.s, };
-          if (is_short_for(p.names[short].name, p.names[full].name)) {
-            if (has(out, short)) {
-              if (!contains(out[short], full)) {
-                out[short].append(full);
-              }
-            } else {
-              out[short] = [full];
-            }
-          }
-        }
-      }
-      _ => {}
-    }
-  }
-  return out;
+// The kind of link that says what a short form stands for ("Climate Action Fund be CAF"; reader.conforma, Read.stands), by its number (-1: none).
+def Program.short_kind(p: Program) -> Int {
+  return match (get(p.kind_ids, Kind("MX", W_BE))) { Some(k) => k, None => -1, };
 }
 
-// The short forms of each name that stand for it alone.
-def short_ones(full: Map<Int, List<Int>>) -> Map<Int, List<Int>> {
-  var out: Map<Int, List<Int>> = map();
-  for short in keys(full) {
-    let all = full[short];
-    if (len(all) == 1) {
-      if (has(out, all[0])) {
-        out[all[0]].append(short);
-      } else {
-        out[all[0]] = [short];
-      }
+// What a name stands for as a short form, and the short forms that stand for it, as facts of that kind that name it say.
+struct StandsFor {
+  full: List<Int>,
+  short: List<Int>,
+}
+
+def Program.shorts(p: Program, n: Int, facts: List<Gate>) -> StandsFor {
+  var out = StandsFor([], []);
+  for g in facts {
+    let other = match (g.o) { Ent(o) => match (o == n) { true => g.s, false => o, }, _ => n, };
+    if (other == n) {
+      continue;
+    }
+    if (is_short_for(p.names[n].name, p.names[other].name)) {
+      out.full.append(other);
+    } else if (is_short_for(p.names[other].name, p.names[n].name)) {
+      out.short.append(other);
     }
   }
-  return out;
+  return StandsFor(dedup(out.full), dedup(out.short));
 }
 
 // The facts by a name at either end and by their kind: which of them to put in the space for one question. A program held whole
