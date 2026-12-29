@@ -416,4 +416,9 @@ ok held: after an error the next question reads its file
 ok held: the first file read again after another
 ok held: what is held is let go before a program is written
 ok held: once let go, the next question reads its file
+ok pieces: the import holds what it checked
+ok pieces: like asked before the facts are in
+ok pieces: the next question asked of all of it
+ok pieces: and like again
+ok held: what info says of the program held, and of no other
 done
