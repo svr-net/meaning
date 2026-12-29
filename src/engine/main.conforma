@@ -508,7 +508,7 @@ def serve(c: Cli) -> Result<Unit, String> with io, actor_io, approx_route {
   let out = stdout();
   // (which grammars the program names is asked of it only where none is at hand)
   try c.know(match (file_exists(grammar_path()) || !file_exists(path)) { true => None, false => try c.last_grammar(), });
-  let _ = await Held("main") ? Hold(path);   // a program that cannot be read is an error of the first question
+  let _ = await Held("main") ? Hold(path, 300s);   // a program that cannot be read is an error of the first question
   while (true) {
     match (try read_line(input)) {
       None => {

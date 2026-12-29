@@ -97,7 +97,8 @@ and carries its report.
    scanning the space. What holds an entry is therefore what one text says of it, step by step. Two places lie apart when neither holds the other and nothing lies in both, whether or not their
    spheres touch. The spheres go in 4,096 to a message (`fit_caps`) and come out the same way (`remove_all`), and
    the space keeps links between near neighbours, the HNSW of its index, made for all names together: by `serve` when the program is loaded, on the page
-   at the first `like`. `like` searches along those links and answers with the names near one of which the texts say something alike, the most said of both first. An entry of a name is called by the name's number in the program, so what a walk through the space
+   a little at a time between questions, so that none waits for them. `like` searches along those links, or, until they are all there, compares the name with
+   every entry, and answers with the names near one of which the texts say something alike, the most said of both first. An entry of a name is called by the name's number in the program, so what a walk through the space
    comes to is the program's record itself, with no list between them. A poodle is a dog, a dog a mammal and a pet, so a poodle is a pet, a mammal and an animal.
    A name that holds nothing is a point where the spheres of what holds it overlap (`fit_caps` with a radius of 0: Conforma
    chooses where by the spheres, not by their order); a name in no tree is a point on the band between the worlds, inside no
@@ -298,7 +299,9 @@ came before it. The page shows how much of a file it has read. A file named `.js
 sections, and the grammar and its words under their SHA-256, as the command's store holds them. A kept file is read when a question
 needs it, not when the page opens; branches that a release up to 10.0.0 kept are carried over at the first visit. Two pages open at once
 each have the store as it was when they loaded: read into a branch from one of them at a time. A branch's program is
-decoded by its first question and kept for the next ones, until the branch is written again. The page draws the space a question runs in
+put in the space once the branch is written, or by the first question to it, and kept for the next ones until the branch is written again; its links
+between near names are made after that, 20 ms at a time while no question waits. The engine uses WebAssembly's vector instructions, which Safari has
+since 16.4. The page draws the space a question runs in
 (`space`): the spheres inside one another by the links Conforma's space keeps;
 clicking a sphere shows what holds it (`over`) and what it holds (`under`), and goes on into its own space. Of a branch with
 more spheres than can be told apart it draws 60: those that lie inside the most others, each with all that holds it. It draws
@@ -378,8 +381,12 @@ sections of 40,000 facts, 32 of them listed by two indexes, takes 1/3.2 of the t
 of it; the same questions took 0.05 to 1.3 s and at most 282 MiB. How long a question takes on thousands of sections: not verified.
 
 In the page's engine (WebAssembly, one thread, under Node.js, two runs) the first question to the 10.7 MB program takes 5.5 s, at 386 and
-392 MiB, and the next ones 3 to 19 ms, the first `findings` 0.2 s. With 10.2.0 it took 5.0 and 5.4 s, at 390 and 395 MiB. The first `like` makes
-the links between near names there, on that one thread, and took 12 s; the next ones took 10 and 16 ms, at 455 MiB.
+392 MiB, and the next ones 3 to 19 ms, the first `findings` 0.2 s. With 10.2.0 it took 5.0 and 5.4 s, at 390 and 395 MiB, and
+the first `like` 12 s, as it had the links between near names made. With 10.3.0 the first question took 4.3 s, at 404 and 410 MiB, and the first `like` right
+after it 52 and 55 ms, comparing the name with every entry; all links were made 4.9 and 5.0 s after the first question, in steps of at most 30 ms, and `like`
+took 11 and 12 ms along them, at 472 and 475 MiB. For 36 names, `like` answered the same to the byte before and after. On the page in Chromium, the program put in as a file,
+the first `like` as the first question took 48 and 64 ms when asked 5 s later (a third run, 6 s later, 35 ms), and 4.4 s when asked at once, as the program is put in the space first;
+with 10.2.0, asked at once, 14.9 s.
 
 In a browser (Chromium, 4 processors, the page and its engine in workers), 10.1.0 and 10.0.0 in turn, two runs each:
 

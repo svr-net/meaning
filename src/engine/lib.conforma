@@ -393,6 +393,12 @@ export def find_facts(branch: String, subject: String, kind: String, object: Str
   return ok_or_fail(await Held("main") ? Answer(branch_path(REPO, branch), Saying(subject, kind, object, limit)));
 }
 
+// The branch held before a question asks for it, and more of its links between near neighbours made, for about `ms` milliseconds:
+// whether there is nothing left to do. meaning.js asks for it while no question waits.
+export def get_ready(branch: String, ms: Int) -> Bool with io, actor_io {
+  return match (await Held("main") ? Hold(branch_path(REPO, branch), 1ms * ms)) { Ok(all) => all, Err(_) => true, };
+}
+
 // The space a question about `name` runs in (every name, when `name` is empty), as lines the page draws (space_text).
 export def space_lines(branch: String, name: String, most: Int) -> String with io, actor_io, approx_route {
   return ok_or_fail(await Held("main") ? Answer(branch_path(REPO, branch), Drawing(name, most)));
