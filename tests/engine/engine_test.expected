@@ -189,6 +189,7 @@ ok texts: a source read again adds no place
 ok uses: a name is told apart in the texts that say what it is
 ok uses: each lies in what its text says it is
 ok uses: what follows is what one text says
+ok uses: the spheres hold what the edges say
 ok uses: a fact is an edge between the names as its text uses them
 ok uses: and one between the names themselves
 ok texts: the questions of a program held leave all of it in the space
@@ -295,11 +296,11 @@ ok a cut text: answered as one file answers: Between(kind198, kind130)
 ok merge joins the facts and their kinds
 ok a source merged twice is one source
 ok trees: one, of kinds, stated by what says one thing is another
-ok trees: no kind is read as following a tree up
 ok caps: what a poodle is follows
 ok caps: what lies in mammal
 ok caps: a fact of no tree places nothing
 ok caps: the facts on a cycle place nothing
+ok caps: the spheres hold what the edges say
 ok caps: one sphere for each name that holds something
 ok caps: a name with two holders lies in their lens
 ok caps: holders that share a name cross

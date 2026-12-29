@@ -71,13 +71,43 @@ def is_a(s: String, o: String, at: Int) -> Read {
   return said(s, "S O", "be", o, at);
 }
 
-// What a name lies in, in a tree of a run, by name.
-def names_above(run: Run, p: Program, tree: Int, name: String) -> List<String> with actor_io, approx_route {
-  var out: List<String> = [];
-  for k in run.tree(tree).above(p.id_of(Named(name, !(name == "Samaki")))) {
-    out.append(p.names[k].name);
-  }
+// What a name, or a use of one, lies in, by name, as the edges of the space say it: what is held beside them says nothing of it (Compiled.let_go).
+def above(run: Run, p: Program, node: Int) -> List<String> with actor_io {
+  return walked(run, p, node, true);
+}
+
+def names_above(run: Run, p: Program, name: String) -> List<String> with actor_io {
+  return above(run, p, p.id_of(Named(name, !(name == "Samaki"))));
+}
+
+// What lies in it.
+def below(run: Run, p: Program, node: Int) -> List<String> with actor_io {
+  return walked(run, p, node, false);
+}
+
+def walked(run: Run, p: Program, node: Int, up: Bool) -> List<String> with actor_io {
+  var c = compile_program(p);
+  c.let_go();
+  var out = collect(run.ways(c, 1, [node], up, NEVER).names, fn(n: Int) => p.names[n].name);
   sort(inout out);
+  return out;
+}
+
+// The names whose spheres do not hold just what the edges of the space say to lie in them, of those that lie in the spheres of all that holds
+// them.
+def spheres_unlike_edges(run: Run, p: Program) -> List<String> with actor_io {
+  var c = compile_program(p);
+  c.let_go();
+  var out: List<String> = [];
+  for n in 0 .. len(p.names) + len(run.nodes.uses) {
+    var by_edges = keep(keys(run.ways(c, 1, [n], true, NEVER).nodes), fn(k: Int) => k != n);
+    sort(inout by_edges);
+    var by_spheres = keep(collect(over(Meaning, entry_of(n)), fn(h: Hit<Meaning>) => node_at(h.name)), fn(k: Int) => k >= 0);
+    sort(inout by_spheres);
+    if (by_edges != by_spheres && !has(run.loose, n) && !any(by_edges, fn(k: Int) => has(run.loose, k))) {
+      out.append(p.names[run.nodes.name(n)].name);
+    }
+  }
   return out;
 }
 
@@ -295,16 +325,11 @@ def check_texts() with io, actor_io, approx_route {
   check("uses: a name is told apart in the texts that say what it is", len(used) == 2 && len(c.nodes.uses_of(neuron)) == 0 &&
         len(c.nodes.uses_of(p.id_of(Named("cell", true)))) == 1 && c.nodes.names_of(used) == [dog], str(len(c.nodes.uses)));
   let run = expand(p, c);
-  let tree = run.tree(1);
-  let called = fn(ns: List<Int>) -> List<String> {
-    var out = collect(c.nodes.names_of(ns), fn(n: Int) => p.names[n].name);
-    sort(inout out);
-    return out;
-  };
-  check("uses: each lies in what its text says it is", called(tree.above(used[0])) == ["pet"] && called(tree.above(used[1])) == ["mammal", "pet"] &&
-        len(run.loose) == 0, str(called(tree.above(used[0]))) + " " + str(called(tree.above(used[1]))));
-  check("uses: what follows is what one text says", called(tree.above(poodle)) == ["dog", "mammal", "pet"] && called(tree.above(neuron)) == ["cell"],
-        str(called(tree.above(poodle))) + " " + str(called(tree.above(neuron))));
+  check("uses: each lies in what its text says it is", above(run, p, used[0]) == ["pet"] && above(run, p, used[1]) == ["mammal", "pet"] &&
+        len(run.loose) == 0, str(above(run, p, used[0])) + " " + str(above(run, p, used[1])));
+  check("uses: what follows is what one text says", above(run, p, poodle) == ["dog", "mammal", "pet"] && above(run, p, neuron) == ["cell"],
+        str(above(run, p, poodle)) + " " + str(above(run, p, neuron)));
+  check("uses: the spheres hold what the edges say", spheres_unlike_edges(run, p) == [], str(spheres_unlike_edges(run, p)));
   let joins = keep(run.edges_naming(dog), fn(e: List<String>) => starts_with(e[1], JOINS));
   check("uses: a fact is an edge between the names as its text uses them", len(run.edges_naming(dog)) - len(joins) == 4 &&
         len(run.said(p, run.edges_naming(dog))) == 3, str(run.edges_naming(dog)));
@@ -359,7 +384,7 @@ def findings_in(p: Program, limit: Int) -> String with actor_io, approx_route {
 
 // The edge that says a fact of a program put in the space.
 def edge_said(r: Run, p: Program, g: Gate) -> List<String> {
-  return r.edge(g, compile_program(p).wording(p, g));
+  return edge(g, compile_program(p).wording(p, g));
 }
 
 // Questions of every kind about a program and their answers.
@@ -508,8 +533,8 @@ def check_stems(g: Grammared) -> Result<Unit, String> with actor_io, approx_rout
   check("made of an adjective or a noun: an edge to the adjective's sphere, or to the noun's own entry", stem_of("toxicity") == "-ity a toxic" &&
         meets(Meaning, "a toxic", "inside") == [LINKS] &&
         stem_of("leadership") == "-ship " + run_sorts.entry(sorts.find("leader")[0]), stem_of("toxicity") + ", " + stem_of("leadership"));
-  check("made of an adjective or a noun: that places nothing", len(names_above(run_sorts, sorts, 1, "leadership")) == 0 &&
-        len(names_above(run_sorts, sorts, 1, "colonist")) == 0, "");
+  check("made of an adjective or a noun: that places nothing", len(names_above(run_sorts, sorts, "leadership")) == 0 &&
+        len(names_above(run_sorts, sorts, "colonist")) == 0, "");
   renew(Meaning);
   let steps = try sorts.answer(of_sorts, About("leadership", 20));
   check("ask: what a word is made of, step by step, and what is made of it", contains_text(steps, "\n  made of    leader + -ship, leader = lead + -er\n") &&
@@ -1707,75 +1732,46 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   let sc = Schema.of(p);
   let kind = sc.named("kind");
   check("trees: one, of kinds, stated by what says one thing is another", sc.count() == 1 && kind == 1 && sc.says[kind] == "be" &&
-        !sc.exclusive[kind] && sc.places[kind_of(p, "S O", "be")] == kind && sc.places[kind_of(p, "S O M J", "be capital of")] == 0 &&
+        sc.places[kind_of(p, "S O", "be")] == kind && sc.places[kind_of(p, "S O M J", "be capital of")] == 0 &&
         Kind("MX", "be").places() && !Kind("S O", "may be").places(), str(sc.names));
-  var lifting = 0;
-  for l in sc.lifts {
-    lifting += l;
-  }
-  check("trees: no kind is read as following a tree up", lifting == 0, str(lifting));
-  let run = expand(p, compile_program(p));
+  let compiled = compile_program(p);
+  let run = expand(p, compiled);
   let poodle = p.id_of(Named("poodle", true));
-  var is: List<String> = [];
-  for k in run.tree(kind).above(poodle) {
-    is.append(p.names[k].name);
-  }
-  sort(inout is);
+  let is = above(run, p, poodle);
   check("caps: what a poodle is follows", is == ["animal", "dog", "mammal", "pet"], str(is));
   let mammal = p.id_of(Named("mammal", true));
-  var under: List<String> = [];
-  for k in run.tree(kind).below(mammal, 100) {
-    under.append(p.names[k].name);
-  }
-  sort(inout under);
-  check("caps: what lies in mammal", under == ["dog", "dolphin", "poodle", "shark"], str(under));
+  let within = below(run, p, mammal);
+  check("caps: what lies in mammal", within == ["dog", "dolphin", "poodle", "shark"], str(within));
   let warsaw = p.id_of(Named("Warsaw", false));
-  check("caps: a fact of no tree places nothing", len(run.tree(kind).above(warsaw)) == 0 && !has(run.tree(kind).of, warsaw), "");
+  check("caps: a fact of no tree places nothing", above(run, p, warsaw) == [] && over(Meaning, entry_of(warsaw)) == [], "");
   let pet = p.id_of(Named("pet", true));
   let cat = p.id_of(Named("cat", true));
   let feline = p.id_of(Named("feline", true));
-  check("caps: the facts on a cycle place nothing", len(run.tree(kind).above(cat)) == 0 && len(run.tree(kind).above(feline)) == 0 &&
-        !has(run.tree(kind).of, cat) && !has(run.tree(kind).of, feline), str(len(run.tree(kind).above(cat))) + " above cat");
+  check("caps: the facts on a cycle place nothing", above(run, p, cat) == [] && above(run, p, feline) == [] &&
+        grade(Meaning, entry_of(cat)) != SPHERE && grade(Meaning, entry_of(feline)) != SPHERE, str(above(run, p, cat)) + " above cat");
+  check("caps: the spheres hold what the edges say", spheres_unlike_edges(run, p) == [], str(spheres_unlike_edges(run, p)));
   // One sphere for each name that holds something, and none for another: no copies.
   var one_each = true;
   for t in 1 .. sc.count() + 1 {
-    let g = run.tree(t);
-    var nspheres = 0;
-    for sl in g.slots {
-      if (sl.node >= 0) {
-        nspheres += 1;
-        one_each = one_each && has(g.tree.children, sl.node) && g.of[sl.node] == g.by_name[sl.name];
-      }
-    }
-    one_each = one_each && nspheres == len(keys(g.tree.children)) - g.unplaced && nspheres == len(g.of);
+    let holding = keys(compiled.trees[t - 1].children);
+    one_each = one_each && len(exact_where(Meaning, axis(0, 1.0), size(Meaning), sc.names[t])) == len(holding) - run.tally.unplaced &&
+               all(holding, fn(n: Int) => grade(Meaning, entry_of(n)) == SPHERE);
   }
-  check("caps: one sphere for each name that holds something", one_each, "");
+  check("caps: one sphere for each name that holds something", one_each && run.tally.unplaced == 0, "");
   // A dog is a mammal and a pet: one sphere, in the lens of the two, which cross.
   let dog = p.id_of(Named("dog", true));
-  let g_kind = run.tree(kind);
-  let dog_in = meets(Meaning, g_kind.slots[g_kind.of[dog]].name, "inside");
+  let dog_in = meets(Meaning, entry_of(dog), "inside");
   check("caps: a name with two holders lies in their lens",
-        contains(dog_in, g_kind.slots[g_kind.of[mammal]].name) && contains(dog_in, g_kind.slots[g_kind.of[pet]].name) && g_kind.lens >= 1 &&
-        len(g_kind.links_of(dog)) == 0, str(dog_in));
-  check("caps: holders that share a name cross",
-        contains(meets(Meaning, g_kind.slots[g_kind.of[pet]].name, "overlaps"), g_kind.slots[g_kind.of[mammal]].name), "");
-  var crosses: List<String> = [];
-  for k in run.tree(kind).crosses(run.nodes, mammal, 10) {
-    crosses.append(p.names[k].name);
-  }
+        contains(dog_in, entry_of(mammal)) && contains(dog_in, entry_of(pet)) && run.tally.lens >= 1 && !has(run.loose, dog), str(dog_in));
+  check("caps: holders that share a name cross", contains(meets(Meaning, entry_of(pet), "overlaps"), entry_of(mammal)), "");
+  let crosses = collect(run.crosses(compiled, kind, mammal, 10), fn(k: Int) => p.names[k].name);
   check("caps: concepts that cross", contains(crosses, "pet"), str(crosses));
   renew(Meaning);
   let below_cycle = program_of([is_a("kitten", "cat", 0), is_a("cat", "feline", 20), is_a("feline", "cat", 40), is_a("feline", "animal", 60)],
                                "cycle");
   let run2 = expand(below_cycle, compile_program(below_cycle));
-  var kitten_is: List<String> = [];
-  for k in run2.tree(kind).above(below_cycle.id_of(Named("kitten", true))) {
-    kitten_is.append(below_cycle.names[k].name);
-  }
-  var feline_is: List<String> = [];
-  for k in run2.tree(kind).above(below_cycle.id_of(Named("feline", true))) {
-    feline_is.append(below_cycle.names[k].name);
-  }
+  let kitten_is = above(run2, below_cycle, below_cycle.id_of(Named("kitten", true)));
+  let feline_is = above(run2, below_cycle, below_cycle.id_of(Named("feline", true)));
   let on_it = collect(run2.circle(sc.names[kind]), fn(k: Int) => below_cycle.names[k].name);
   renew(Meaning);
   check("caps: below a cycle, what is on it does not follow", kitten_is == ["cat"] && feline_is == ["animal"],
@@ -1791,18 +1787,18 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
                             said("event", "D S O", "be", "success", 120), said("crop", "M J", "such as", "barley", 140),
                             said("Samaki", "S O", "be", "Nile", 160), is_a("bear", "polar bear", 180)], "names");
   let run3 = expand(by_name, compile_program(by_name));
-  let smoke = names_above(run3, by_name, kind, "smoke detector");
+  let smoke = names_above(run3, by_name, "smoke detector");
   check("caps: a kind lies in the kind its name says it is", smoke == ["detector", "device"], str(smoke));
-  let koalas = names_above(run3, by_name, kind, "koala bear");
+  let koalas = names_above(run3, by_name, "koala bear");
   check("caps: but where the text denies it", koalas == [], str(koalas));
-  let polar = names_above(run3, by_name, kind, "polar bear");
-  let bears = names_above(run3, by_name, kind, "bear");
+  let polar = names_above(run3, by_name, "polar bear");
+  let bears = names_above(run3, by_name, "bear");
   check("caps: on a cycle a name outweighs what is stated", polar == ["animal", "bear"] && bears == [], str(polar) + " " + str(bears));
-  let events = names_above(run3, by_name, kind, "event");
+  let events = names_above(run3, by_name, "event");
   check("caps: what is said of one of a kind places no kind", events == [], str(events));
-  let barley = names_above(run3, by_name, kind, "barley");
+  let barley = names_above(run3, by_name, "barley");
   check("caps: a sort lies in what has it", barley == ["crop"], str(barley));
-  let samaki = names_above(run3, by_name, kind, "Samaki");
+  let samaki = names_above(run3, by_name, "Samaki");
   check("caps: nothing lies in one individual", samaki == [], str(samaki));
   renew(Meaning);
 
@@ -1901,8 +1897,8 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   check("made of a verb: an edge to its verb's sphere, by the suffix's entry", contains(nouns, "production-ion") && contains(nouns, "producer-er") &&
         contains(nouns, "crop production-ion") && len(nouns) == 3 && meets(Meaning, "-ion", "inside") == [MADE_BY] &&
         meets(Meaning, MADE_BY, "inside") == [LINKS], str(nouns));
-  check("made of a verb: what a word is made of places nothing", len(names_above(of_words, made, 1, "production")) == 0 &&
-        len(names_above(of_words, made, 1, "producer")) == 0 && names_above(of_words, made, 1, "crop production") == ["production"], "");
+  check("made of a verb: what a word is made of places nothing", len(names_above(of_words, made, "production")) == 0 &&
+        len(names_above(of_words, made, "producer")) == 0 && names_above(of_words, made, "crop production") == ["production"], "");
   renew(Meaning);
   let who = try made.answer(words_of, Saying("?", "produces", "oil", 20));
   check("find: what is said by a noun made of the verb, apart from what is stated", starts_with(who, "  by a noun made of it\n    production of oil\t") &&

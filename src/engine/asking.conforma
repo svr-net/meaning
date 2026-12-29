@@ -416,22 +416,16 @@ def Files.naming(f: Files, names: List<String>, way: Int, also: List<String>) ->
 
 // The names that some lie in or, with `up` false, that lie in them, as their own words and the facts gathered say it: as one text does, or
 // with `turns` ONCE also as two do, if they mean one thing by a word.
-def Compiled.beyond(c: Compiled, p: Program, ids: List<Int>, up: Bool, turns: Int) -> List<String> {
+def Compiled.beyond(c: Compiled, p: Program, ids: List<Int>, up: Bool, turns: Int) -> List<String> with actor_io {
   var out: Map<Int, Bool> = map();
   if (len(ids) > 0) {
-    for t in c.trees {
-      for n in t.ways(c.nodes, c.nodes.all_of(ids), up, turns).names {
+    for t in 1 .. len(c.trees) + 1 {
+      for n in c.nodes.ways(c.nodes.all_of(ids), up, turns, fn(nodes: List<Int>, up: Bool) => c.next(t, nodes, up)).names {
         out[n] = true;
       }
     }
   }
   return p.names_at(keys(out));
-}
-
-// What some names are said to be located in or part of and such: what a fact of them says holds of all that this lies in too.
-def Compiled.lifted(c: Compiled, p: Program, ids: List<Int>) -> List<Int> {
-  let mine = keep(keys(p.facts), fn(g: Gate) => contains(ids, g.s) && c.schema.lift_of(g) > 0);
-  return dedup(collect(mine, fn(g: Gate) => match (g.o) { Ent(o) => o, _ => g.s, }));
 }
 
 def Program.names_at(p: Program, ids: List<Int>) -> List<String> {
@@ -580,14 +574,7 @@ def Program.asked_all(p: Program, names: List<String>) -> List<Int> with actor_i
 def Files.follow(f: Files, inout g: Gathered, names: List<String>, way: Int, turns: Int) -> Result<Unit, String> with io, actor_io {
   while (true) {
     let c = compile_program(g.program);
-    var ids = g.program.asked_all(names);
-    var next: List<String> = [];
-    if (way == UP) {
-      let more = c.lifted(g.program, ids);
-      next = g.program.names_at(more);
-      ids = dedup(concat(ids, more));
-    }
-    next = concat(next, c.beyond(g.program, ids, way == UP, turns));
+    let next = c.beyond(g.program, g.program.asked_all(names), way == UP, turns);
     let went = try f.gather(inout g, next, way);
     if (went == 0) {
       return Ok();
