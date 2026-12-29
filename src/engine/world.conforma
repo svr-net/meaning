@@ -124,8 +124,8 @@ def expand(p: Program, c: Compiled) -> Run with actor_io {
   return r;
 }
 
-const FACTS_AT_ONCE = 8192;             // facts put in the space in one piece, and wordings
-const WORDINGS_AT_ONCE = 2048;
+const FACTS_AT_ONCE = 4096;             // facts put in the space in one piece, and wordings
+const WORDINGS_AT_ONCE = 1024;
 
 // A piece more of the whole program put in the space: the spheres of what lies in what, then the names. Whether there was any left.
 def Run.more_names(inout r: Run, p: Program, c: Compiled) -> Bool with actor_io {
