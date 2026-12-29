@@ -978,7 +978,7 @@ def check_sections(g: Grammared, o: Options) -> Result<Unit, String> with io, ac
   for i in 0 .. f.count() - 1 {
     let path = section_path(dir, try nth_section(dir, f.sections, i));
     for turn in 0 .. 2 {
-      let _ = try await SectionFile(path) ? About(["Region3"], 0, []);
+      let _ = try await SectionFile(path) ? About(["Region3"], 0, [], []);
       OpenFiles("main") ! Holds(path, ROOM / 3);   // as if each were a third of the room
     }
   }
@@ -996,7 +996,7 @@ def check_sections(g: Grammared, o: Options) -> Result<Unit, String> with io, ac
   let any = try f.answer(Saying("?", "causes", "?", 5));
   check("sections: a question that names nothing is asked file by file", contains_text(any, "ercury cause damage") && contains_text(any, "each by itself"), any);
   let alike = try f.answer(Like("kind7", 50));
-  check("sections: like answers from each file by itself", contains_text(alike, "kind7 (kind)\n") && contains_text(alike, "   both: "), alike);
+  check("sections: like answers from the facts of all files", contains_text(alike, "kind7 (kind)\n") && contains_text(alike, "   both: "), alike);
   check("sections: like of a name no file holds is an error", is_err(f.answer(Like("Atlantis", 5))), "");
   let held = try await Held("main") ? Answer(parts.path(), About("mammal", 50));
   check("sections: a branch of them is held for questions", held == try w.answer(compiled, About("mammal", 50)) && size(Meaning) == 0, held);

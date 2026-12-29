@@ -241,11 +241,11 @@ actor SectionFile {
   }
 
   // The facts of the file that a question asks for (Lookup.about), packed.
-  on About(names: List<String>, way: Int, also: List<String>) -> Result<Bytes, String> with io, actor_io {
+  on About(names: List<String>, way: Int, also: List<String>, ends: List<OpenEnd>) -> Result<Bytes, String> with io, actor_io {
     if (len(held) == 0) {
       held = [try lookup_of(try read_file(self.key))];
     }
-    let its = held[0].about(names, way, also);
+    let its = held[0].about(names, way, also, ends);
     OpenFiles("main") ! Holds(self.key, held[0].size());
     return Ok(pack(try its));
   }
@@ -272,8 +272,8 @@ actor OwnFile [pinned: true] {
     return Ok();
   }
 
-  on About(names: List<String>, way: Int, also: List<String>) -> Result<Bytes, String> {
-    let its = held[0].about(names, way, also);
+  on About(names: List<String>, way: Int, also: List<String>, ends: List<OpenEnd>) -> Result<Bytes, String> {
+    let its = held[0].about(names, way, also, ends);
     return Ok(pack(try its));
   }
 
@@ -334,7 +334,20 @@ def Files.gather(f: Files, inout g: Gathered, names: List<String>, way: Int) -> 
     g.names[lower(n)] = way;
     also = concat(also, wider_names(n));
   }
-  let its = try f.naming(new, way, also);
+  try f.bring(inout g, new, way, also, []);
+  return Ok(len(new));
+}
+
+// The facts that have one of some ends.
+def Files.gather_ends(f: Files, inout g: Gathered, ends: List<OpenEnd>) -> Result<Unit, String> with io, actor_io {
+  var names = collect(ends, fn(e: OpenEnd) => e.name);
+  names.sort();
+  return f.bring(inout g, dedup(names), 0, [], ends);
+}
+
+def Files.bring(f: Files, inout g: Gathered, names: List<String>, way: Int, also: List<String>, ends: List<OpenEnd>) -> Result<Unit, String>
+    with io, actor_io {
+  let its = try f.naming(names, way, also);
   let files = its.sections;
   for i in 0 .. len(also) {
     if (its.kinds[i]) {
@@ -353,11 +366,11 @@ def Files.gather(f: Files, inout g: Gathered, names: List<String>, way: Int) -> 
     }
     while (len(asked) <= at || (len(asked) < len(files) && waiting + files[len(asked)].size <= AT_ONCE)) {
       if (len(asked) == len(files)) {
-        asked.append(OwnFile("main") ? About(new, way, also));
+        asked.append(OwnFile("main") ? About(names, way, also, ends));
       } else {
         let one = files[len(asked)];
         waiting += one.size;
-        asked.append(SectionFile(section_path(f.repo, one)) ? About(new, way, also));
+        asked.append(SectionFile(section_path(f.repo, one)) ? About(names, way, also, ends));
       }
     }
     let more: Program = try unpack(try await asked[at]);
@@ -372,7 +385,7 @@ def Files.gather(f: Files, inout g: Gathered, names: List<String>, way: Int) -> 
     g.looked += 1;
   }
   g.program = g.program.in_order();
-  return Ok(len(new));
+  return Ok();
 }
 
 // The sections of the branch that may name one of some names, in the order they were read, and which of some others are kinds' names in any
@@ -444,6 +457,25 @@ def Program.beside(p: Program, last: Map<Int, Bool>) -> List<Int> {
   return keys(out);
 }
 
+// What the facts of some names say at their other end.
+def Program.ends_beside(p: Program, names: List<Int>) -> List<OpenEnd> {
+  var out: List<OpenEnd> = [];
+  for g in keys(p.facts) {
+    match (g.o) {
+      Ent(o) => {
+        if (contains(names, g.s)) {
+          out.append(OpenEnd(p.names[o].name, p.kinds[g.rel].words, false));
+        }
+        if (contains(names, o)) {
+          out.append(OpenEnd(p.names[g.s].name, p.kinds[g.rel].words, true));
+        }
+      }
+      _ => {}
+    }
+  }
+  return out;
+}
+
 def Files.answer(f: Files, q: Question) -> Result<String, String> with io, actor_io, approx_route {
   var g = Gathered.none();
   match (q) {
@@ -479,8 +511,11 @@ def Files.answer(f: Files, q: Question) -> Result<String, String> with io, actor
     Against(limit) => {
       return f.one_by_one(q, limit);
     }
-    Like(_, limit) => {
-      return f.one_by_one(q, limit);
+    Like(name, _) => {
+      // its facts, and those that say the same of another: alike but for the end where it stands
+      try f.gather(inout g, forms_asked(name), 0);
+      let ends = g.program.ends_beside(compile_program(g.program).asked(g.program, name));
+      try f.gather_ends(inout g, ends);
     }
     Drawing(name, _) => {
       if (name == "") {
@@ -614,28 +649,20 @@ def Files.path(f: Files, a: String, b: String) -> Result<String, String> with io
 // A question that names nothing, asked of one file after another until there are as many lines as it may give.
 def Files.one_by_one(f: Files, q: Question, limit: Int) -> Result<String, String> with io, actor_io, approx_route {
   var out = "";
-  var known = false;    // a file holds what is asked about
-  var why = "";
   for i in 0 .. f.count() {
     let p = try f.program(i);
     let c = compile_program(p);
     match (p.answer(c, q)) {
       Ok(said) => {
-        known = true;
         if (said != NOTHING_SAYS) {
           out += said;
         }
       }
-      Err(e) => {
-        why = e;
-      }
+      Err(_) => {}
     }
     if (len(split(out, "\n")) > limit && i + 1 < f.count()) {
       return Ok(out + "(looked in " + str(i + 1) + " of the branch's " + str(f.count()) + " files, each by itself)\n");
     }
-  }
-  if (!known) {
-    return Err(why);
   }
   return Ok(match (out == "") { true => NOTHING_SAYS, false => out, });
 }
