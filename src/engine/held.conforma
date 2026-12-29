@@ -3,7 +3,7 @@
 // space `Meaning` that the whole program expands into (world.conforma, expand). Every question after the first asks that space,
 // and the space's index alone says which facts it is about: the names, the kinds of link, the figures and the dates are its
 // entries and every fact is an edge of it. Nothing of this is stored in the file. The program is put in piece by piece while no question
-// waits, its names first, so that `like`, which asks of no more, is answered as soon as they are in. A process that answers one question
+// waits, and what a question needs goes in before its turn (`answer`). A process that answers one question
 // (each other command of `meaning`) reads the file itself and puts in only what that question needs, as is done here for a program of
 // more than WHOLE facts. Of a branch with sections the files are held by actors of their own, and each question asks them for the texts it is
 // about (asking.conforma).
@@ -84,20 +84,53 @@ def let_go(inout run: Run) with actor_io {
   run = Run.none(Schema.of(Program.empty()), Nodes.of(Program.empty()), None);
 }
 
-// A piece more of what is held put in the space: its names, or, once those are in and unless `names` alone are asked for, what its
-// kinds of link say, and its facts. Whether there was any left.
-def more(kept: Kept, inout compiled: Compiled, inout run: Run, names: Bool) -> Bool with actor_io {
-  if (run.whole()) {
-    let placed = run.more_names(kept.program, compiled);
-    if (placed || names) {
-      return placed;
-    }
+// A piece more of what is held made ready: what its kinds of link and its names say, then, of a program held whole, the space filled.
+// Whether there was any left.
+def more(kept: Kept, inout compiled: Compiled, inout run: Run) -> Bool with actor_io {
+  if (compiled.more(kept.program)) {
+    return true;
   }
-  let read = compiled.more(kept.program);
-  if (read || !run.whole()) {
-    return read;
+  if (!run.whole()) {
+    return false;
+  }
+  if (run.more_names(kept.program, compiled)) {
+    return true;
   }
   return run.more_facts(kept.program, compiled);
+}
+
+// A question answered of the program held, whole or by its parts. A drawing of all of it waits until all of it is in the space, `like`
+// until its names are. For any other question what it needs goes in before its turn or, while the spheres of what lies in what are not all
+// in, alone, and is taken out again.
+def answer(kept: Kept, inout compiled: Compiled, inout run: Run, q: Question) -> Result<String, String> with actor_io, approx_route {
+  let p = kept.program;
+  match (q) {
+    Like(_, _) => {
+      while (run.whole() && !run.named(p, compiled)) {
+        let _ = run.more_names(p, compiled);
+      }
+    }
+    Drawing("", _) => {
+      while (more(kept, inout compiled, inout run)) {
+      }
+    }
+    _ => {
+      while (compiled.more(p)) {
+      }
+    }
+  }
+  if (run.whole() && !run.full(p, compiled)) {
+    run.ahead(p);
+    if (!run.treed(compiled)) {
+      renew(Meaning);
+      var alone = Run.none(compiled.schema, compiled.nodes, run.picks);
+      run = Run.none(compiled.schema, compiled.nodes, None);
+      run.picks = alone.picks;
+      return alone.answer(p, compiled, q);
+    }
+  }
+  let _ = link_for(Meaning, 0ms);   // no question waits for the links between near neighbours (Hold)
+  return run.answer(p, compiled, q);
 }
 
 actor Held [pinned: true] {
@@ -110,7 +143,7 @@ actor Held [pinned: true] {
   on Hold(path: String, time: Duration) -> Result<Bool, String> with io, actor_io {
     let start = clock_ns();
     try ready(path, inout kept, inout compiled, inout run);
-    while (more(kept, inout compiled, inout run, false)) {
+    while (more(kept, inout compiled, inout run)) {
       if (elapsed(start) >= time) {
         return Ok(false);
       }
@@ -133,12 +166,12 @@ actor Held [pinned: true] {
     if (len(kept.files.sections) > 0) {
       return kept.files.answer(q);
     }
-    while (more(kept, inout compiled, inout run, match (q) { Like(_, _) => true, _ => false, })) {
-    }
-    let _ = link_for(Meaning, 0ms);   // no question waits for the links between near neighbours (Hold)
     match (q) {
       Against(limit) => {
         if (is_none(kept.found)) {
+          while (more(kept, inout compiled, inout run)) {
+          }
+          let _ = link_for(Meaning, 0ms);
           let found = run.findings(kept.program, compiled);
           run.answered();
           kept.found = Some(found);
@@ -147,7 +180,7 @@ actor Held [pinned: true] {
       }
       _ => {}
     }
-    return run.answer(kept.program, compiled, q);
+    return answer(kept, inout compiled, inout run, q);
   }
 
   // What is held let go, the space with it.

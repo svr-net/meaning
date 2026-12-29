@@ -14,7 +14,7 @@ import "reader.conforma";
 import "english.conforma";
 
 // The engine's release (.github/release.sh reads it here).
-const RELEASE: String = "10.4.0";
+const RELEASE: String = "10.5.0";
 
 // A name of the program: a thing the text names, and whether it names a kind of thing (a dog) or one individual (Rex). Bill
 // the person and a bill are two names.
@@ -377,13 +377,18 @@ def Doing.denies(no: Doing, d: Doing) -> Bool {
 // sentence was built and a modal how sure it is, not what is done, and a passive with "by" is its verb with the two sides
 // exchanged. Whether it is said of a kind or of some of it is no part of what is done, but goes with it, as a denial does.
 def Kind.doing(k: Kind) -> Doing {
+  return k.doing_by(map());
+}
+
+// The same, by the marks of verbs known already.
+def Kind.doing_by(k: Kind, marks: Map<String, Marks>) -> Doing {
   var w = split(k.words, " ");
   if (len(w) > 1 && is_modal(w[0])) {
     w = slice(w, 1, len(w));
   }
   let n = len(w);
   if (n > 2 && w[0] == W_BE && w[n - 1] == W_BY && !list.contains(w, W_TO)) {
-    let verb = verb_mark(w[1], true);
+    let verb = marked(marks, w[1], true);
     if (verb != "") {
       return Doing(join(list.concat([verb], slice(w, 2, n - 1)), " "), "v " + verb, true, true, k.to_few(), k.of_few());
     }
@@ -396,15 +401,15 @@ def Kind.doing(k: Kind) -> Doing {
   for i in 1 .. last {
     acts = acts && list.contains(["I", "PP", "P"], steps[i]);
   }
-  w[0] = verb_mark(w[0], false);
-  return Doing(join(w, " "), doing_stem(w), false, acts, k.of_few(), k.to_few());
+  w[0] = marked(marks, w[0], false);
+  return Doing(join(w, " "), doing_stem(w, marks), false, acts, k.of_few(), k.to_few());
 }
 
 // The word that tells what a doing is, as the key of what is made of it (english.conforma, Made.key): "v" and the verb's mark, that
 // of the participle in "be located in"; "a" and the word after "be" that says what a thing is or how, "a toxic" of "be toxic to".
-def doing_stem(w: List<String>) -> String {
-  if (len(w) > 1 && w[0] == verb_mark(W_BE, false)) {
-    let done = verb_mark(w[1], true);
+def doing_stem(w: List<String>, marks: Map<String, Marks>) -> String {
+  if (len(w) > 1 && w[0] == marked(marks, W_BE, false)) {
+    let done = marked(marks, w[1], true);
     if (done != "") {
       return "v " + done;
     }

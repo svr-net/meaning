@@ -362,53 +362,86 @@ def edge_said(r: Run, p: Program, g: Gate) -> List<String> {
   return r.edge(g, compile_program(p).wording(p, g));
 }
 
-// Questions of every kind about a program, each asked of the whole of it held in the space and of the part put in for it alone:
-// the same answers, and the whole left as it was.
-def check_both_ways(what: String, p: Program, names: List<String>, finds: List<List<String>>) with actor_io, approx_route {
-  let c = compile_program(p);
-  var answers: List<List<String>> = [];
-  for whole in [true, false] {
-    var r = match (whole) { true => expand(p, c), false => Run.part(p, c), };
-    let there = [size(Meaning), edge_count(Meaning)];
-    var its: List<String> = [];
-    for n in names {
-      let asked = r.ask(p, c, n, 20);
-      its.append("ask " + n + "\n" + str(asked));
+// Questions of every kind about a program and their answers.
+def asked_all(inout r: Run, p: Program, c: Compiled, names: List<String>, finds: List<List<String>>) -> List<String> with actor_io, approx_route {
+  var its: List<String> = [];
+  for n in names {
+    let asked = r.ask(p, c, n, 20);
+    its.append("ask " + n + "\n" + str(asked));
+    r.answered();
+    let struck = r.impact(p, c, n, 2, 20);
+    its.append("impact " + n + "\n" + str(struck));
+    r.answered();
+    for m in names {
+      let way = r.path(p, c, n, m);
+      its.append("path " + n + ", " + m + "\n" + str(way));
       r.answered();
-      let struck = r.impact(p, c, n, 2, 20);
-      its.append("impact " + n + "\n" + str(struck));
-      r.answered();
-      for m in names {
-        let way = r.path(p, c, n, m);
-        its.append("path " + n + ", " + m + "\n" + str(way));
-        r.answered();
-      }
-      for f in [[n, "?", "?"], ["?", "?", n]] {
-        let found = r.find(p, c, f[0], f[1], f[2], 20);
-        its.append("find " + str(f) + "\n" + str(found));
-        r.answered();
-      }
     }
-    for f in finds {
+    for f in [[n, "?", "?"], ["?", "?", n]] {
       let found = r.find(p, c, f[0], f[1], f[2], 20);
       its.append("find " + str(f) + "\n" + str(found));
       r.answered();
     }
-    let against = r.findings(p, c);
-    its.append("findings\n" + str(against));
-    r.answered();
-    check(what + match (whole) { true => ": the questions of a program held leave all of it in the space", false => ": those of a part leave the space empty", },
-          [size(Meaning), edge_count(Meaning)] == there && r.whole() == whole && (there[0] > 0) == whole, str(there) + " " + str([size(Meaning), edge_count(Meaning)]));
-    answers.append(its);
-    renew(Meaning);
   }
-  var other = "";
-  for i in 0 .. len(answers[0]) {
-    if (answers[0][i] != answers[1][i]) {
-      other += answers[0][i] + "\n  of the part: " + answers[1][i] + "\n";
+  for f in finds {
+    let found = r.find(p, c, f[0], f[1], f[2], 20);
+    its.append("find " + str(f) + "\n" + str(found));
+    r.answered();
+  }
+  let against = r.findings(p, c);
+  its.append("findings\n" + str(against));
+  r.answered();
+  return its;
+}
+
+// The answers that differ, one under the other.
+def differing(a: List<String>, b: List<String>) -> String {
+  var out = match (len(a) == len(b)) { true => "", false => "not as many answers\n", };
+  for i in 0 .. min(len(a), len(b)) {
+    if (a[i] != b[i]) {
+      out += a[i] + "\n  other: " + b[i] + "\n";
     }
   }
-  check(what + ": " + str(len(answers[0])) + " questions answered the same of the whole as of a part", other == "" && len(answers[0]) == len(answers[1]), other);
+  return out;
+}
+
+// Those questions each asked of the whole program held in the space, of the part put in for it alone, and of a whole of which only the
+// spheres of what lies in what are in, so that what it needs goes in before its turn: the same answers, and the whole left as it was.
+def check_both_ways(what: String, p: Program, names: List<String>, finds: List<List<String>>) with actor_io, approx_route {
+  let c = compile_program(p);
+  var answers: List<List<String>> = [];
+  var full = [0, 0];
+  for whole in [true, false] {
+    var r = match (whole) { true => expand(p, c), false => Run.part(p, c), };
+    let there = [size(Meaning), edge_count(Meaning)];
+    if (whole) {
+      full = there;
+    }
+    let its = asked_all(inout r, p, c, names, finds);
+    answers.append(its);
+    check(what + match (whole) { true => ": the questions of a program held leave all of it in the space", false => ": those of a part leave the space empty", },
+          [size(Meaning), edge_count(Meaning)] == there && r.whole() == whole && (there[0] > 0) == whole, str(there) + " " + str([size(Meaning), edge_count(Meaning)]));
+    renew(Meaning);
+  }
+  check(what + ": " + str(len(answers[0])) + " questions answered the same of the whole as of a part", differing(answers[0], answers[1]) == "",
+        differing(answers[0], answers[1]));
+  var r = Run.none(c.schema, c.nodes, None);
+  while (!r.treed(c)) {
+    let _ = r.more_names(p, c);
+  }
+  r.ahead(p);
+  let early = asked_all(inout r, p, c, names, finds);
+  let some = [size(Meaning), edge_count(Meaning)];
+  while (r.more_names(p, c)) {
+  }
+  while (r.more_facts(p, c)) {
+  }
+  let late = asked_all(inout r, p, c, names, finds);
+  check(what + ": the same asked before all of it is in, and again after", differing(answers[0], early) + differing(answers[0], late) == "",
+        differing(answers[0], early) + differing(answers[0], late));
+  check(what + ": then all of it is in, each once", [size(Meaning), edge_count(Meaning)] == full && r.full(p, c) && some[0] > 0, str(full) + " " + str(some) + " " +
+        str([size(Meaning), edge_count(Meaning)]));
+  renew(Meaning);
 }
 
 // How two names are joined: by the fewest facts, whichever text says each and whichever way it says it, and by facts alone.
@@ -2036,9 +2069,20 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   let like_first = try await Held("main") ? Answer(held_path, Like("town1", 5));
   check("pieces: like asked before the facts are in", like_first == like_alone && like_first != NOTHING_SAYS && edge_count(Meaning) == 0, like_first);
   let town_next = try await Held("main") ? Answer(held_path, About("town1", 5));
-  check("pieces: the next question asked of all of it", town_next == town_alone && edge_count(Meaning) == len(settled.facts), town_next);
+  check("pieces: the next question puts in what it needs alone, before its turn", town_next == town_alone && edge_count(Meaning) == 2,
+        str(edge_count(Meaning)) + " " + town_next);
+  var all_in = false;
+  while (!all_in) {
+    all_in = try await Held("main") ? Hold(held_path, 20ms);
+  }
+  let town_after = try await Held("main") ? Answer(held_path, About("town1", 5));
+  check("pieces: then all of it goes in, each fact once", town_after == town_alone && edge_count(Meaning) == len(settled.facts), town_after);
   let like_next = try await Held("main") ? Answer(held_path, Like("town1", 5));
   check("pieces: and like again", like_next == like_alone, like_next);
+  let emptied_again = await Held("main") ? Forget();
+  let town_first = try await Held("main") ? Answer(held_path, About("town1", 5));
+  check("pieces: a question asked before anything is in is answered of its own part, and leaves the space empty",
+        emptied_again && town_first == town_alone && size(Meaning) == 0, town_first);
   let told = await Held("main") ? Told(held_path);
   check("held: what info says of the program held, and of no other", told == info_text(try decode(try read_file(held_path)), len(try read_file(held_path)), []) &&
         await Held("main") ? Told(held_dir + "/none.meaning") == "", told);

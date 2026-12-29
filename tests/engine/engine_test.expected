@@ -184,6 +184,8 @@ ok uses: and one between the names themselves
 ok texts: the questions of a program held leave all of it in the space
 ok texts: those of a part leave the space empty
 ok texts: 228 questions answered the same of the whole as of a part
+ok texts: the same asked before all of it is in, and again after
+ok texts: then all of it is in, each once
 ok uses: one text's names are the names themselves
 ok a signed file names its signer
 ok a forged signature is refused
@@ -362,6 +364,8 @@ ok find: a measure does not say a thing is so, nor "of" that what one is aware o
 ok adjectives and nouns: the questions of a program held leave all of it in the space
 ok adjectives and nouns: those of a part leave the space empty
 ok adjectives and nouns: 84 questions answered the same of the whole as of a part
+ok adjectives and nouns: the same asked before all of it is in, and again after
+ok adjectives and nouns: then all of it is in, each once
 ok one stem: one lookup finds what the verb, its participle and its nouns say
 ok one stem: a noun stands for the end it leaves out
 ok one stem: a wording by a noun is tagged with the noun's suffix
@@ -395,6 +399,8 @@ ok store: a branch with a stored space is written again without it
 ok kinds, places and dates: the questions of a program held leave all of it in the space
 ok kinds, places and dates: those of a part leave the space empty
 ok kinds, places and dates: 149 questions answered the same of the whole as of a part
+ok kinds, places and dates: the same asked before all of it is in, and again after
+ok kinds, places and dates: then all of it is in, each once
 ok held: ask Marie Curie answers as the file read alone, round 1
 ok held: ask mammal answers as the file read alone, round 1
 ok held: ask poodle answers as the file read alone, round 1
@@ -418,7 +424,9 @@ ok held: what is held is let go before a program is written
 ok held: once let go, the next question reads its file
 ok pieces: the import holds what it checked
 ok pieces: like asked before the facts are in
-ok pieces: the next question asked of all of it
+ok pieces: the next question puts in what it needs alone, before its turn
+ok pieces: then all of it goes in, each fact once
 ok pieces: and like again
+ok pieces: a question asked before anything is in is answered of its own part, and leaves the space empty
 ok held: what info says of the program held, and of no other
 done

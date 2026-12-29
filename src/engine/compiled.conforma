@@ -102,8 +102,59 @@ struct Compiled {
   doers: Map<Int, Made>,         // the kinds of link that say by such a noun what their subject does: "be producer of"
   full: Map<Int, List<Int>>,     // what each short form stands for
   short: Map<Int, List<Int>>,    // the short forms of each name that stand for it alone
-  links: List<KindRead>,         // the kinds of link read so far, until all are (Compiled.more)
-  left: Bool,                    // whether some are not, and with them what the doings, stems, verbs and nouns made are
+  words: Words,                // what the doings, stems, verbs and nouns made are worked out from, until they are (Compiled.more)
+  left: Bool,                    // whether they are not yet
+}
+
+// What is read so far of a program's kinds of link and names.
+struct Words {
+  marks: Map<String, Marks>,     // of the words the kinds of link say what is done by, each looked up once
+  links: List<KindRead>,
+  heads: List<String>,           // the noun each name of a kind ends in (head_word), "" for any other name
+  sorts: Map<String, Bool>,      // the words that say of what sort a thing is: "toxic" of "toxic waste" and of "be toxic to". Nouns that
+                                 // narrow another are among them ("oil price"): which it is, the suffix says (made_of)
+}
+
+def Words.none() -> Words {
+  return Words(map(), [], [], map());
+}
+
+// Some more kinds of link read: what each says is done, by which verb, and by which noun if it says it by one.
+def Words.read_kinds(inout r: Words, kinds: List<Kind>) {
+  var fresh: Map<String, Bool> = map();
+  for k in kinds {
+    let words = split(k.words, " ");
+    for w in slice(words, 0, min(3, len(words))) {
+      if (!has(r.marks, w)) {
+        fresh[w] = true;
+      }
+    }
+    if (len(words) > 1 && words[0] == W_BE) {
+      r.sorts[words[1]] = true;
+    }
+  }
+  let words = keys(fresh);
+  let marks = par_collect(words, fn(w: String) => Marks(verb_mark(w, false), verb_mark(w, true)));
+  for i in 0 .. len(words) {
+    r.marks[words[i]] = marks[i];
+  }
+  let known = r.marks;
+  for l in par_collect(kinds, fn(k: Kind) -> KindRead {
+    let doing = k.doing_by(known);
+    return KindRead(doing, verb_of(k, doing, known), doer_said(k));
+  }) {
+    r.links.append(l);
+  }
+}
+
+// Some more names read.
+def Words.read_names(inout r: Words, names: List<Named>) {
+  for words in par_collect(names, fn(n: Named) => match (n.kind) { true => split(n.name, " "), false => [""], }) {
+    r.heads.append(head_of(words));
+    for w in slice(words, 0, len(words) - 1) {
+      r.sorts[w] = true;
+    }
+  }
 }
 
 // How a fact is worded: its kind, denied or not, said to be possible or not, and what that says is done, which is the kind's own
@@ -241,7 +292,8 @@ def Nodes.tell_apart(inout x: Nodes, p: Program, facts: List<Gate>, stated: List
   }
 }
 
-const KINDS_AT_ONCE = 2048;      // kinds of link read in one piece
+const KINDS_AT_ONCE = 2048;      // kinds of link read in one piece, and names
+const NAMES_AT_ONCE = 8192;
 
 def compile_program(p: Program) -> Compiled {
   var c = compile_names(p);
@@ -312,58 +364,51 @@ def compile_names(p: Program) -> Compiled {
   }
   let full = short_forms(p, facts);
   return Compiled(schema: sc, nodes: x, trees: trees, cycles: cycles, doings: [], stems: map(), verbs: map(), made: map(), makes: map(),
-                  doers: map(), full: full, short: short_ones(full), links: [], left: true);
+                  doers: map(), full: full, short: short_ones(full), words: Words.none(), left: true);
 }
 
-// A piece more of the kinds of link read, each once: what it says is done, by which verb, and by which noun if it says it by one; and,
-// once all are, the nouns. Whether there was any left.
+// A piece more of the kinds of link read, then of the names; and, once all are, what they say by and the nouns made. Whether there was
+// any left.
 def Compiled.more(inout c: Compiled, p: Program) -> Bool {
   if (!c.left) {
     return false;
   }
-  let at = len(c.links);
-  if (at < len(p.kinds)) {
-    for l in par_collect(slice(p.kinds, at, min(len(p.kinds), at + KINDS_AT_ONCE)), fn(k: Kind) -> KindRead {
-      let doing = k.doing();
-      return KindRead(doing, verb_of(k, doing), doer_said(k));
-    }) {
-      c.links.append(l);
-    }
+  let kinds = len(c.words.links);
+  if (kinds < len(p.kinds)) {
+    c.words.read_kinds(slice(p.kinds, kinds, min(len(p.kinds), kinds + KINDS_AT_ONCE)));
     return true;
   }
-  c.doings = collect(c.links, fn(l: KindRead) => l.doing);
-  let said = collect(c.links, fn(l: KindRead) => l.noun);
-  let verbs = verbs_of(c.links);
+  let names = len(c.words.heads);
+  if (names < len(p.names)) {
+    c.words.read_names(slice(p.names, names, min(len(p.names), names + NAMES_AT_ONCE)));
+    return true;
+  }
+  let read = c.words;
+  c.doings = collect(read.links, fn(l: KindRead) => l.doing);
+  let said = collect(read.links, fn(l: KindRead) => l.noun);
+  let verbs = verbs_of(read.links);
   for d in c.doings {
     c.stems[d.stem] = true;
   }
   // the nouns, each once however many names end in it, and what each is made of
-  let heads = par_collect(p.names, fn(n: Named) => match (n.kind) { true => head_word(n.name), false => "", });
   var numbers: Map<String, Int> = map();
-  for nouns in [heads, said] {
+  for nouns in [read.heads, said] {
     for noun in nouns {
       if (noun != "" && !has(numbers, noun)) {
         numbers[noun] = len(numbers);
       }
     }
   }
-  var asked: Map<String, Bool> = map();
-  for stems in par_collect(keys(numbers), fn(noun: String) => adjectives_of(noun)) {
-    for stem in stems {
-      asked[stem] = true;
-    }
-  }
-  let sorts = sorts_of(p, asked);
   let its = par_collect(keys(numbers), fn(noun: String) => made_of(noun, fn(of: String, stem: String) => match (of) {
     "v" => has(verbs, stem),
-    "a" => has(sorts, stem),
+    "a" => has(read.sorts, stem),
     _ => has(p.ids, Named(stem, true)),
   }));
-  for n in 0 .. len(heads) {
-    if (heads[n] == "") {
+  for n in 0 .. len(read.heads) {
+    if (read.heads[n] == "") {
       continue;
     }
-    let m = its[numbers[heads[n]]];
+    let m = its[numbers[read.heads[n]]];
     if (m.of != "") {
       c.made[n] = m;
       let key = m.key();
@@ -380,7 +425,7 @@ def Compiled.more(inout c: Compiled, p: Program) -> Bool {
     }
   }
   c.verbs = verbs;
-  c.links = [];
+  c.words = Words.none();
   c.left = false;
   return true;
 }
@@ -454,29 +499,6 @@ def Picks.of(p: Program) -> Picks {
   return Picks(Lists.by_two(subjects, objects, len(p.names)), Lists.by(kinds, len(p.kinds)));
 }
 
-// Those of the words `asked` that say of what sort a thing is, as the program's names and kinds have them: "toxic" of "toxic waste"
-// and of "be toxic to". Nouns that narrow another are among them ("oil price"): which it is, the suffix says (made_of).
-def sorts_of(p: Program, asked: Map<String, Bool>) -> Map<String, Bool> {
-  var out: Map<String, Bool> = map();
-  for words in par_collect(p.names, fn(n: Named) => match (n.kind && contains_text(n.name, " ")) { true => before_last(n.name, asked), false => [], }) {
-    for w in words {
-      out[w] = true;
-    }
-  }
-  for k in p.kinds {
-    if (starts_with(k.words, W_BE + " ")) {
-      out[split(k.words, " ")[1]] = true;
-    }
-  }
-  return out;
-}
-
-// The words of a name before its last that are among those asked for.
-def before_last(name: String, asked: Map<String, Bool>) -> List<String> {
-  let words = split(name, " ");
-  return keep(slice(words, 0, len(words) - 1), fn(w: String) => has(asked, w));
-}
-
 // The verbs facts are said by, each by its mark with the plainest word the text has for it, the verb itself before its participle
 // ("lead" before "led"): not a preposition that joins two names by itself ("a book about Rome"), nor "be" and "have", which say
 // nothing is done.
@@ -519,24 +541,24 @@ struct KindRead {
   noun: String,    // doer_said
 }
 
-def verb_of(k: Kind, doing: Doing) -> Verb {
+def verb_of(k: Kind, doing: Doing, marks: Map<String, Marks>) -> Verb {
   let links = k.links();
   if (!starts_with(doing.stem, "v ") || (!contains_text(doing.words, " ") && links[len(links) - 1] != "O")) {
     return Verb("", "", false);
   }
-  let said = verb_said(k.words);
+  let said = verb_said(k.words, marks);
   if (has_no_passive(said)) {
     return Verb("", "", false);
   }
-  let mark = slice(doing.stem, 2, len(doing.stem));
-  return Verb(mark, said, verb_mark(said, false) == mark);
+  let its = slice(doing.stem, 2, len(doing.stem));
+  return Verb(its, said, marked(marks, said, false) == its);
 }
 
 // The word a wording has its verb in, as the text wrote it: "located" of "be located in", "cause" of "can cause".
-def verb_said(words: String) -> String {
+def verb_said(words: String, marks: Map<String, Marks>) -> String {
   let all = split(words, " ");
   let w = match (len(all) > 1 && is_modal(all[0])) { true => slice(all, 1, len(all)), false => all, };
-  return match (len(w) > 1 && w[0] == W_BE && verb_mark(w[1], true) != "") { true => w[1], false => w[0], };
+  return match (len(w) > 1 && w[0] == W_BE && marked(marks, w[1], true) != "") { true => w[1], false => w[0], };
 }
 
 // The facts that name any of `ids`, by their numbers, in the program's order.

@@ -163,6 +163,10 @@
   question waits, its names first, and `like` asks of no more: asked at once after a 10.7 MB text is loaded it takes 1.2 s in place of
   4.7 s, the time its 131,000 names take to be placed, and 0.1 to 0.2 s once they are; every other question waits for all of the
   program, as before)
+- "Make the first ask after loading take ms too" (settled as: a question does not wait until all of a program is in the space: what it
+  needs goes in before its turn, and the rest after it, with the same answers; and what the kinds of link and the names say is read first,
+  each word looked up once. Asked at once after a 10.7 MB text is loaded, `ask` takes 0.4 s in place of 5.7 s, the time that reading takes,
+  and about 0.1 s or less from 1 s after loading on; `like` still waits for the names, `findings` and a drawing of everything for all of it)
 
 The specification these add up to, as confirmed with the owner:
 
