@@ -69,6 +69,7 @@ def ready(path: String, inout kept: Kept, inout run: Run) -> Result<Unit, String
       kept = k;
       if (len(kept.files.sections) == 0) {
         run = run_of(kept.program, kept.compiled, WHOLE);
+        let _ = link_for(Meaning, 0ms);   // no question waits for the links between near neighbours (Hold)
       }
     }
     None => {}
@@ -92,14 +93,11 @@ actor Held [pinned: true] {
   state kept: Kept = Kept.none();
   state run: Run = Run.none(Schema.of(Program.empty()), Nodes.of(Program.empty()), None);
 
-  // The program at `path` held before a question asks for it, so that the first has not to wait, and the links between near
-  // neighbours made, which the first search along them would do.
-  on Hold(path: String) -> Result<Unit, String> with io, actor_io, approx_route {
+  // The program at `path` held before a question asks for it, so that the first has not to wait, and more of the links between near
+  // neighbours made, for about so long: whether all are. Until then `like` compares a name with every entry of the space.
+  on Hold(path: String, linking: Duration) -> Result<Bool, String> with io, actor_io {
     try ready(path, inout kept, inout run);
-    if (size(Meaning) > 0) {
-      let _ = nearest_grade(Meaning, 1, [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], 1);
-    }
-    return Ok();
+    return Ok(link_for(Meaning, linking));
   }
 
   on Answer(path: String, q: Question) -> Result<String, String> with io, actor_io, approx_route {

@@ -13,7 +13,7 @@ const has = (what, text, part) => check(what, text.includes(part), JSON.stringif
 let threw = '';
 
 const meaning = await loadMeaning({ base: dir, persist: null });
-has('version', (await meaning.version()), 'meaning 10.2.0, program format 7, reading by the English link grammar');
+has('version', (await meaning.version()), 'meaning 10.3.0, program format 7, reading by the English link grammar');
 const world = readFileSync('tests/texts/world.txt');
 const sha = createHash('sha1').update(world).digest('hex');
 // in pieces of 100 bytes, as a stream would come
@@ -42,6 +42,11 @@ await meaning.put('one', regions, { rows: true });
 has('sections: told what was written', await meaning.put('cut', regions, { rows: true, section: 100 }), ' sections of ');
 check('sections: the same facts as in one file', (await lines('cut')) === (await lines('one')));
 for (const name of ['Region7', 'wheat']) check('sections: ask ' + name + ' as of one file', (await meaning.ask('cut', name, 50)) === (await meaning.ask('one', name, 50)));
+// no question waits for the links between near neighbours, and an answer is the same before and after they are made
+const early = await meaning.like('one', 'Region7');
+has('like: before the links are made', early, 'both: ');
+await new Promise(ok => setTimeout(ok, 1000));
+check('like: the same after', (await meaning.like('one', 'Region7')) === early);
 await meaning.importProgram('again', await meaning.exportProgram('cut'));
 check('sections: exported and imported', (await meaning.verify('again')) === (await meaning.verify('cut')));
 for (const b of ['progress', 'folded', 'unfolded', 'one', 'cut', 'again']) await meaning.deleteBranch(b);

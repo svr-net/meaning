@@ -12,7 +12,7 @@ the page. It reads text by Conforma's grammar of English, linked by its `std:lin
 (`grammar/`); it learns nothing from text and counts nothing. No word of English is in its code: the words it goes by are lists in
 `grammar/words.txt`, compiled into it as tables when it is built. It has no C++ of its own.
 
-Release 10.2.0, program format 7, built with Conforma 4.4.1. Every release passes the quality gate of `tests/quality` (below),
+Release 10.3.0, program format 7, built with Conforma 4.5.0. Every release passes the quality gate of `tests/quality` (below),
 and carries its report.
 
 ## How it works
@@ -97,7 +97,8 @@ and carries its report.
    scanning the space. What holds an entry is therefore what one text says of it, step by step. Two places lie apart when neither holds the other and nothing lies in both, whether or not their
    spheres touch. The spheres go in 4,096 to a message (`fit_caps`) and come out the same way (`remove_all`), and
    the space keeps links between near neighbours, the HNSW of its index, made for all names together: by `serve` when the program is loaded, on the page
-   at the first `like`. `like` searches along those links and answers with the names near one of which the texts say something alike, the most said of both first. An entry of a name is called by the name's number in the program, so what a walk through the space
+   a little at a time between questions, so that none waits for them. `like` searches along those links, or, until they are all there, compares the name with
+   every entry, and answers with the names near one of which the texts say something alike, the most said of both first. An entry of a name is called by the name's number in the program, so what a walk through the space
    comes to is the program's record itself, with no list between them. A poodle is a dog, a dog a mammal and a pet, so a poodle is a pet, a mammal and an animal.
    A name that holds nothing is a point where the spheres of what holds it overlap (`fit_caps` with a radius of 0: Conforma
    chooses where by the spheres, not by their order); a name in no tree is a point on the band between the worlds, inside no
@@ -298,7 +299,9 @@ came before it. The page shows how much of a file it has read. A file named `.js
 sections, and the grammar and its words under their SHA-256, as the command's store holds them. A kept file is read when a question
 needs it, not when the page opens; branches that a release up to 10.0.0 kept are carried over at the first visit. Two pages open at once
 each have the store as it was when they loaded: read into a branch from one of them at a time. A branch's program is
-decoded by its first question and kept for the next ones, until the branch is written again. The page draws the space a question runs in
+put in the space once the branch is written, or by the first question to it, and kept for the next ones until the branch is written again; its links
+between near names are made after that, 20 ms at a time while no question waits. The engine uses WebAssembly's vector instructions, which Safari has
+since 16.4. The page draws the space a question runs in
 (`space`): the spheres inside one another by the links Conforma's space keeps;
 clicking a sphere shows what holds it (`over`) and what it holds (`under`), and goes on into its own space. Of a branch with
 more spheres than can be told apart it draws 60: those that lie inside the most others, each with all that holds it. It draws
@@ -311,7 +314,8 @@ puts the same sentences and questions to the site's engine and fails when a fact
 
 ## Measured
 
-10.2.0 reads as 10.0.0 does and writes the same file; what is new is measured below, in turn with 10.0.0. The table of texts is 10.0.0's.
+10.3.0 reads as 10.0.0 does and writes the same file. What was new in 10.2.0 is measured below, in turn with 10.0.0, and what is new in 10.3.0, the first
+`like` on the page, after it. The table of texts is 10.0.0's.
 
 Release 10.0.0, the native executable, 4 processors, `ingest --rows`, with nothing else running; the times and memory of 9.0.0 were measured
 earlier on the same day (two runs each of the first text, one of the others):
@@ -378,8 +382,12 @@ sections of 40,000 facts, 32 of them listed by two indexes, takes 1/3.2 of the t
 of it; the same questions took 0.05 to 1.3 s and at most 282 MiB. How long a question takes on thousands of sections: not verified.
 
 In the page's engine (WebAssembly, one thread, under Node.js, two runs) the first question to the 10.7 MB program takes 5.5 s, at 386 and
-392 MiB, and the next ones 3 to 19 ms, the first `findings` 0.2 s. With 10.2.0 it took 5.0 and 5.4 s, at 390 and 395 MiB. The first `like` makes
-the links between near names there, on that one thread, and took 12 s; the next ones took 10 and 16 ms, at 455 MiB.
+392 MiB, and the next ones 3 to 19 ms, the first `findings` 0.2 s. With 10.2.0 it took 5.0 and 5.4 s, at 390 and 395 MiB, and
+the first `like` 12 s, as it had the links between near names made. With 10.3.0 the first question took 4.3 s, at 404 and 410 MiB, and the first `like` right
+after it 52 and 55 ms, comparing the name with every entry; all links were made 4.9 and 5.0 s after the first question, in steps of at most 30 ms, and `like`
+took 11 and 12 ms along them, at 472 and 475 MiB. For 36 names, `like` answered the same to the byte before and after. On the page in Chromium, the program put in as a file,
+the first `like` as the first question took 48 and 64 ms when asked 5 s later (a third run, 6 s later, 35 ms), and 4.4 s when asked at once, as the program is put in the space first;
+with 10.2.0, asked at once, 14.9 s.
 
 In a browser (Chromium, 4 processors, the page and its engine in workers), 10.1.0 and 10.0.0 in turn, two runs each:
 
@@ -410,10 +418,10 @@ checks of what is read, what follows and what is found, and reads back sentences
 WordNet. CI deploys and releases only after it passes, and the release carries its report (`quality-<version>.md`). It fails when a check
 fails or a number falls below `tests/quality/baseline.txt`.
 
-Release 10.2.0 on the three sets. It reads as 9.0.0 to 10.1.0 do, by the same grammar, and its numbers are the same. 8.5.0 is scored on the same
+Release 10.3.0 on the three sets. It reads as 9.0.0 to 10.2.0 do, by the same grammar, and its numbers are the same. 8.5.0 is scored on the same
 sentences, with the facts judged for 9.0.0 listed, so that both are scored the same way:
 
-| Set | Sentences | Precision 10.2.0 | Precision 8.5.0 | Recall 10.2.0 | Recall 8.5.0 |
+| Set | Sentences | Precision 10.3.0 | Precision 8.5.0 | Recall 10.3.0 | Recall 8.5.0 |
 |---|---:|---:|---:|---:|---:|
 | Held out | 150 | 78.3% (397 of 507) | 75.4% (362 of 480) | 80.1% (121 of 151) | 74.2% (112 of 151) |
 | In whole documents of 449 to 641 KB | 117 | 67.0% (234 of 349) | 70.1% (211 of 301) | 67.6% (50 of 74) | 63.5% (47 of 74) |
@@ -426,7 +434,7 @@ sentences, with the facts judged for 9.0.0 listed, so that both are scored the s
   117 sentences (D088, D097, D100, D112) give 30 of the 115, and gave 3 of the 90. Without the four it is 72.7%, and 69.8% with 8.5.0. What is
   misread in them was not looked at and the grammar was not changed for them, as this set and the held-out one are never used for that.
 - **From facts to sentences and back:** 35 sentence patterns state known facts by how they are made ("Farmers need foods such as {as}, {bs},
-  and {cs}."). Filled with the 8,180 common nouns and 2,501 verbs of WordNet, 10.2.0 finds 99.0% of the 299,954 facts they state and 8.5.0 96.5%;
+  and {cs}."). Filled with the 8,180 common nouns and 2,501 verbs of WordNet, 10.3.0 finds 99.0% of the 299,954 facts they state and 8.5.0 96.5%;
   99.8% and 99.5% of the facts read are stated. The weakest pattern is a list of verbs ("Farmers buy bricks, sell tiles, and ..."), 96.0%. The
   table is in every release's report. It says that these kinds of sentence are read whatever the word, not how good the reader is on real
   text.

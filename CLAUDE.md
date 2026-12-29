@@ -156,6 +156,9 @@
 - "... -> The "HNSW" part: the links between near neighbours are left out since 8.4.0, because no question used them. What remains are
   the spheres, the two channels and the facts.", then "WHAT HAVE YOU DONE?!?!?" (settled as: those links are a part of the EC-HNSW and
   stay in the space; that they were left out in 8.4.0 was never the owner's word, and is undone in 10.2.0)
+- "Make the first Like on the page take ms" (settled as: a branch is put in the space as soon as it is written, not at the first question,
+  and its links between near neighbours are made in steps of 20 ms while no question waits; `like` goes along them once they are all
+  there, and until then compares the name with every entry, which finds the nearest exactly)
 
 The specification these add up to, as confirmed with the owner:
 

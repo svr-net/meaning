@@ -21,6 +21,7 @@
 //   find(branch, subject, kind, object): the facts that say it, '?' or '' for any of the three; object may be a figure, a
 //     year, or a stretch of either ('1800..1900').
 //   space(branch, name, most): the space a question about name runs in (every name, when name is ''), as lines.
+//   ready(branch): the branch is about to be asked, and is made ready for it.
 //   branches(), merge(branch, other), deleteBranch(branch), exportProgram(branch) -> bytes, importProgram(branch, bytes).
 //   math names the backend the engine's kernels run on ('cpu', 'shared', 'gpu' or 'qpu'; Conforma's chains fall back to the
 //   levels that are there); version() ends with the level that took them.
@@ -122,11 +123,22 @@ export async function loadMeaning({ base = './', suffix = '', persist = 'idb', g
   });
   let queue = Promise.resolve();
   const inOrder = fn => (queue = queue.then(fn, fn));  // one write at a time, in the order asked
-  const asked = fn => async (...of) => { await words(); return fn(...of); };  // what the forms of words are needed for
+  // The branch last written or asked made ready for the next question while none waits: put in the engine's space, and its links between
+  // near neighbours made a little at a time, so that a question waits for no more than the piece in hand.
+  let turn = 0;
+  const getReady = async branch => {
+    const own = ++turn;
+    do await new Promise(rest => setTimeout(rest)); while (own === turn && !await m.get_ready(branch, 20).catch(() => true));  // the next question tells what fails
+  };
+  // A question, or what writes a branch: the engine knows the forms of words before it, and gets ready after it.
+  const asked = fn => async (branch, ...of) => {
+    await words();
+    try { return await fn(branch, ...of); } finally { getReady(branch); }
+  };
 
   return {
     version: () => m.version(),
-    put: (branch, source, { rows = false, progress = null, section = 0, fold = 0 } = {}) => inOrder(async () => {
+    put: asked((branch, source, { rows = false, progress = null, section = 0, fold = 0 } = {}) => inOrder(async () => {
       const its = await readers();
       await m.reading_start(branch, rows, section, fold);
       let fed = 0;
@@ -141,7 +153,7 @@ export async function loadMeaning({ base = './', suffix = '', persist = 'idb', g
       while (reading.length) await add();
       if (progress) progress(fed);
       return m.reading_end();
-    }),
+    })),
     info: branch => m.info(branch),
     verify: branch => m.verify(branch),
     sources: branch => m.sources(branch),
@@ -154,10 +166,11 @@ export async function loadMeaning({ base = './', suffix = '', persist = 'idb', g
     impact: asked((branch, name, hops = 2, limit = 50) => m.impact(branch, name, hops, limit)),
     find: asked((branch, subject, kind, object, limit = 50) => m.find_facts(branch, subject, kind, object, limit)),
     space: asked((branch, name = '', most = 200) => m.space_lines(branch, name, most)),
+    ready: asked(async () => {}),
     branches: async () => (await m.list_branches()).split('\n').filter(Boolean),
-    merge: (branch, other) => inOrder(async () => { await words(); return m.merge_branch(branch, other); }),
+    merge: asked((branch, other) => inOrder(() => m.merge_branch(branch, other))),
     deleteBranch: branch => inOrder(() => m.delete_branch(branch)),
     exportProgram: branch => m.export_program(branch),
-    importProgram: (branch, data) => inOrder(() => m.restore(branch, data)),
+    importProgram: asked((branch, data) => inOrder(() => m.restore(branch, data))),
   };
 }
