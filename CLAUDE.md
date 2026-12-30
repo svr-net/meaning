@@ -187,6 +187,12 @@
   rules of phrases. Dynamic is the store: the words, `<SHA-256>.words` (in git as `grammar/en.words`), and what the texts say. No text of
   a grammar, a list or a rule is kept in either project. `tests/index_test.mjs` reads the files by code of its own and asks the index for
   everything in them, and `meaning index` and the page show it; every release has to pass that test)
+- "Test 1gb text", then "this is very slow. any quick optimised fused kernel fixes we can do to improve performance" (settled as: four fifths of
+  the time is the linking of words in Conforma, which looks things up and does no arithmetic, so that no kernel applies to it; what was
+  slow was a table that spread its keys badly, words tried where none can stand, a sentence of many hundred words read in one piece, and
+  here a walk along the links that went round between two words and doubled at every turn, which held the 1 GB run for minutes at a
+  sentence. All four are repaired; the facts are the same but for sentences of more than 126 tokens, and the quality gate gives the same
+  numbers)
 
 The specification these add up to, as confirmed with the owner:
 

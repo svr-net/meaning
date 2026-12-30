@@ -1693,7 +1693,7 @@ def Sent.is_filler(t: Sent, i: Int) -> Bool {
         }
       }
     }
-    for p in t.preds(v, Pred([], ["S"], [], false, false, []), 0) {
+    for p in t.preds(v, Pred([], ["S"], [], false, false, []), []) {
       if (list.any(p.words, fn(w: String) => is_in(w, "weather")) ||
           (list.any(p.words, fn(w: String) => is_in(w, "takes-to")) && list.contains(p.words, the("to"))) ||
           (list.contains(p.words, the("take")) && list.any(p.at, fn(x: Int) => t.takes_time(x)))) {
@@ -1837,31 +1837,49 @@ def Sent.denied_or_helped_so(t: Sent, v: Int) -> Bool {
   return false;
 }
 
+// The words that a word of a list joins, each once though several links lead there: those before it, those after it.
+def Sent.joined_before(t: Sent, i: Int, by: List<String>) -> List<Int> {
+  var out: List<Int> = [];
+  for l in t.lefts[i] {
+    if (list.contains(by, t.up[l]) && starts_with(t.sub[l], "l") && !list.contains(out, t.s.links[l].left)) {
+      out.append(t.s.links[l].left);
+    }
+  }
+  return out;
+}
+
+def Sent.joined_after(t: Sent, i: Int, by: List<String>) -> List<Int> {
+  var out: List<Int> = [];
+  for l in t.rights[i] {
+    if (list.contains(by, t.up[l]) && starts_with(t.sub[l], "r") && !list.contains(out, t.s.links[l].right)) {
+      out.append(t.s.links[l].right);
+    }
+  }
+  return out;
+}
+
 // Every predicate a verb says, `p` said before it: a list of verbs (VJ) says each; an auxiliary gives way to the verb it
-// helps (PP, P, I), and a verb with an infinitive (TO) says itself and "want to eat".
-def Sent.preds(t: Sent, v: Int, p: Pred, deep: Int) -> List<Pred> {
+// helps (PP, P, I), and a verb with an infinitive (TO) says itself and "want to eat". `way` is the words the walk came through:
+// it enters none twice, as links can lead round ("and" to "then", and "then" to "and").
+def Sent.preds(t: Sent, v: Int, p: Pred, way: List<Int>) -> List<Pred> {
   var out: List<Pred> = [];
-  if (deep > len(t.s.words)) {
+  if (list.contains(way, v)) {
     return out;
   }
-  var joins = false;
-  for l in t.lefts[v] {
-    if (t.up[l] == "VJ" && starts_with(t.sub[l], "l")) {
-      joins = true;
-      for q in t.preds(t.s.links[l].left, p, deep + 1) {
-        out.append(q);
-      }
+  let gone = list.concat(way, [v]);
+  let ls = t.joined_before(v, ["VJ"]);
+  let rs = t.joined_after(v, ["VJ"]);
+  for w in ls {
+    for q in t.preds(w, p, gone) {
+      out.append(q);
     }
   }
-  for l in t.rights[v] {
-    if (t.up[l] == "VJ" && starts_with(t.sub[l], "r")) {
-      joins = true;
-      for q in t.preds(t.s.links[l].right, p.after(lower(t.form(v))), deep + 1) {
-        out.append(q);
-      }
+  for w in rs {
+    for q in t.preds(w, p.after(lower(t.form(v))), gone) {
+      out.append(q);
     }
   }
-  if (joins) {
+  if (len(ls) + len(rs) > 0) {
     for i in 0 .. len(out) {
       out[i].at.append(v);
     }
@@ -1883,7 +1901,7 @@ def Sent.preds(t: Sent, v: Int, p: Pred, deep: Int) -> List<Pred> {
     let s = t.sub[l];
     if (u == "PP") {
       helps = true;
-      for x in t.preds(w, q.and_link(u), deep + 1) {
+      for x in t.preds(w, q.and_link(u), gone) {
         out.append(x);
       }
     } else if (u == "I" && (is_modal(base) || base == the("do") || (base == the("help") && !t.has_object(v)))) {
@@ -1897,19 +1915,19 @@ def Sent.preds(t: Sent, v: Int, p: Pred, deep: Int) -> List<Pred> {
       if (base == the("help")) {
         r.words.append(base);
       }
-      for x in t.preds(w, r, deep + 1) {
+      for x in t.preds(w, r, gone) {
         out.append(x);
       }
     } else if (u == "P" && starts_with(s, "g")) {
       // "is eating"; "stopped eating"
       helps = true;
       let r = match (base == the("be")) { true => q.and_link(u), false => q.and_link(u).and_word(base), };
-      for x in t.preds(w, r, deep + 1) {
+      for x in t.preds(w, r, gone) {
         out.append(x);
       }
     } else if (u == "P" && (starts_with(s, "v") || starts_with(s, "a"))) {
       helps = true;
-      for x in t.participles(w, q.and_link(u), deep + 1) {
+      for x in t.participles(w, q.and_link(u), gone) {
         out.append(x);
       }
     }
@@ -1945,7 +1963,7 @@ def Sent.preds(t: Sent, v: Int, p: Pred, deep: Int) -> List<Pred> {
         if (t.up[k] == "I") {
           var r = match (one) { true => p.and_link(t.up[l]), false => q.and_link(t.up[l]).and_word(the("to")), };
           r.at = [];
-          for x in t.preds(t.s.links[k].right, r, deep + 1) {
+          for x in t.preds(t.s.links[k].right, r, gone) {
             out.append(x);
           }
         }
@@ -1997,46 +2015,42 @@ def Sent.bidden(t: Sent, v: Int, inout out: List<Read>) {
     if ((t.up[l] == "TO" && by == "") || (t.up[l] == "MV" && by != "" && starts_with(t.sub[l], "i"))) {
       for k in t.rights[w] {
         if (t.up[k] == "I") {
-          for q in t.preds(t.s.links[k].right, p.and_link("TO"), 0) {
+          for q in t.preds(t.s.links[k].right, p.and_link("TO"), []) {
             ps.append(q);
           }
         }
       }
     } else if (t.up[l] == "I" && by == "") {
-      ps = t.preds(w, p.and_link("I"), 0);
+      ps = t.preds(w, p.and_link("I"), []);
     }
     for q in ps {
       for k in whom {
-        t.args(t.subjects(t.s.links[k].right), q, 0, inout out);
+        t.args(t.subjects(t.s.links[k].right), q, [], inout out);
       }
     }
   }
 }
 
 // "be" and a participle or an adjective: "be born"; a list of them (VJ, AJ) each.
-def Sent.participles(t: Sent, w: Int, p: Pred, deep: Int) -> List<Pred> {
+def Sent.participles(t: Sent, w: Int, p: Pred, way: List<Int>) -> List<Pred> {
   var out: List<Pred> = [];
-  if (deep > len(t.s.words)) {
+  if (list.contains(way, w)) {
     return out;
   }
-  var joins = false;
-  for l in t.lefts[w] {
-    if ((t.up[l] == "VJ" || t.up[l] == "AJ" || t.up[l] == "SJ") && starts_with(t.sub[l], "l")) {
-      joins = true;
-      for q in t.participles(t.s.links[l].left, p, deep + 1) {
-        out.append(q);
-      }
+  let gone = list.concat(way, [w]);
+  let ls = t.joined_before(w, ["VJ", "AJ", "SJ"]);
+  let rs = t.joined_after(w, ["VJ", "AJ", "SJ"]);
+  for v in ls {
+    for q in t.participles(v, p, gone) {
+      out.append(q);
     }
   }
-  for l in t.rights[w] {
-    if ((t.up[l] == "VJ" || t.up[l] == "AJ" || t.up[l] == "SJ") && starts_with(t.sub[l], "r")) {
-      joins = true;
-      for q in t.participles(t.s.links[l].right, p.after(lower(t.form(w))), deep + 1) {
-        out.append(q);
-      }
+  for v in rs {
+    for q in t.participles(v, p.after(lower(t.form(w))), gone) {
+      out.append(q);
     }
   }
-  if (joins) {
+  if (len(ls) + len(rs) > 0) {
     for i in 0 .. len(out) {
       out[i].at.append(w);
     }
@@ -2071,7 +2085,7 @@ def Sent.participles(t: Sent, w: Int, p: Pred, deep: Int) -> List<Pred> {
         if (t.up[k] == "I") {
           var r = q.and_link("TO").and_word(the("to"));
           r.at = [];
-          for x in t.preds(t.s.links[k].right, r, deep + 1) {
+          for x in t.preds(t.s.links[k].right, r, gone) {
             out.append(x);
           }
         }
@@ -2130,29 +2144,25 @@ def Sent.whole_word(t: Sent, w: Int) -> String {
 
 // What a preposition joins its left side to, `p` said before it: its objects (J), a year or a date (IN, ON), and what a
 // gerund after it does ("for installing heat"); a list of prepositions (MJ) each.
-def Sent.prep(t: Sent, xs: List<Int>, w: Int, p: Pred, deep: Int, inout out: List<Read>) {
-  if (deep > len(t.s.words) || list.contains(p.via, w)) {
+def Sent.prep(t: Sent, xs: List<Int>, w: Int, p: Pred, way: List<Int>, inout out: List<Read>) {
+  if (list.contains(way, w) || list.contains(p.via, w)) {
     return;
   }
-  var joins = false;
-  for l in t.lefts[w] {
-    if (t.up[l] == "MJ" && starts_with(t.sub[l], "l")) {
-      joins = true;
-      var q = p;
-      q.neg = p.neg || t.is_not_but(w);
-      t.prep(xs, t.s.links[l].left, q, deep + 1, inout out);
-    }
+  let gone = list.concat(way, [w]);
+  let ls = t.joined_before(w, ["MJ"]);
+  let rs = t.joined_after(w, ["MJ"]);
+  for v in ls {
+    var q = p;
+    q.neg = p.neg || t.is_not_but(w);
+    t.prep(xs, v, q, gone, inout out);
   }
-  for l in t.rights[w] {
-    if (t.up[l] == "MJ" && starts_with(t.sub[l], "r")) {
-      joins = true;
-      // "into a machine but not into a lever", "not to articles but to abstracts"
-      var q = p.after(lower(t.form(w)));
-      q.neg = q.neg || t.not_joined(w, t.s.links[l].right);
-      t.prep(xs, t.s.links[l].right, q, deep + 1, inout out);
-    }
+  for v in rs {
+    // "into a machine but not into a lever", "not to articles but to abstracts"
+    var q = p.after(lower(t.form(w)));
+    q.neg = q.neg || t.not_joined(w, v);
+    t.prep(xs, v, q, gone, inout out);
   }
-  if (joins) {
+  if (len(ls) + len(rs) > 0) {
     return;
   }
   // "the prostitute but indifference to the client": "but" says of nothing where it stands to another
@@ -2180,14 +2190,14 @@ def Sent.prep(t: Sent, xs: List<Int>, w: Int, p: Pred, deep: Int, inout out: Lis
       if (len(p.words) == 0 && t.is_adverbial(w)) {
         continue;
       }
-      for v in t.preds(y, r, deep + 1) {
-        t.args(xs, v, deep + 1, inout out);
+      for v in t.preds(y, r, gone) {
+        t.args(xs, v, gone, inout out);
       }
       continue;
     }
     // "north of the river"
     if (u == "OF") {
-      t.prep(xs, y, q.and_link(u), deep + 1, inout out);
+      t.prep(xs, y, q.and_link(u), gone, inout out);
     }
     if (u == "J" || u == "JG" || u == "JT") {
       let r = q.and_link(match (u == "JG") { true => "J", false => u, });
@@ -2229,10 +2239,7 @@ def Sent.is_adverbial(t: Sent, w: Int) -> Bool {
   return false;
 }
 
-def Sent.args(t: Sent, xs: List<Int>, p: Pred, deep: Int, inout out: List<Read>) {
-  if (deep > len(t.s.words)) {
-    return;
-  }
+def Sent.args(t: Sent, xs: List<Int>, p: Pred, way: List<Int>, inout out: List<Read>) {
   let be = len(p.words) > 0 && p.words[len(p.words) - 1] == the("be");
   for n in p.at {
     // "showed no decay over time": what is not shown is not shown over time
@@ -2274,7 +2281,7 @@ def Sent.args(t: Sent, xs: List<Int>, p: Pred, deep: Int, inout out: List<Read>)
             t.tell(x, match (some) { true => r.of_these(), false => r, }, z, t.denied(z), inout out);
           }
           if (be && part == "") {
-            t.holds(xs, z, q, deep, inout out);
+            t.holds(xs, z, q, way, inout out);
           }
         }
       } else if ((u == "MV" && be && (t.holder(y) != n || t.after_comma(y))) || t.is_sorts(y) || (t.prep_words(y) == the("according to") && t.after_comma(y))) {
@@ -2287,11 +2294,11 @@ def Sent.args(t: Sent, xs: List<Int>, p: Pred, deep: Int, inout out: List<Read>)
         }
         var q = p.and_link(u);
         q.neg = q.neg || none;
-        t.prep(xs, y, q, deep, inout out);
+        t.prep(xs, y, q, way, inout out);
         // an adverb between: "found mainly in fruits"
         for k in t.rights[y] {
           if (t.up[k] == "MV") {
-            t.prep(xs, t.s.links[k].right, q.and_link("MV"), deep, inout out);
+            t.prep(xs, t.s.links[k].right, q.and_link("MV"), way, inout out);
           }
         }
       }
@@ -2542,11 +2549,11 @@ def Sent.part_of(t: Sent, z: Int) -> String {
 }
 
 // What the name a copula gives holds by its prepositions: "is the capital of France".
-def Sent.holds(t: Sent, xs: List<Int>, y: Int, p: Pred, deep: Int, inout out: List<Read>) {
+def Sent.holds(t: Sent, xs: List<Int>, y: Int, p: Pred, way: List<Int>, inout out: List<Read>) {
   let q = p.and_word(t.one(y));
   for l in t.rights[y] {
     if (t.up[l] == "OF" || (t.up[l] == "M" && !starts_with(t.sub[l], "v") && !starts_with(t.sub[l], "g"))) {
-      t.prep(xs, t.s.links[l].right, q.and_link(t.up[l]), deep + 1, inout out);
+      t.prep(xs, t.s.links[l].right, q.and_link(t.up[l]), way, inout out);
     }
   }
 }
@@ -2695,7 +2702,7 @@ def Sent.taken(t: Sent, l: Int, inout out: List<Read>) {
     for k in t.finite(h) {
       let s = t.s.links[k].left;
       let xs = t.subjects(s);
-      for p in t.preds(t.s.links[k].right, Pred([], ["S"], [], list.contains(t.all_denied(xs), true), false, []), 0) {
+      for p in t.preds(t.s.links[k].right, Pred([], ["S"], [], list.contains(t.all_denied(xs), true), false, []), []) {
         // "the steps industry takes to prepare for storms" are taken, not prepared
         if (p.at[len(p.at) - 1] != h || list.contains(p.path, "MV") || !t.is_taken(w, s, p)) {
           continue;
@@ -2781,7 +2788,7 @@ def Sent.placed(t: Sent, l: Int, inout out: List<Read>) {
     }
     for k in t.finite(v) {
       let xs = t.subjects(t.s.links[k].left);
-      let ps = t.preds(t.s.links[k].right, Pred([], ["S"], [], list.contains(t.all_denied(xs), true), false, []), 0);
+      let ps = t.preds(t.s.links[k].right, Pred([], ["S"], [], list.contains(t.all_denied(xs), true), false, []), []);
       for p in ps {
         // of "where Jack wanted to live" no one verb is the one
         let last = p.words[len(p.words) - 1];
@@ -2860,26 +2867,26 @@ def Sent.found(t: Sent) -> List<Read> {
             }
           }
         }
-        ps = t.preds(v, Pred([], [u], [], list.contains(t.all_denied(xs), true), t.is_supposed(v), []), 0);
+        ps = t.preds(v, Pred([], [u], [], list.contains(t.all_denied(xs), true), t.is_supposed(v), []), []);
       } else if ((u == "M" && starts_with(s, "v")) || (u == "MX" && (t.is_past(v) || (len(s) > 1 && slice(s, 1, 2) == "p" && !t.is_ing(v))))) {
         xs = match (u == "M") { true => t.sharing(t.subjects(w), v), false => t.subjects(w), };
-        ps = t.participles(v, Pred([], [u], [], t.not_after_mark(v), false, []), 0);
+        ps = t.participles(v, Pred([], [u], [], t.not_after_mark(v), false, []), []);
       } else if (u == "M" && starts_with(s, "a") && lower(t.form(w)) != the("times")) {
         xs = t.sharing(t.subjects(w), v);
-        ps = t.participles(v, Pred([], [u], [], false, false, []), 0);
+        ps = t.participles(v, Pred([], [u], [], false, false, []), []);
       } else if ((u == "M" && starts_with(s, "g")) || (u == "MX" && t.is_ing(v))) {
         xs = match (u == "M") { true => t.sharing(t.subjects(w), v), false => t.subjects(w), };
         if (len(xs) == 0) {
           xs = t.doers_by(w);
         }
-        ps = t.preds(v, Pred([], [u], [], lower(t.form(w)) == the("without") || t.not_after_mark(v), false, []), 0);
+        ps = t.preds(v, Pred([], [u], [], lower(t.form(w)) == the("without") || t.not_after_mark(v), false, []), []);
       } else if (u == "MV" && starts_with(s, "g") && t.is_ing(v) && !t.is_using(v)) {
         // "..., facilitating connections"
         xs = t.doers(match (v > 0 && list.any(t.lefts[v], fn(k: Int) => t.up[k] == "X" && starts_with(t.sub[k], "d"))) { true => t.back_up(w), false => w, }, []);
-        ps = t.preds(v, Pred([], [u], [], false, false, []), 0);
+        ps = t.preds(v, Pred([], [u], [], false, false, []), []);
       }
       for p in ps {
-        t.args(xs, p, 0, inout out);
+        t.args(xs, p, [], inout out);
       }
       if (u == "B" && !relative) {
         t.taken(l, inout out);
@@ -2894,7 +2901,7 @@ def Sent.found(t: Sent) -> List<Read> {
         if (t.up[l] == "MV") {
           let y = t.plural_before(t.s.links[l].left, v);
           if (y >= 0) {
-            t.prep(t.subjects(y), v, Pred([], ["MV"], [], false, false, []), 0, inout out);
+            t.prep(t.subjects(y), v, Pred([], ["MV"], [], false, false, []), [], inout out);
           }
         }
       }
@@ -2906,12 +2913,12 @@ def Sent.found(t: Sent) -> List<Read> {
       // "Built in 1889, the tower ...": what a participle opens a clause with is said of its subject
       if (u == "CO" && starts_with(s, "p") && t.is_name(w)) {
         if (t.is_past(v)) {
-          for p in t.participles(v, Pred([], [u], [], false, false, []), 0) {
-            t.args(t.subjects(w), p, 0, inout out);
+          for p in t.participles(v, Pred([], [u], [], false, false, []), []) {
+            t.args(t.subjects(w), p, [], inout out);
           }
         } else if (t.is_ing(v)) {
-          for p in t.preds(v, Pred([], [u], [], false, false, []), 0) {
-            t.args(t.subjects(w), p, 0, inout out);
+          for p in t.preds(v, Pred([], [u], [], false, false, []), []) {
+            t.args(t.subjects(w), p, [], inout out);
           }
         }
       }
@@ -2921,10 +2928,10 @@ def Sent.found(t: Sent) -> List<Read> {
         // "In Finland there are many lakes": what there is, is there
         for k in t.there_is(w) {
           let first = Pred([], [t.up[k]], [], false, false, []);
-          for p in t.preds(t.s.links[k].left, first, 0) {
+          for p in t.preds(t.s.links[k].left, first, []) {
             if (len(p.words) == 1) {
               for x in t.subjects(t.s.links[k].right) {
-                t.prep([x], v, t.there(x, p).and_link(u), 0, inout out);
+                t.prep([x], v, t.there(x, p).and_link(u), [], inout out);
               }
             }
           }
@@ -2933,9 +2940,9 @@ def Sent.found(t: Sent) -> List<Read> {
           if (t.up[k] == "S") {
             let xs = t.subjects(t.s.links[k].left);
             let first = Pred([], ["S"], [], list.contains(t.all_denied(xs), true), t.is_supposed(t.s.links[k].right), []);
-            for p in t.preds(t.s.links[k].right, first, 0) {
+            for p in t.preds(t.s.links[k].right, first, []) {
               if (p.words[len(p.words) - 1] != the("be") && !list.contains(p.path, "TO") && !list.contains(p.path, "MV")) {
-                t.prep(xs, v, p.and_link(u), 0, inout out);
+                t.prep(xs, v, p.and_link(u), [], inout out);
               }
             }
           }
@@ -2945,16 +2952,16 @@ def Sent.found(t: Sent) -> List<Read> {
         t.placed(l, inout out);
       }
       if (u == "SI" && t.is_there(v)) {
-        for p in t.preds(v, Pred([], ["SI"], [], false, t.is_supposed(v), []), 0) {
+        for p in t.preds(v, Pred([], ["SI"], [], false, t.is_supposed(v), []), []) {
           for x in t.subjects(w) {
-            t.args([x], t.there(x, p), 0, inout out);
+            t.args([x], t.there(x, p), [], inout out);
           }
         }
       }
       if (u == "SI" && !t.is_there(v) && t.is_turned(v)) {
         let xs = t.subjects(w);
-        for p in t.preds(v, Pred([], ["S"], [], t.is_turned_not(v) || list.contains(t.all_denied(xs), true), false, []), 0) {
-          t.args(xs, p, 0, inout out);
+        for p in t.preds(v, Pred([], ["S"], [], t.is_turned_not(v) || list.contains(t.all_denied(xs), true), false, []), []) {
+          t.args(xs, p, [], inout out);
         }
       }
       // "its price"
@@ -2974,8 +2981,8 @@ def Sent.found(t: Sent) -> List<Read> {
       if (u == "TO" && starts_with(s, "n")) {
         for k in t.rights[w] {
           if (t.up[k] == "I") {
-            for p in t.preds(t.s.links[k].right, Pred([the("to")], ["TO"], [], false, false, []), 0) {
-              t.args(xs, p, 0, inout out);
+            for p in t.preds(t.s.links[k].right, Pred([the("to")], ["TO"], [], false, false, []), []) {
+              t.args(xs, p, [], inout out);
             }
           }
         }
@@ -2991,7 +2998,7 @@ def Sent.found(t: Sent) -> List<Read> {
           continue;
         }
         let many = match (t.is_sorts(w)) { true => t.of_many(v, 0), false => v, };
-        t.prep(t.sharing(match (many != v) { true => t.items(many), false => xs, }, w), w, Pred([], [match (u == "MG") { true => "M", false => u, }], [], false, false, []), 0, inout out);
+        t.prep(t.sharing(match (many != v) { true => t.items(many), false => xs, }, w), w, Pred([], [match (u == "MG") { true => "M", false => u, }], [], false, false, []), [], inout out);
       } else if (u == "MX" && !t.is_sorts(w)) {
         // X, a Y
         for y in t.items(w) {
