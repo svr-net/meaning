@@ -25,6 +25,7 @@ import "../../src/engine/held.conforma";
 import "../../src/engine/sections.conforma";
 import "../../src/engine/asking.conforma";
 import "../../src/engine/texts.conforma";
+import "../../src/engine/facts.conforma";
 import "../../src/engine/feeding.conforma";
 
 // Whether a file holds a record of `kind`.
@@ -698,6 +699,9 @@ def check_lists_and_pronouns(reads: LinkReader) -> Result<Unit, String> with act
         contains(before, "copper | S O | conduct | heat") && contains(before, "zinc | S O | conduct | heat") && contains(before, "bird | D S MV J | live in | Iceland*"), str(before));
   // "and" is linked to "then" and "then" to that "and": a walk that went round doubled at every turn and took minutes
   let round = try read_lines(reads, "When the discharge starts, short pulses will appear and persist for an hour, then disappear and return slowly as the voltage falls.");
+  // verbs in a list, each joined to the next by more than one link: a walk that took each link doubled at every verb and did not end
+  let listed = try read_lines(reads, "Snuff it, spend, go on, get over, flesh out, expound, post, overlay, fail, draw, manifest, set up, trouble, cover, top, survive, load, encompass, melt, finance, break, reach, pass on, slide by, carry on, happen, extract, stockpile, glide by, go along.");
+  check("reader: a list of thirty verbs is walked once", len(listed) < 30, str(listed));
   check("reader: verbs joined in a round are walked once", contains(round, "short pulse | S I MV J | may will persist for | hour") && len(round) == 1, str(round));
   let whose = try read_lines(reads, "Parents love their children. France is a country. Its capital is Paris.");
   check("reader: whose, by who does what the verb says", contains(whose, "child | YS | 's | parent") && contains(whose, "capital | YS | 's | France*"), str(whose));
@@ -1231,6 +1235,56 @@ def check_kept_texts() -> Result<Unit, String> with io {
   }
   check("texts: a damaged file is an error", missed == 0, str(missed));
   return clear_dir(dir);
+}
+
+// The file of a section: facts of every kind, whose names stand soon after themselves, long after and once.
+def check_section_file(reads: LinkReader, o: Options) -> Result<Unit, String> with io, actor_io {
+  var its = "The price of oil rose in China. Homer died in 1910. The population of the town is 1200. Wine is not a fish. Some cats may eat fish. ";
+  for i in 0 .. 700 {
+    its += "Town" + str(i) + " is located in Region" + str(i * i % 97) + ". ";
+  }
+  its += "Homer died in 1910. Town3 is a town. The population of Region9 is 1.5 million.";
+  var p = try read_text(reads, its, o);
+  let more = try read_text(reads, "Homer died in 1910. Town3 is located in Region9.", o);
+  p.merge(more);
+  let names = range(0, len(p.names));
+  let kinds = p.used();
+  let file = encode_section(p, reversed(names), kinds);
+  var r = try section_read(file);
+  r.columns.names = collect(reversed(names), fn(n: Int) => p.names[n]);
+  r.columns.kinds = collect(kinds, fn(k: Int) => p.kinds[k]);
+  let again = try r.program();
+  let with_places = fn(q: Program) => sorted(split(fields_text(q, 1 << 40), "\n"));
+  check("a section's file: it says the same facts at the same places", with_places(again) == with_places(p) && len(p.facts) > 700 &&
+        again.sources == p.sources && again.held() == r.head.facts, str(len(again.facts)) + " of " + str(len(p.facts)));
+  check("a section's file: the same program gives the same file", encode_section(p, reversed(names), kinds) == file, "");
+  let ats = r.rows.ats;
+  let sources = r.rows.sources;
+  check("a section's file: in the order of the text", all(range(1, len(ats)), fn(i: Int) => sources[i] > sources[i - 1] || (sources[i] == sources[i - 1] &&
+        ats[i] >= ats[i - 1])), "");
+  check("a section's file: its values and dates", len(r.rows.others) == 3, str(r.rows.others));
+  // whatever stands in it, it is read or refused, and what is read is made of what the section has
+  let data = try inflated((try scan_records(file, true))[2]);
+  var refused = 0;
+  var strange = 0;
+  for k in 0 .. 400 {
+    var hurt = data;
+    let at = k * 7919 % len(data);
+    hurt[at] = hurt[at] ^ u8(1 << k % 8);
+    match (rows_said(r.head, hurt)) {
+      Ok(rows) => {
+        strange += int(len(rows.subjects) != r.head.facts || any(rows.subjects, fn(s: I32) => int(s) >= r.head.names) ||
+                       any(rows.kinds, fn(n: I32) => int(n) >= r.head.kinds));
+      }
+      Err(_) => {
+        refused += 1;
+      }
+    }
+  }
+  check("a section's file: whatever is in its columns, it is read or refused", refused > 40 && strange == 0, str(refused) + " " + str(strange));
+  check("a section's file: cut short it is refused", is_err(rows_said(r.head, slice(data, 0, len(data) - 1))) && is_err(section_read(slice(file, 0, 40))) &&
+        is_err(section_read(encode(p))), "");
+  return Ok();
 }
 
 // Many sections, and indexes that list indexes of them: what a branch of them answers is what the same sources in one file answer.
@@ -1909,6 +1963,7 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
         str(len(again.sources)) + " sources");
   try check_cuts(reads, big, o);
   try check_kept_texts();
+  try check_section_file(reads, o);
   try check_sections(reads, o);
   try check_wide(reads, o);
   try check_long(reads, o);

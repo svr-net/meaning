@@ -25,9 +25,9 @@ binary, in the bytes the space keeps; no text of a grammar or a list is kept, an
 word, link, suffix or name, and where that is kept. `tests/index_test.mjs` reads the files with code of its own and fails when the index
 lacks anything that is in them; every release has to pass it.
 
-Release 11.0.0, program format 7, built with Conforma 6.0.0. Releases up to 10.7.0 were built from text files of the grammar, its words and
-the lists, and their index held 20 of those 111,268 parts; branches they wrote are read as before. Every release passes the quality gate of
-`tests/quality` (below), and carries its report.
+Release 12.0.0, program format 8, built with Conforma 6.1.0. A branch in one file that a release from 5.0 on wrote is read as before; one
+with sections, which releases 10 and 11 wrote of large texts, is refused, and its sources are to be read again. Every release passes the
+quality gate of `tests/quality` (below), and carries its report.
 
 ## How it works
 
@@ -207,8 +207,10 @@ sections, what was read last in the branch's own file:
 
 - **A section** is a file of facts, `sections/<first two digits>/<SHA-256>.section`. It holds 524,288 facts or a little more (as
   many as a question's space holds whole), ends where a text ends, and is never written again. A single text that says more than twice as many,
-  such as a book of 40 MB or a corpus in one plain file, is cut between two of its sentences. It has the records `H`, `S` and `F` of a program
-  file, and no name and no wording: its facts say the numbers of theirs.
+  such as a book of 40 MB or a corpus in one plain file, is cut between two of its sentences. It has the records `H`, `S` and `F`,
+  and no name and no wording: its facts say the numbers of theirs (`src/engine/facts.conforma`). They stand in the order of the text, which
+  names again and again what it is about. So each name and wording is written as how many places back it stood last, one byte, and by its number
+  only where the section has it for the first time.
 - **An index** holds the names and wordings of up to 16 sections, each once, however many of them say it, and which of them do
   (`src/engine/texts.conforma`). They lie in order, a name with its last word first, so that "oil price" and "house price" lie beside
   "price": a name is found with all its kinds by reading one page of 1,024 texts or two, and so is the name a number stands for. A section gets

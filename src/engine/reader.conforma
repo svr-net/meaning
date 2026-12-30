@@ -1085,16 +1085,22 @@ def Sent.has_the(t: Sent, i: Int) -> Bool {
 // The links to what follows a noun and says more of it: its own, and those of a list it is the last of, which what comes after
 // it hangs from: "activity and indicators of obesity".
 def Sent.follows(t: Sent, i: Int) -> List<Int> {
-  var out = t.rights[i];
-  for l in t.lefts[i] {
-    if (t.up[l] == "SJ" && starts_with(t.sub[l], "r")) {
-      let top = t.s.links[l].left;
-      for m in t.follows(top) {
-        if (t.s.links[m].right > i) {
-          out.append(m);
-        }
+  var out: List<Int> = [];
+  var way: List<Int> = [i];
+  var k = 0;
+  while (k < len(way)) {
+    for l in t.rights[way[k]] {
+      if (t.s.links[l].right > i) {
+        out.append(l);
       }
     }
+    for l in t.lefts[way[k]] {
+      let top = t.s.links[l].left;
+      if (t.up[l] == "SJ" && starts_with(t.sub[l], "r") && !list.contains(way, top)) {
+        way.append(top);
+      }
+    }
+    k += 1;
   }
   return out;
 }
@@ -1615,7 +1621,7 @@ def Sent.tells(t: Sent, names: List<Short>) -> Mentions {
     let own = list.any(t.rights[i], fn(l: Int) => t.up[l] == "D");
     var doers: List<Int> = [];
     if (verbs[i] >= 0) {
-      doers = t.doers(verbs[i], []);
+      doers = t.doers(verbs[i]);
     }
     var apart = doers;
     for k in 1 .. i {
@@ -1755,14 +1761,20 @@ def Sent.has_object(t: Sent, v: Int) -> Bool {
 }
 
 // Whether a word that joins a list is "nor", or joins it to one that is: "neither Anna, Peter nor Mary".
-def Sent.is_nor(t: Sent, i: Int, deep: Int) -> Bool {
-  if (lower(t.form(i)) == the("nor")) {
-    return true;
-  }
-  for l in t.rights[i] {
-    if (deep < len(t.s.words) && list.contains(["SJ", "VJ", "AJ"], t.up[l]) && starts_with(t.sub[l], "l") && t.is_nor(t.s.links[l].right, deep + 1)) {
+def Sent.is_nor(t: Sent, i: Int) -> Bool {
+  var way: List<Int> = [i];
+  var k = 0;
+  while (k < len(way)) {
+    if (lower(t.form(way[k])) == the("nor")) {
       return true;
     }
+    for l in t.rights[way[k]] {
+      let y = t.s.links[l].right;
+      if (list.contains(["SJ", "VJ", "AJ"], t.up[l]) && starts_with(t.sub[l], "l") && !list.contains(way, y)) {
+        way.append(y);
+      }
+    }
+    k += 1;
   }
   return false;
 }
@@ -1791,13 +1803,13 @@ def Sent.denied(t: Sent, i: Int) -> Bool {
     return true;
   }
   for l in t.rights[i] {
-    if (list.contains(["SJ", "VJ", "AJ"], t.up[l]) && starts_with(t.sub[l], "l") && (t.is_nor(t.s.links[l].right, 0) || t.is_not_but(t.s.links[l].right))) {
+    if (list.contains(["SJ", "VJ", "AJ"], t.up[l]) && starts_with(t.sub[l], "l") && (t.is_nor(t.s.links[l].right) || t.is_not_but(t.s.links[l].right))) {
       return true;
     }
   }
   for l in t.lefts[i] {
     let u = t.up[l];
-    if (list.contains(["SJ", "VJ", "AJ"], u) && starts_with(t.sub[l], "r") && (t.is_nor(t.s.links[l].left, 0) || t.not_joined(t.s.links[l].left, i))) {
+    if (list.contains(["SJ", "VJ", "AJ"], u) && starts_with(t.sub[l], "r") && (t.is_nor(t.s.links[l].left) || t.not_joined(t.s.links[l].left, i))) {
       return true;
     }
     if ((u == "E" || u == "EB" || u == "N" || u == "D") && t.says_not(t.s.links[l].left)) {
@@ -2384,14 +2396,18 @@ def Sent.joins_forms(t: Sent, v: Int, form: String) -> Bool {
 }
 
 // Who does what a verb says, up from it: the subject of its clause, the noun it hangs from, or who does the verb it hangs from,
-// and so on up. "Music" for "facilitating" in "Music changes tasks, facilitating connections". `seen`: the words on the way.
-def Sent.doers(t: Sent, v: Int, seen: List<Int>) -> List<Int> {
+// and so on up. "Music" for "facilitating" in "Music changes tasks, facilitating connections".
+def Sent.doers(t: Sent, v: Int) -> List<Int> {
+  var seen: List<Int> = [];
+  return t.doers_up(v, inout seen);
+}
+
+def Sent.doers_up(t: Sent, v: Int, inout seen: List<Int>) -> List<Int> {
   var out: List<Int> = [];
   if (list.contains(seen, v)) {
     return out;
   }
-  var way = seen;
-  way.append(v);
+  seen.append(v);
   for k in t.finite(v) {
     for x in t.subjects(t.s.links[k].left) {
       if (!list.contains(out, x)) {
@@ -2405,25 +2421,26 @@ def Sent.doers(t: Sent, v: Int, seen: List<Int>) -> List<Int> {
   // one of a list of verbs: "artists selling their goods and offering portraits"
   for l in t.rights[v] {
     if (t.up[l] == "VJ" && starts_with(t.sub[l], "l")) {
-      return t.doers(t.s.links[l].right, way);
+      return t.doers_up(t.s.links[l].right, inout seen);
     }
   }
   for l in t.lefts[v] {
     if (t.up[l] == "VJ" && starts_with(t.sub[l], "r")) {
-      return t.doers(t.s.links[l].left, way);
+      return t.doers_up(t.s.links[l].left, inout seen);
     }
   }
   for l in t.lefts[v] {
     let w = t.s.links[l].left;
     // "policies help people exercise their rights", "the law requires companies to report": the object does it
     let told = match (t.up[l] == "I" || t.up[l] == "TO") { true => list.keep(t.joined_right(w, "O"), fn(y: Int) => y < v), false => [], };
-    let up = match (t.up[l] == "M" || t.up[l] == "MX") {
-      true => t.subjects(w),
-      false => match (len(told) > 0) {
-        true => t.items(told[0]),
-        false => match (list.contains(["MV", "P", "PP", "I", "TO"], t.up[l])) { true => t.doers(w, way), false => [], },
-      },
-    };
+    var up: List<Int> = [];
+    if (t.up[l] == "M" || t.up[l] == "MX") {
+      up = t.subjects(w);
+    } else if (len(told) > 0) {
+      up = t.items(told[0]);
+    } else if (list.contains(["MV", "P", "PP", "I", "TO"], t.up[l])) {
+      up = t.doers_up(w, inout seen);
+    }
     for x in up {
       if (!list.contains(out, x)) {
         out.append(x);
@@ -2441,11 +2458,21 @@ def Sent.is_done_to(t: Sent, v: Int) -> Bool {
 // Whether what verb `v` says, or the verb it helps, is done to its subject: "can" in "can be improved". A participle linked as
 // an adjective ("improved" there, as "tired" in "is tired") may be, so it is taken to be.
 def Sent.ends_passive(t: Sent, v: Int) -> Bool {
-  let f = lower(t.form(v));
-  if (t.is_done_to(v) || (list.any(t.lefts[v], fn(l: Int) => t.up[l] == "P") && participle(t.verb(v)) == f)) {
-    return true;
+  var way: List<Int> = [v];
+  var k = 0;
+  while (k < len(way)) {
+    let w = way[k];
+    if (t.is_done_to(w) || (list.any(t.lefts[w], fn(l: Int) => t.up[l] == "P") && participle(t.verb(w)) == lower(t.form(w)))) {
+      return true;
+    }
+    for l in t.rights[w] {
+      if (list.contains(["I", "PP", "P"], t.up[l]) && !list.contains(way, t.s.links[l].right)) {
+        way.append(t.s.links[l].right);
+      }
+    }
+    k += 1;
   }
-  return list.any(t.rights[v], fn(l: Int) => list.contains(["I", "PP", "P"], t.up[l]) && t.ends_passive(t.s.links[l].right));
+  return false;
 }
 
 // The words to the right of `w` that a link of type `kind` joins to it.
@@ -2485,7 +2512,7 @@ def Sent.doers_by(t: Sent, p: Int) -> List<Int> {
     let y = t.s.links[l].left;
     if (t.up[l] == "MV" && (t.can[y] & VERB) != 0 && !t.is_done_to(y) &&
         !is_in(lower(t.form(p)), "says-when")) {
-      out = t.doers(y, []);
+      out = t.doers(y);
     }
   }
   return out;
@@ -2882,7 +2909,7 @@ def Sent.found(t: Sent) -> List<Read> {
         ps = t.preds(v, Pred([], [u], [], lower(t.form(w)) == the("without") || t.not_after_mark(v), false, []), []);
       } else if (u == "MV" && starts_with(s, "g") && t.is_ing(v) && !t.is_using(v)) {
         // "..., facilitating connections"
-        xs = t.doers(match (v > 0 && list.any(t.lefts[v], fn(k: Int) => t.up[k] == "X" && starts_with(t.sub[k], "d"))) { true => t.back_up(w), false => w, }, []);
+        xs = t.doers(match (v > 0 && list.any(t.lefts[v], fn(k: Int) => t.up[k] == "X" && starts_with(t.sub[k], "d"))) { true => t.back_up(w), false => w, });
         ps = t.preds(v, Pred([], [u], [], false, false, []), []);
       }
       for p in ps {
@@ -2997,7 +3024,7 @@ def Sent.found(t: Sent) -> List<Read> {
         if (is_quantity(lower(t.form(v))) && w == v + 1 && lower(t.form(w)) == the("of")) {
           continue;
         }
-        let many = match (t.is_sorts(w)) { true => t.of_many(v, 0), false => v, };
+        let many = match (t.is_sorts(w)) { true => t.of_many(v), false => v, };
         t.prep(t.sharing(match (many != v) { true => t.items(many), false => xs, }, w), w, Pred([], [match (u == "MG") { true => "M", false => u, }], [], false, false, []), [], inout out);
       } else if (u == "MX" && !t.is_sorts(w)) {
         // X, a Y
@@ -3040,21 +3067,24 @@ def Sent.found(t: Sent) -> List<Read> {
 
 // What there are sorts of, up from noun `v`: one thing has none ("the world"), so that what lists them after it is said of what
 // is of it: "the major religions of the world, including Islam". `v` itself when nothing above it is a plural.
-def Sent.of_many(t: Sent, v: Int, deep: Int) -> Int {
-  if (deep > len(t.s.words) || t.is_plural(v) || !t.determined(v)) {
-    return v;
-  }
-  for j in t.lefts[v] {
-    if (t.up[j] == "J") {
-      for m in t.lefts[t.s.links[j].left] {
-        if (t.up[m] == "M" || t.up[m] == "OF") {
-          let up = t.of_many(t.s.links[m].left, deep + 1);
-          if (t.is_plural(up)) {
-            return up;
+def Sent.of_many(t: Sent, v: Int) -> Int {
+  var way: List<Int> = [v];
+  var k = 0;
+  while (k < len(way)) {
+    if (t.is_plural(way[k])) {
+      return way[k];
+    }
+    if (t.determined(way[k])) {
+      for j in t.lefts[way[k]] {
+        for m in t.lefts[t.s.links[j].left] {
+          let up = t.s.links[m].left;
+          if (t.up[j] == "J" && (t.up[m] == "M" || t.up[m] == "OF") && !list.contains(way, up)) {
+            way.append(up);
           }
         }
       }
     }
+    k += 1;
   }
   return v;
 }

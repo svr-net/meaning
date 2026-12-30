@@ -10,6 +10,7 @@ import "std:set";
 import "std:text";
 import "program.conforma";
 import "file.conforma";
+import "facts.conforma";
 import "store.conforma";
 import "sections.conforma";
 import "texts.conforma";
@@ -100,11 +101,11 @@ def Files.program(f: Files, i: Int) -> Result<Program, String> with io, actor_io
     return Ok((try decode(f.own)).program);
   }
   let its = try nth_section(f.repo, f.sections, i);
-  var c = try section_columns(try read_file(section_path(f.repo, its.one)));
+  var its_facts = try section_read(try read_file(section_path(f.repo, its.one)));
   let lines = try said_by(its.index, its.thing, range(0, its.one.kinds + its.one.names));
-  c.kinds = collect(slice(lines, 0, its.one.kinds), kind_in);
-  c.names = collect(slice(lines, its.one.kinds, len(lines)), named_in);
-  return c.program();
+  its_facts.columns.kinds = collect(slice(lines, 0, its.one.kinds), kind_in);
+  its_facts.columns.names = collect(slice(lines, its.one.kinds, len(lines)), named_in);
+  return its_facts.program();
 }
 
 def Files.sources(f: Files, i: Int) -> Result<List<Source>, String> with io {
@@ -255,38 +256,40 @@ const ROOM = 128 << 20;      // some three of them unpacked
 
 // One section.
 actor SectionFile {
-  state held: List<Columns> = [];   // its facts laid out in `rows`
-  state rows: Rows = Rows.none();
+  state held: List<SectionRead> = [];
 
   // The file says it all again.
   on passivate {
     held = [];
-    rows = Rows.none();
   }
 
   // The facts that have one of some names or, with `ends`, one of these ends (SectionAsked), as a program, packed.
   on About(its: SectionAsked, way: Int) -> Result<Bytes, String> with io, actor_io {
     if (len(held) == 0) {
-      var c = try section_columns(try read_file(self.key));
-      rows = try c.rows([]);
-      c.cols = FactCols.none();
-      held = [c];
+      held = [try section_read(try read_file(self.key))];
     }
-    OpenFiles("main") ! Holds(self.key, rows.size());
-    var names = collect(range(0, its.one.names), fn(i: Int) => false);
-    for n in its.names {
-      names[n] = true;
-    }
+    OpenFiles("main") ! Holds(self.key, held[0].rows.size());
+    return Ok(pack(try told(held[0].columns, held[0].rows.asked(its, way), its)));
+  }
+}
+
+// The facts that a question asks a section for.
+def Rows.asked(r: Rows, its: SectionAsked, way: Int) -> List<FileFact> {
+  var some: List<Int> = [];
+  if (len(its.ends) > 0) {
     var ends: Map<Int, Bool> = map();
     for e in its.ends {
       ends[e] = true;
     }
-    let facts = match (len(its.ends) > 0) {
-      true => keep(range(0, len(rows.subjects)), fn(i: Int) => rows.has_end(i, ends)),
-      false => rows.naming(names, way),
-    };
-    return Ok(pack(try told(held[0], collect(facts, fn(i: Int) => rows.at(i)), its)));
+    some = keep(range(0, len(r.subjects)), fn(i: Int) => r.has_end(i, ends));
+  } else {
+    var names = collect(range(0, its.one.names), fn(i: Int) => false);
+    for n in its.names {
+      names[n] = true;
+    }
+    some = r.naming(names, way);
   }
+  return collect(some, fn(i: Int) => r.at(i));
 }
 
 // Some facts of a section as a program, in which the names and wordings they need are what its index says they are.

@@ -18,6 +18,7 @@ import "std:map";
 import "std:text";
 import "program.conforma";
 import "file.conforma";
+import "facts.conforma";
 import "store.conforma";
 import "texts.conforma";
 import "ingest.conforma";
@@ -171,13 +172,12 @@ def sections_at(path: String) -> Result<List<Section>, String> with io {
 // A section's file checked against its name and against what its index says of it: its sources.
 def sure_section(repo: String, one: Section) -> Result<List<Source>, String> with io {
   let path = section_path(repo, one);
-  match (section_columns(try sections_of(repo, false).get(one.digest))) {
-    Ok(c) => {
-      let rows = try c.rows([]);
-      if (len(rows.subjects) != one.facts + one.again || c.head.names != one.names || c.many != one.kinds || c.head.text_bytes != one.text_bytes) {
+  match (section_read(try sections_of(repo, false).get(one.digest))) {
+    Ok(r) => {
+      if (r.head.facts != one.facts + one.again || r.head.names != one.names || r.head.kinds != one.kinds || r.head.text_bytes != one.text_bytes) {
         return Err(path + ": not what its index says it holds");
       }
-      return Ok(c.sources);
+      return Ok(r.columns.sources);
     }
     Err(e) => {
       return Err(path + ": " + e);
@@ -264,7 +264,7 @@ def in_lines(ids: List<Int>, line: Fn(Int) -> String) -> List<Line> {
 def keep_section(repo: String, p: Program, ended: Int, path: String) -> Result<Section, String> with io {
   let kinds = in_lines(p.used(), fn(k: Int) => p.kinds[k].line());
   let names = in_lines(range(0, len(p.names)), fn(n: Int) => p.names[n].line());
-  let data = encode_section(p, p.ordered_by(collect(names, fn(l: Line) => l.id), collect(kinds, fn(l: Line) => l.id)));
+  let data = encode_section(p, collect(names, fn(l: Line) => l.id), collect(kinds, fn(l: Line) => l.id));
   let one = Section(try sections_of(repo, false).put(data), 0, p.text_bytes, p.parts, p.read, len(kinds), len(names), len(p.facts), p.repeats,
                     ended, len(data));
   let marks = p.marks();

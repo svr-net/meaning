@@ -198,6 +198,16 @@
   index also finds the sections a question needs and takes the place of the hash index that did. Sections are still written once and never
   again: one gets an index of its own, and 16 of those are made one. A store that releases 10 and 11 wrote with sections is not read any
   more; its sources are read again)
+- "As well we need to think how we can compress git store more without compromising quality by utilising more features of the ecga and
+  high-end indexing solutions as well as smarter precompiled templating. Use this 1gb testing as basis to investigate.", then "Build it then
+  release" of the facts (settled as: a section says its facts in the order of the text, and a name or a kind by how many places back it stood
+  last, as a text names again and again what it is about; by its number only where the section names it first. A branch's own file stays as
+  it was, in the order that loads fastest)
+- "would it be beneficial to have small compact forward differential neural network on top of ec-hnsw in case when it is required to imply /
+  infer grammar, links, suffixes or any kind of relationships used in conforma", then "train it on existing conforma relationships only and use
+  enforced conformal orthonormality instead of weights" (to be built after release 12.0.0, not settled yet: it learns from what the grammar in
+  the space says and from no text, each relationship is one orthonormal conformal transformation, and what it implies is the nearest entry of
+  the EC-HNSW to where that takes a thing; it goes in when it chooses the right reading more often than what is there)
 
 The specification these add up to, as confirmed with the owner:
 

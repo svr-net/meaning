@@ -110,6 +110,7 @@ ok links: what is said of some is tagged so, in the sphere of what is done
 ok reader: each of a list of verbs has the subject and its own object
 ok reader: -ing forms and participles joined by and each have what they have of their own
 ok reader: a pronoun is the subject of the sentence before, each of a list, and some where that is some
+ok reader: a list of thirty verbs is walked once
 ok reader: verbs joined in a round are walked once
 ok reader: whose, by who does what the verb says
 ok reader: he is a man, and she is neither of two
@@ -227,6 +228,12 @@ ok texts: a thing taken out again is the file it was
 ok texts: they are given in order, once and a line each
 ok texts: a file of none is one
 ok texts: a damaged file is an error
+ok a section's file: it says the same facts at the same places
+ok a section's file: the same program gives the same file
+ok a section's file: in the order of the text
+ok a section's file: its values and dates
+ok a section's file: whatever is in its columns, it is read or refused
+ok a section's file: cut short it is refused
 read engine_test_sections/barges: 27 bytes, 1 parts, 1 facts read, 1 new, sha1 4a02d7fc022c575795b624fa3c07a8003e5fd485
 read engine_test_sections/towns: 45235 bytes, 1 parts, 1980 facts read, 920 new, sha1 b794e2095c1eea279fa73591e68edbac3e2a5152
 read engine_test_sections/world: 342 bytes, 1 parts, 14 facts read, 14 new, sha1 7374d5c03b496d570c28d3531907e861502c6baa
