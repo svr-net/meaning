@@ -164,16 +164,16 @@ Norway produces oil. Bolivia is a producer of lithium. The production of wheat b
 <h2>Measured</h2>
 <div class="two">
 <div><h3>Time, memory and size</h3>
-<p>Measured with 10.0.0, whose reading 10.7.0 has too, the native build on 4 processors, on FineWeb-Edu (sample-10BT from its first document).</p>
+<p>Measured on 30 December 2026 with this build, the native executable on 4 processors, on FineWeb-Edu (sample-10BT from its first document).</p>
 <div class="tw"><table><thead><tr><th>Text</th><th class="n">2.0 MB</th><th class="n">10.7 MB</th><th class="n">62.3 MB</th></tr></thead><tbody>
-<tr><td>Read and written in</td><td class="n">11 s</td><td class="n">63 s</td><td class="n">392 s</td></tr>
-<tr><td>Peak memory</td><td class="n">414 MiB</td><td class="n">726 MiB</td><td class="n">988 MiB</td></tr>
-<tr><td>Files, bytes</td><td class="n">620,492</td><td class="n">3,083,142</td><td class="n">17,752,221</td></tr>
+<tr><td>Read and written in</td><td class="n">10.5 s</td><td class="n">64 s</td><td class="n">410 s</td></tr>
+<tr><td>Peak memory</td><td class="n">430 MiB</td><td class="n">719 MiB</td><td class="n">1,038 MiB</td></tr>
+<tr><td>Files, bytes</td><td class="n">620,491</td><td class="n">3,083,142</td><td class="n">17,752,218</td></tr>
 <tr><td>Of the text</td><td class="n">1/3.3</td><td class="n">1/3.5</td><td class="n">1/3.5</td></tr>
 <tr><td>Facts</td><td class="n">53,515</td><td class="n">283,622</td><td class="n">1,627,840</td></tr>
 <tr><td>Names</td><td class="n">30,848</td><td class="n">131,309</td><td class="n">712,758</td></tr>
 </tbody></table></div>
-<p class="sub">The 62.3 MB are in three sections and the last part, and a name is counted in each. At this rate 50 GB would take 3.6 days; it has not been run. In 10.2.0 <code>meaning serve</code> puts the 10.7 MB program in the space, with the links between near names, in 3.5 s, holds it in at most 485 MiB, and answers in 0.1 to 16 ms, <code>like</code> in 9 to 54 ms, the first <code>findings</code> in 0.2 s; a command that answers one question takes 0.8 to 0.9 s, <code>like</code> 3.3 s. Of the 62 MB in sections it answers in 0.05 to 1.3 s, holding at most 362 MiB. The executable is 5.2 MB; the grammar and its words, 1.8 MB, are kept once for all texts. On this page, with 10.6.0, the first <code>ask</code> of the 10.7 MB program takes 0.35 s when asked at once after loading and about 0.05 s when asked 1 s after it, as what a question needs goes in before the rest; once all is in, after some 5.5 s, a usual <code>ask</code> takes 4.4 ms, <code>find</code> 15 ms, <code>path</code> 1.6 ms. The first <code>like</code>, which needs all the names, takes 1.2 s at once and 0.1 s when asked 2.5 s after it (10.5.0). This page reads with up to 5 threads and can be used meanwhile; one thread read 1,000,000 bytes in 21 s.</p></div>
+<p class="sub">The 62.3 MB are in three sections and the last part, and a name is counted in each. At this rate 50 GB would take 3.8 days; it has not been run. <code>meaning serve</code> gives its first answer to the 10.7 MB text after 5 to 6 s and then a usual one in about 1 ms, <code>like</code> in 9 ms, the slowest of 1,199 in 160 ms, holding at most 395 MiB; to the 62.3 MB it takes 0.2 to 2.1 s a question, holding at most 686 MiB. A command that answers one question takes 0.8 to 1.2 s, <code>like</code> 5.2 to 5.6 s. The executable is 5.4 MB; the grammar, 3.4 MB, and the words, 2.2 MB, are kept once for all texts. This page is ready in 0.9 s; with the 10.7 MB text just loaded the first <code>ask</code> takes 0.5 s and the first <code>like</code> 1.2 to 1.6 s, and 1 s later <code>ask</code> takes 0.05 s. It reads with up to 5 threads and can be used meanwhile.</p></div>
 <div><h3>Quality</h3>
 <p>Every release passes a gate: three sets of FineWeb-Edu sentences annotated with the facts they state, 182 checks of what must and must not follow, and sentences written from known facts with 10,681 common nouns and verbs, of which 99% are read back.</p>
 <div class="tw"><table><thead><tr><th>Set</th><th class="n">Sentences</th><th class="n">Precision</th><th class="n">Recall</th></tr></thead><tbody>
