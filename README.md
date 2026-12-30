@@ -351,8 +351,23 @@ puts the same sentences and questions to the site's engine and fails when a fact
 
 ## Measured
 
-Release 13.0.0, measured on 30 December 2026 in turn with 12.0.0, on one machine with 4 processors and nothing else running. In short: a question
-to a large store takes about a third of the time and has the same answer; the store takes 2.2% more room; reading is as before.
+**Release 13.0.1** is 13.0.0 built with Conforma 6.1.1, whose threads pause between looks when they have waited for most of a millisecond. The
+files and the answers are the same. Measured on 30 December 2026, the two in turn, on one machine with 4 processors and nothing else running:
+
+| | 13.0.0 | 13.0.1 |
+|---|---:|---:|
+| Processors that `serve` takes while it waits for a question | 4 | 0.02 to 0.03 |
+| The nine questions to 1 GB below, one after another | 90 s | 78 and 72 s |
+| Processor time for them | 357 s | 187 and 176 s |
+| `ask` of the 10.7 MB text, 120 names, middle, one right after another | 0.8 ms | 0.9 and 1.0 ms |
+| the same, 0.05 s after the last question | 1.2 ms | 1.7 and 2.1 ms |
+| Reading 2,021,245 bytes, three times | 9.7 to 10.0 s | 9.9 to 10.2 s |
+
+The nine questions took 87 and 96 s when 13.0.0 was released, so that not all of the difference is the pause. Beside other work that keeps
+the processors busy questions are no faster for it: they share the 4 processors with it.
+
+All that follows was measured with **13.0.0**, on the same day in turn with 12.0.0, on the same machine. In short: a question to a large store takes
+about a third of the time and has the same answer; the store takes 2.2% more room; reading is as before.
 
 **A question to 1 GB.** The 1,000,416,783 bytes of FineWeb-Edu that 12.0.0 was measured with, in 50 sections. Nine questions to `serve`, one after
 another, twice; all nine answers are the same:
@@ -371,8 +386,8 @@ another, twice; all nine answers are the same:
 | All nine | 276 and 248 s | 87 and 96 s |
 | Peak memory of `serve` | 3,277 and 3,274 MiB | 3,022 and 3,071 MiB |
 
-A question to a store of this size is still not quick: it gathers up to 524,288 facts and links them, to say what follows and how much more there
-is. While it waits for a question, `serve` keeps all processors of the machine busy, as its threads look for work without a pause.
+A question to a store of this size is still not quick: it gathers up to 524,288 facts and links them, to say what follows and how much more
+there is.
 
 | | 12.0.0 | 13.0.0 |
 |---|---:|---:|
@@ -425,7 +440,7 @@ question.
 - **Speed:** 155 to 199 KB/s on the 4 processors; 173 KB/s over the 62.3 MB. At that rate 50 GB would take 3.4 days on such a machine, and
   50 TB more than nine years: a text of that size is read in parts by many machines, and their branches joined by `merge`, which takes over the
   sections as they are. Not run beyond 1 GB: not verified.
-- **Sizes:** the executable is 5,737,208 bytes; the grammar, 3,447,970, and the words, 2,241,283, are kept once for all texts.
+- **Sizes:** the executable is 5,741,304 bytes; the grammar, 3,447,970, and the words, 2,241,283, are kept once for all texts.
 - **The page** was measured with 11.0.0 ([earlier releases](docs/earlier-releases.md)) and not again.
 - **Long headings:** a table of contents of 231 words, nearly all capitalized, is one sentence no linkage links whole:
   reading it alone takes 8 s and 605 MiB (measured with 6.2.0).
@@ -440,10 +455,10 @@ checks of what is read, what follows and what is found, and reads back sentences
 WordNet. CI deploys and releases only after it passes, and the release carries its report (`quality-<version>.md`). It fails when a check
 fails or a number falls below `tests/quality/baseline.txt`.
 
-Release 13.0.0 on the three sets. It reads by the grammar of 9.0.0 to 12.0.0, and its report is 12.0.0's but for the version. 8.5.0 is scored on the same
+Release 13.0.1 on the three sets. It reads by the grammar of 9.0.0 to 13.0.0, and its report is 13.0.0's but for the version. 8.5.0 is scored on the same
 sentences, with the facts judged for 9.0.0 listed, so that both are scored the same way:
 
-| Set | Sentences | Precision 13.0.0 | Precision 8.5.0 | Recall 13.0.0 | Recall 8.5.0 |
+| Set | Sentences | Precision 13.0.1 | Precision 8.5.0 | Recall 13.0.1 | Recall 8.5.0 |
 |---|---:|---:|---:|---:|---:|
 | Held out | 150 | 78.3% (397 of 507) | 75.4% (362 of 480) | 80.1% (121 of 151) | 74.2% (112 of 151) |
 | In whole documents of 449 to 641 KB | 117 | 67.0% (234 of 349) | 70.1% (211 of 301) | 67.6% (50 of 74) | 63.5% (47 of 74) |
@@ -456,7 +471,7 @@ sentences, with the facts judged for 9.0.0 listed, so that both are scored the s
   117 sentences (D088, D097, D100, D112) give 30 of the 115, and gave 3 of the 90. Without the four it is 72.7%, and 69.8% with 8.5.0. What is
   misread in them was not looked at and the grammar was not changed for them, as this set and the held-out one are never used for that.
 - **From facts to sentences and back:** 35 sentence patterns state known facts by how they are made ("Farmers need foods such as {as}, {bs},
-  and {cs}."). Filled with the 8,180 common nouns and 2,501 verbs of WordNet, 13.0.0 finds 99.0% of the 299,954 facts they state and 8.5.0 96.5%;
+  and {cs}."). Filled with the 8,180 common nouns and 2,501 verbs of WordNet, 13.0.1 finds 99.0% of the 299,954 facts they state and 8.5.0 96.5%;
   99.8% and 99.5% of the facts read are stated. The weakest pattern is a list of verbs ("Farmers buy bricks, sell tiles, and ..."), 96.0%. The
   table is in every release's report. It says that these kinds of sentence are read whatever the word, not how good the reader is on real
   text.
