@@ -25,9 +25,9 @@ binary, in the bytes the space keeps; no text of a grammar or a list is kept, an
 word, link, suffix or name, and where that is kept. `tests/index_test.mjs` reads the files with code of its own and fails when the index
 lacks anything that is in them; every release has to pass it.
 
-The latest release is 10.7.0, program format 7, built with Conforma 5.0.0. It was built from text files of the
-grammar, its words and the lists, and its index held 20 of their 111,268 parts. What is described here comes after it and is not released:
-it needs what Conforma's own branch has after 5.0.0. Every release passes the quality gate of `tests/quality` (below), and carries its report.
+Release 11.0.0, program format 7, built with Conforma 6.0.0. Releases up to 10.7.0 were built from text files of the grammar, its words and
+the lists, and their index held 20 of those 111,268 parts; branches they wrote are read as before. Every release passes the quality gate of
+`tests/quality` (below), and carries its report.
 
 ## How it works
 
@@ -336,7 +336,7 @@ puts the same sentences and questions to the site's engine and fails when a fact
 
 ## Measured
 
-Measured on 30 December 2026: this build in turn with release 10.7.0, on one machine with 4 processors and nothing else running. The same
+Measured on 30 December 2026: release 11.0.0 in turn with 10.7.0, on one machine with 4 processors and nothing else running. The same
 measurement an hour before gave times up to 15% off these. In short: the facts read are the same; reading takes from 5% less to 16% more time;
 a command that answers one question takes 0.1 to 0.3 s more; memory grows by up to 140 MiB. That is what it costs that all of the language is
 now asked of the index, and none of it stands in the code or in tables made beforehand.
@@ -346,7 +346,7 @@ page's example text, 611,419 with a 10.7 MB text, 2,902,779 with a 62.3 MB text 
 
 **Reading**, `ingest --rows` of FineWeb-Edu:
 
-| Text | 10.7.0 | Now | Peak memory, 10.7.0 | Now | Bytes of the files | Facts |
+| Text | 10.7.0 | 11.0.0 | Peak memory, 10.7.0 | 11.0.0 | Bytes of the files | Facts |
 |---|---:|---:|---:|---:|---:|---:|
 | 2,021,245 bytes | 9.9 and 9.7 s | 10.6 and 10.4 s | 367 and 432 MiB | 430 and 429 MiB | 620,491 | 53,515, the same |
 | 3,068,571 bytes: 6 documents of 449 to 641 KB | 24.4 s | 23.1 s | 574 MiB | 656 MiB | 848,678 | 79,537, the same |
@@ -355,7 +355,7 @@ page's example text, 611,419 with a 10.7 MB text, 2,902,779 with a 62.3 MB text 
 
 **One question, one command**, to the 10.7 MB text (131,309 names), two runs each:
 
-| Question | 10.7.0 | Now |
+| Question | 10.7.0 | 11.0.0 |
 |---|---:|---:|
 | `ask`, `find`, `path`, `impact` | 0.7 to 1.0 s | 0.8 to 1.2 s |
 | `findings` | 0.9 and 1.1 s | 1.1 and 1.1 s |
@@ -364,7 +364,7 @@ page's example text, 611,419 with a 10.7 MB text, 2,902,779 with a 62.3 MB text 
 
 **Many questions**, `meaning serve` with the 10.7 MB text, 1,199 of them, asked 25 s after it began. The names were drawn at random:
 
-| Question | The same answer | Middle, 10.7.0 | Now | Longest, 10.7.0 | Now |
+| Question | The same answer | Middle, 10.7.0 | 11.0.0 | Longest, 10.7.0 | 11.0.0 |
 |---|---:|---:|---:|---:|---:|
 | `ask` | 200 of 200 | 1.1 ms | 1.2 ms | 6 ms | 16 ms |
 | `impact` | 200 of 200 | 0.8 ms | 1.2 ms | 8 ms | 16 ms |
@@ -401,11 +401,10 @@ checks of what is read, what follows and what is found, and reads back sentences
 WordNet. CI deploys and releases only after it passes, and the release carries its report (`quality-<version>.md`). It fails when a check
 fails or a number falls below `tests/quality/baseline.txt`.
 
-Release 10.7.0 on the three sets. It reads as 9.0.0 to 10.6.0 do, by the same grammar, and its numbers are the same; what comes after it
-gives the same report to the byte. 8.5.0 is scored on the same
+Release 11.0.0 on the three sets. It reads as 9.0.0 to 10.7.0 do, by the same grammar, and its report is 10.7.0's to the byte. 8.5.0 is scored on the same
 sentences, with the facts judged for 9.0.0 listed, so that both are scored the same way:
 
-| Set | Sentences | Precision 10.7.0 | Precision 8.5.0 | Recall 10.7.0 | Recall 8.5.0 |
+| Set | Sentences | Precision 11.0.0 | Precision 8.5.0 | Recall 11.0.0 | Recall 8.5.0 |
 |---|---:|---:|---:|---:|---:|
 | Held out | 150 | 78.3% (397 of 507) | 75.4% (362 of 480) | 80.1% (121 of 151) | 74.2% (112 of 151) |
 | In whole documents of 449 to 641 KB | 117 | 67.0% (234 of 349) | 70.1% (211 of 301) | 67.6% (50 of 74) | 63.5% (47 of 74) |
@@ -418,7 +417,7 @@ sentences, with the facts judged for 9.0.0 listed, so that both are scored the s
   117 sentences (D088, D097, D100, D112) give 30 of the 115, and gave 3 of the 90. Without the four it is 72.7%, and 69.8% with 8.5.0. What is
   misread in them was not looked at and the grammar was not changed for them, as this set and the held-out one are never used for that.
 - **From facts to sentences and back:** 35 sentence patterns state known facts by how they are made ("Farmers need foods such as {as}, {bs},
-  and {cs}."). Filled with the 8,180 common nouns and 2,501 verbs of WordNet, 10.7.0 finds 99.0% of the 299,954 facts they state and 8.5.0 96.5%;
+  and {cs}."). Filled with the 8,180 common nouns and 2,501 verbs of WordNet, 11.0.0 finds 99.0% of the 299,954 facts they state and 8.5.0 96.5%;
   99.8% and 99.5% of the facts read are stated. The weakest pattern is a list of verbs ("Farmers buy bricks, sell tiles, and ..."), 96.0%. The
   table is in every release's report. It says that these kinds of sentence are read whatever the word, not how good the reader is on real
   text.
