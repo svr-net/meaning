@@ -363,6 +363,26 @@ text takes a third less room in the store, and a question to it about half the t
 The answers name the same facts; two or three of their counts differ by 1 or 2, as 11.0.0 did not find a name that another section writes with
 other capitals. A question to a store of this size is still slow, as it has to gather up to 524,288 facts.
 
+**1 GB.** Another 300,337,452 bytes were read into that store by the last build before the version was set to 12.0.0, which writes the same file
+of the 2.0 MB text as 12.0.0, to the byte. The rest was measured with 12.0.0. `verify` finds all of it in order:
+
+| | 12.0.0 |
+|---|---:|
+| Text | 1,000,416,783 bytes |
+| Bytes of the store | 206,635,877, 1/4.8 of the text |
+| Of it 50 sections | 134,630,907 |
+| their 5 indexes | 69,598,930 |
+| the words | 2,241,283 |
+| the branch's own file | 164,757 |
+| Facts; names, counted in each section | 25,802,447; 11,105,979 |
+| Peak memory of reading the 300 MB | 1,375 MiB |
+| The same nine questions to `serve` | 236 s, each 9 to 69 s |
+| Peak memory of `serve` | 3,272 MiB |
+
+So the store grows as the text does, and so does the time of a question. The time of reading is not given: it was read with pauses and beside
+other work. The first 700 MB were not read to the end of their file, so their facts say where in it they stand, but not its SHA-1, which is
+known only at the end. After `ingest`, 5,552,575 bytes more lay there, of indexes that a later one had replaced, until `tidy` removed them.
+
 **Reading**, `ingest --rows` of FineWeb-Edu:
 
 | Text | 11.0.0 | 12.0.0 | Peak memory, 11.0.0 | 12.0.0 | Bytes of the files, 11.0.0 | 12.0.0 | Facts |
@@ -400,7 +420,7 @@ A branch in one file is written as before, so only a branch with sections is sma
 
 - **Speed:** 151 to 204 KB/s on the 4 processors; 162 KB/s over the 62.3 MB. At that rate 50 GB would take 3.6 days on such a machine, and
   50 TB ten years: a text of that size is read in parts by many machines, and their branches joined by `merge`, which takes over the
-  sections as they are. Not run beyond 700 MB: not verified.
+  sections as they are. Not run beyond 1 GB: not verified.
 - **Sizes:** the executable is 5,630,712 bytes; the grammar, 3,447,970, and the words, 2,241,283, are kept once for all texts.
 - **The page** was measured with 11.0.0 ([earlier releases](docs/earlier-releases.md)) and not again.
 - **Long headings:** a table of contents of 231 words, nearly all capitalized, is one sentence no linkage links whole:

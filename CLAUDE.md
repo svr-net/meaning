@@ -205,9 +205,12 @@
   it was, in the order that loads fastest)
 - "would it be beneficial to have small compact forward differential neural network on top of ec-hnsw in case when it is required to imply /
   infer grammar, links, suffixes or any kind of relationships used in conforma", then "train it on existing conforma relationships only and use
-  enforced conformal orthonormality instead of weights" (to be built after release 12.0.0, not settled yet: it learns from what the grammar in
-  the space says and from no text, each relationship is one orthonormal conformal transformation, and what it implies is the nearest entry of
-  the EC-HNSW to where that takes a thing; it goes in when it chooses the right reading more often than what is there)
+  enforced conformal orthonormality instead of weights" (tried after release 12.0.0, outside both projects, and not taken in: it learned from what the grammar and its words say
+  and from no text, each relationship one orthonormal conformal transformation, what it implies the nearest entry to where that takes a thing;
+  it goes in when it chooses the right reading more often than what is there, and it does not. Of 728 places in web text where a phrase may
+  belong to the verb or to the noun the definitions decide 569 and 89% of those rightly, the network 529 and 71% after a minute of training,
+  65% after 15; where the definitions keep both facts, 63% and 59%, and always the noun 71%. It infers a hidden type of a thing in 61 to 66%,
+  a hidden preposition of a noun or a verb in 18 to 24%)
 
 The specification these add up to, as confirmed with the owner:
 
