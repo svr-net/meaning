@@ -79,6 +79,8 @@ int main(int argc, char** argv) {
   has("a damaged grammar is refused", load(damaged, words), "not a saved space");
   has("damaged words are refused", load(english, damaged), "not a saved space");
   check("the grammar is taken, with its words", load(english, words).size() == 64, load(english, words));
+  has("a reading with no reader of parts is refused", put(m, world, world.size()), "error: ");
+  check("a reader of parts is given the language, and names its words", told(reader(bytes(english), english.size(), bytes(words), words.size())) == load(english, words), error());
   const std::string more = "x";
   delete_branch("nothing", 7);
   has("put, in pieces", put(m, world, 100), "sha1 ");
@@ -108,10 +110,9 @@ int main(int argc, char** argv) {
   put("unfolded", longer, 65536);
   check("a reading brought up to date as it goes gives the same program",
         told(verify("folded", 6)) == told(verify("unfolded", 8)));
-  // two batches cut before the first is read, by an engine given the language they are in: read in another order, added in theirs
+  // two batches cut before the first is read, by one engine: read in another order, added in theirs
   const std::string half = longer.substr(0, 140000);
   const std::string rest = longer.substr(140000);
-  check("a reader of parts is given the language, and names its words", told(reader(bytes(english), english.size(), bytes(words), words.size())) == load(english, words), error());
   check("a reading begins", reading_start("ahead", 5, false, 0, 0), error());
   const std::string first = told(reading_cut(bytes(half), half.size()));
   const std::string next = told(reading_cut(bytes(rest), rest.size()));
