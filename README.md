@@ -372,7 +372,7 @@ another, twice; all nine answers are the same:
 | Peak memory of `serve` | 3,277 and 3,274 MiB | 3,022 and 3,071 MiB |
 
 A question to a store of this size is still not quick: it gathers up to 524,288 facts and links them, to say what follows and how much more there
-is. The threads of `serve` look for work without a pause, so other work on the machine slows it down by more than its share.
+is. While it waits for a question, `serve` keeps all processors of the machine busy, as its threads look for work without a pause.
 
 | | 12.0.0 | 13.0.0 |
 |---|---:|---:|
