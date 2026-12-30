@@ -258,7 +258,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: tests/page_test.mjs
+          sparse-checkout: |  # the test, and the release it expects the page to show
+            tests/page_test.mjs
+            src/engine/program.conforma
       - name: Install the browser driver (playwright-core; the browser is the runner's Chrome)
         run: npm install --no-save --no-package-lock playwright-core@1.63.0
       - name: Run the page test against the deployed site
