@@ -223,6 +223,8 @@ ok sections: where they are cut does not depend on how parts are read together
 ok texts: files made one hold each text once, and which of them had it
 ok texts: all that start alike are found together, in any case
 ok texts: a text is found by its number among those of a thing
+ok texts: of several things at once each text is given once
+ok texts: of several ranges each has its own
 ok texts: what is not there is not found
 ok texts: a thing taken out again is the file it was
 ok texts: they are given in order, once and a line each
@@ -230,10 +232,14 @@ ok texts: a file of none is one
 ok texts: a damaged file is an error
 ok a section's file: it says the same facts at the same places
 ok a section's file: the same program gives the same file
-ok a section's file: in the order of the text
+ok a section's file: what lies in what stands first, and both parts are in the order of the text
 ok a section's file: its values and dates
+ok a section's file: no block holds more than 4096 facts
+ok a section's file: a name's facts are found by the blocks it stands in
+ok a section's file: a block that is kept is not read again
 ok a section's file: whatever is in its columns, it is read or refused
-ok a section's file: cut short it is refused
+ok a section's file: a block cut short is refused
+ok a section's file: a damaged one is refused
 read engine_test_sections/barges: 27 bytes, 1 parts, 1 facts read, 1 new, sha1 4a02d7fc022c575795b624fa3c07a8003e5fd485
 read engine_test_sections/towns: 45235 bytes, 1 parts, 1980 facts read, 920 new, sha1 b794e2095c1eea279fa73591e68edbac3e2a5152
 read engine_test_sections/world: 342 bytes, 1 parts, 14 facts read, 14 new, sha1 7374d5c03b496d570c28d3531907e861502c6baa

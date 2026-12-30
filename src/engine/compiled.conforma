@@ -223,7 +223,7 @@ def Compiled.worded(c: Compiled, p: Program, g: Gate, used: Gate) -> Wording {
       Ent(o) => {
         let what = match (way == UP) { true => used.s, false => o, };
         let within = match (way == UP) { true => o, false => used.s, };
-        if (contains(c.trees[0].parents_of(what), within)) {
+        if (c.trees[0].lies_in(what, within)) {
           w.lies = way;
         }
       }
@@ -341,11 +341,16 @@ def compile_names(p: Program) -> Compiled {
   let named = named_kinds(p, facts);
   var x = Nodes.of(p);
   var lying: List<Stated> = [];
-  for g in facts {
+  let firsts = values(p.facts);         // where each is said first
+  for i in 0 .. len(facts) {
+    let g = facts[i];
     let l = p.lies(g, lies[g.rel]);
     if (l.tree > 0) {
-      for w in p.places(g) {
-        lying.append(Stated(l, x.text_of(p, w)));
+      lying.append(Stated(l, x.text_of(p, firsts[i])));
+      if (has(p.again, g)) {
+        for w in p.again[g] {
+          lying.append(Stated(l, x.text_of(p, w)));
+        }
       }
     }
   }
@@ -388,7 +393,7 @@ def compile_names(p: Program) -> Compiled {
     if (t.index == 1) {
       for said in [named, sure] {
         for n in keys(said) {
-          if (contains(t.parents_of(n), said[n]) && !contains(one.parents_of(n), said[n])) {
+          if (t.lies_in(n, said[n]) && !one.lies_in(n, said[n])) {
             add_to(inout by_name, n, said[n]);
           }
         }

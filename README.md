@@ -25,8 +25,8 @@ binary, in the bytes the space keeps; no text of a grammar or a list is kept, an
 word, link, suffix or name, and where that is kept. `tests/index_test.mjs` reads the files with code of its own and fails when the index
 lacks anything that is in them; every release has to pass it.
 
-Release 12.0.0, program format 8, built with Conforma 6.1.0. A branch in one file that a release from 5.0 on wrote is read as before; one
-with sections, which releases 10 and 11 wrote of large texts, is refused, and its sources are to be read again. Every release passes the
+Release 13.0.0, program format 9, built with Conforma 6.1.0. A branch in one file that a release from 5.0 on wrote is read as before; one
+with sections, which releases 10 to 12 wrote of large texts, is refused, and its sources are to be read again. Every release passes the
 quality gate of `tests/quality` (below), and carries its report.
 
 ## How it works
@@ -192,9 +192,9 @@ quality gate of `tests/quality` (below), and carries its report.
 
 A file that fails a check (a CRC, the digest, the signature, the order of names, a fact written twice, a count) is refused
 whole. A file written before 6.0.0 may hold the space its facts expand into (a `G` record before `E`): it is passed over, and
-gone when the branch is next written. A file with a `P` record is of format 8, any other of format 6, which releases from 8.0.0 on read
-too. A branch with sections that a release before this format wrote (format 7) is refused, with the advice to read its sources again: its
-sections held their names themselves. Files of formats 4 (before 5.2.0) and 5 (before 8.0.0) are read: they hold the first place of each fact alone
+gone when the branch is next written. A file with a `P` record is of format 9, any other of format 6, which releases from 8.0.0 on read
+too. A branch with sections that a release before this format wrote (formats 7 and 8) is refused, with the advice to read its sources again: its
+sections can only be read whole. Files of formats 4 (before 5.2.0) and 5 (before 8.0.0) are read: they hold the first place of each fact alone
 and not where the rows of a dataset start, so that all rows count as one text until the source is read again; and the sources of
 format 4 name no grammar. Files of formats 1 to 3 hold the relations of a rule reader this release does not have, and are refused with the
 advice to read their sources again. The SHA-256 is checked once over the whole file; a record's CRC is checked only when it fails. A branch's file is written beside it, forced to the device and renamed over it, so a reader sees one version or the
@@ -207,10 +207,13 @@ sections, what was read last in the branch's own file:
 
 - **A section** is a file of facts, `sections/<first two digits>/<SHA-256>.section`. It holds 524,288 facts or a little more (as
   many as a question's space holds whole), ends where a text ends, and is never written again. A single text that says more than twice as many,
-  such as a book of 40 MB or a corpus in one plain file, is cut between two of its sentences. It has the records `H`, `S` and `F`,
-  and no name and no wording: its facts say the numbers of theirs (`src/engine/facts.conforma`). They stand in the order of the text, which
+  such as a book of 40 MB or a corpus in one plain file, is cut between two of its sentences. It holds
+  no name and no wording: its facts say the numbers of theirs (`src/engine/facts.conforma`). They stand in the order of the text, which
   names again and again what it is about. So each name and wording is written as how many places back it stood last, one byte, and by its number
-  only where the section has it for the first time.
+  only where it stands for the first time.
+- **Its facts lie in blocks** of up to 4,096, each packed by itself (the records `B`), and a directory (`D`) says which names each block has. So a
+  question unpacks the blocks that have a name it asks about and no other. The facts that say what lies in what come first, in blocks of
+  their own, as a walk up or down needs only those.
 - **An index** holds the names and wordings of up to 16 sections, each once, however many of them say it, and which of them do
   (`src/engine/texts.conforma`). They lie in order, a name with its last word first, so that "oil price" and "house price" lie beside
   "price": a name is found with all its kinds by reading one page of 1,024 texts or two, and so is the name a number stands for. A section gets
@@ -222,10 +225,13 @@ sections, what was read last in the branch's own file:
   in it, so that a walk up or down opens only the sections where it goes on. Of 256 indexes a further index says in which of them a name is,
   16 of those are made one, and so on, so that a branch names few files however large it is. The facts
   found are joined to one program, each with the text it is of, and the question is asked of that as of any other.
-- **Every section has an actor**, and so has every index. It is there as soon as it is asked: it reads and unpacks its file, or of an index
-  the pages it needs, for the first question and answers the next from memory, which stays true, as a section is never written again. A question asks all the sections it
+- **Every section has an actor**, and so has every index. It is there as soon as it is asked: it reads its directory, or an index's table of
+  its pages, for the first question and keeps it for the next, which stays true, as a section is never written again. It keeps the blocks that say what
+  lies in what as well, and every other block it unpacks when the branch is small enough for all of its facts to stay in memory (some 4 million);
+  of a larger one any other block is unpacked for one question and let go. A question asks all the sections it
   needs at once, so they are read on all threads, and takes the answers in the order of the sections, so that what it finds does not depend
-  on which was first. At most four full sections are being read at once, and at most 128 MiB of them stay unpacked: each says with its
+  on which was first; and while the sections of one index answer, the index before says what the numbers of its own stand for. At most four full
+  sections are being read at once, and at most 128 MiB of them stay in memory: each says with its
   answer what it holds, and those that answered longest ago are let go when there is no more room.
 - **Many machines** can read at once, each its own texts into a branch of its own; `merge` joins such branches by listing their sections.
 - **Two branches** that hold the same section share its file, and so do two stores put into one. `tidy` removes the sections that no branch
@@ -345,83 +351,81 @@ puts the same sentences and questions to the site's engine and fails when a fact
 
 ## Measured
 
-Release 12.0.0, measured on 30 December 2026 in turn with 11.0.0, on one machine with 4 processors and nothing else running. In short: a large
-text takes a third less room in the store, and a question to it about half the time; reading takes from 3% to 33% less.
+Release 13.0.0, measured on 30 December 2026 in turn with 12.0.0, on one machine with 4 processors and nothing else running. In short: a question
+to a large store takes about a third of the time and has the same answer; the store takes 2.2% more room; reading is as before.
 
-**A large store.** The same 700,079,331 bytes of FineWeb-Edu, read in 35 sections:
+**A question to 1 GB.** The 1,000,416,783 bytes of FineWeb-Edu that 12.0.0 was measured with, in 50 sections. Nine questions to `serve`, one after
+another, twice; all nine answers are the same:
 
-| | 11.0.0 | 12.0.0 |
+| Question | 12.0.0 | 13.0.0 |
 |---|---:|---:|
-| Bytes of the store | 222,778,585 | 145,999,485 |
-| Of the text | 1/3.1 | 1/4.8 |
-| Of it the facts | 196,382,952, with their names and wordings | 94,231,330 |
-| the names and wordings, and what finds them | 24,153,909 | 49,526,414 |
-| Nine questions to `serve`, one after another | 307 s | 148 s |
-| Each of them | 8 to 57 s | 6 to 32 s |
-| Peak memory of `serve` | 2,476 MiB | 2,504 MiB |
+| `ask photosynthesis` | 15.4 and 13.3 s | 5.1 and 4.0 s |
+| `ask water` | 37.4 and 32.9 s | 15.3 and 14.0 s |
+| `impact water` | 33.2 and 30.2 s | 13.2 and 12.7 s |
+| `find ? causes cancer` | 81.8 and 70.3 s | 21.8 and 27.5 s |
+| `ask cholera` | 22.4 and 19.5 s | 4.8 and 6.1 s |
+| `impact virus 2` | 29.0 and 26.3 s | 10.6 and 12.1 s |
+| `path water cancer` | 11.2 and 9.8 s | 3.0 and 3.8 s |
+| `ask dog` | 30.7 and 29.7 s | 9.8 and 11.3 s |
+| `find ? located in France` | 14.7 and 15.7 s | 3.7 and 4.3 s |
+| All nine | 276 and 248 s | 87 and 96 s |
+| Peak memory of `serve` | 3,277 and 3,274 MiB | 3,022 and 3,071 MiB |
 
-The answers name the same facts; two or three of their counts differ by 1 or 2, as 11.0.0 did not find a name that another section writes with
-other capitals. A question to a store of this size is still slow, as it has to gather up to 524,288 facts.
+A question to a store of this size is still not quick: it gathers up to 524,288 facts and links them, to say what follows and how much more there
+is. The threads of `serve` look for work without a pause, so other work on the machine slows it down by more than its share.
 
-**1 GB.** Another 300,337,452 bytes were read into that store by the last build before the version was set to 12.0.0, which writes the same file
-of the 2.0 MB text as 12.0.0, to the byte. The rest was measured with 12.0.0. `verify` finds all of it in order:
+| | 12.0.0 | 13.0.0 |
+|---|---:|---:|
+| Bytes of the store | 206,635,877, 1/4.8 of the text | 211,243,496, 1/4.7 |
+| Of it 50 sections | 134,630,907 | 139,238,526 |
+| their 5 indexes | 69,598,930 | 69,598,930 |
 
-| | 12.0.0 |
-|---|---:|
-| Text | 1,000,416,783 bytes |
-| Bytes of the store | 206,635,877, 1/4.8 of the text |
-| Of it 50 sections | 134,630,907 |
-| their 5 indexes | 69,598,930 |
-| the words | 2,241,283 |
-| the branch's own file | 164,757 |
-| Facts; names, counted in each section | 25,802,447; 11,105,979 |
-| Peak memory of reading the 300 MB | 1,375 MiB |
-| The same nine questions to `serve` | 236 s, each 9 to 69 s |
-| Peak memory of `serve` | 3,272 MiB |
+The text was not read again for this: the facts that 12.0.0 had read were written in the new form. How it was read, and with how much memory, is with
+[12.0.0's numbers](docs/earlier-releases.md).
 
-So the store grows as the text does, and so does the time of a question. The time of reading is not given: it was read with pauses and beside
-other work. The first 700 MB were not read to the end of their file, so their facts say where in it they stand, but not its SHA-1, which is
-known only at the end. After `ingest`, 5,552,575 bytes more lay there, of indexes that a later one had replaced, until `tidy` removed them.
+**Questions to 62.3 MB**, three sections and the branch's own file, two runs each. A command that answers one question:
+
+| Question | 12.0.0 | 13.0.0 | Peak memory, 12.0.0 | 13.0.0 |
+|---|---:|---:|---:|---:|
+| `ask photosynthesis` | 0.5 s | 0.3 s | 205 MiB | 98 MiB |
+| `ask water` | 1.0 to 1.1 s | 0.8 s | 229 MiB | 155 MiB |
+| `impact water` | 1.1 to 1.2 s | 0.9 to 1.0 s | 256 MiB | 170 MiB |
+| `path water cancer` | 0.6 to 0.7 s | 0.5 s | 235 MiB | 145 MiB |
+| `like photosynthesis` | 0.7 to 0.8 s | 0.6 s | 248 MiB | 183 MiB |
+| `like water` | 2.3 to 2.4 s | 2.3 to 2.5 s | 375 MiB | 256 MiB |
+
+`serve` answers the same in 0.1 to 1.8 s, `findings` in 2.2 to 2.8 s, and holds at most 517 MiB (12.0.0: 640). Some questions to a store this small take up to 0.2 s more
+than with 12.0.0: `path water cancer` 0.22 and 0.28 s, not 0.19 and 0.20, and `find ? cause cancer` 0.48 and 0.55 s, not 0.36 and 0.40.
 
 **Reading**, `ingest --rows` of FineWeb-Edu:
 
-| Text | 11.0.0 | 12.0.0 | Peak memory, 11.0.0 | 12.0.0 | Bytes of the files, 11.0.0 | 12.0.0 | Facts |
+| Text | 12.0.0 | 13.0.0 | Peak memory, 12.0.0 | 13.0.0 | Bytes of the files, 12.0.0 | 13.0.0 | Facts |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| 2,021,245 bytes | 13.5 and 11.4 s | 13.1 and 10.7 s | 429 and 430 MiB | 406 and 392 MiB | 620,491 | 620,622 | 53,525 |
-| 3,068,571 bytes: 6 documents of 449 to 641 KB | 30.2 s | 20.3 s | 603 MiB | 464 MiB | 848,678 | 848,411 | 79,006 |
-| 10,700,241 bytes | 60.7 and 63.0 s | 52.6 and 52.9 s | 763 and 769 MiB | 552 and 554 MiB | 3,083,142 | 3,083,320 | 283,632 |
-| 62,337,678 bytes: 3 sections and the branch's own file | 409.9 s, before | 384.7 s | 1,038 MiB | 818 MiB | 17,752,218 | 14,583,359 | 1,627,525 |
+| 2,021,245 bytes | 12.9 and 11.0 s | 12.5 and 10.2 s | 387 and 401 MiB | 395 and 406 MiB | 620,622 | 620,622 | 53,525 |
+| 3,068,571 bytes: 6 documents of 449 to 641 KB | 20.6 s | 19.8 s | 456 MiB | 457 MiB | 848,411 | 848,411 | 79,006 |
+| 10,700,241 bytes | 61.9 s | 60.1 s | 543 MiB | 553 MiB | 3,083,320 | 3,083,320 | 283,632 |
+| 62,337,678 bytes: 3 sections and the branch's own file | 384.7 s, before | 361.4 s | 818 MiB | 863 MiB | 14,583,359 | 14,864,262 | 1,627,525 |
 
-A sentence of more than 126 tokens is cut in two now (it was 252), so the facts of such sentences differ: of the 53,515 facts of the first
-text 39 are gone and 49 are new, all of six sentences; the long documents give 531 fewer than the 79,537 before, some 0.7%.
-A branch in one file is written as before, so only a branch with sections is smaller.
-
-**One question, one command**, to the 62.3 MB, two runs each; `serve` answers the same in 0.1 to 2.1 s (11.0.0: 0.2 to 2.2 s) and holds at most 637 MiB (680):
-
-| Question | 11.0.0 | 12.0.0 | Peak memory, 11.0.0 | 12.0.0 |
-|---|---:|---:|---:|---:|
-| `ask photosynthesis` | 0.9 to 1.0 s | 0.4 s | 343 MiB | 219 MiB |
-| `ask water` | 1.4 to 1.6 s | 0.9 s | 351 MiB | 239 MiB |
-| `impact water` | 1.4 to 1.5 s | 1.0 s | 375 MiB | 267 MiB |
-| `path water cancer` | 0.9 s | 0.5 to 0.6 s | 333 MiB | 237 MiB |
-| `like photosynthesis` | 1.0 to 1.2 s | 0.6 s | 376 MiB | 239 MiB |
-| `like water` | 2.6 to 2.9 s | 2.2 s | 472 MiB | 385 MiB |
+The facts are the same. A branch in one file is written as before.
 
 **Many questions**, `meaning serve` with the 10.7 MB text, 1,199 of them, asked 25 s after it began. The names were drawn at random:
 
-| Question | The same answer | Middle, 11.0.0 | 12.0.0 | Longest, 11.0.0 | 12.0.0 |
+| Question | The same answer | Middle, 12.0.0 | 13.0.0 | Longest, 12.0.0 | 13.0.0 |
 |---|---:|---:|---:|---:|---:|
-| `ask` | 200 of 200 | 1.2 ms | 1.3 ms | 27 ms | 17 ms |
-| `impact` | 200 of 200 | 1.2 ms | 1.3 ms | 17 ms | 14 ms |
-| `find x ? ?` | 200 of 200 | 0.6 ms | 0.6 ms | 77 ms | 71 ms |
-| `find ? ? x` | 200 of 200 | 0.6 ms | 0.6 ms | 78 ms | 72 ms |
-| `path` | 199 of 199 | 1.0 ms | 1.1 ms | 3 ms | 3 ms |
-| `like` | 200 of 200 | 8.7 ms | 8.8 ms | 173 ms | 150 ms |
+| `ask` | 200 of 200 | 1.5 ms | 1.4 ms | 29 ms | 18 ms |
+| `impact` | 200 of 200 | 1.4 ms | 1.4 ms | 14 ms | 15 ms |
+| `find x ? ?` | 200 of 200 | 0.6 ms | 0.6 ms | 95 ms | 86 ms |
+| `find ? ? x` | 200 of 200 | 0.6 ms | 0.6 ms | 80 ms | 79 ms |
+| `path` | 199 of 199 | 1.1 ms | 1.0 ms | 3 ms | 3 ms |
+| `like` | 200 of 200 | 9.8 ms | 9.6 ms | 213 ms | 164 ms |
 
-- **Speed:** 151 to 204 KB/s on the 4 processors; 162 KB/s over the 62.3 MB. At that rate 50 GB would take 3.6 days on such a machine, and
-  50 TB ten years: a text of that size is read in parts by many machines, and their branches joined by `merge`, which takes over the
+Reading and these many questions were measured with a build before the last change, which is only in what a section keeps in memory for the next
+question.
+
+- **Speed:** 155 to 199 KB/s on the 4 processors; 173 KB/s over the 62.3 MB. At that rate 50 GB would take 3.4 days on such a machine, and
+  50 TB more than nine years: a text of that size is read in parts by many machines, and their branches joined by `merge`, which takes over the
   sections as they are. Not run beyond 1 GB: not verified.
-- **Sizes:** the executable is 5,630,712 bytes; the grammar, 3,447,970, and the words, 2,241,283, are kept once for all texts.
+- **Sizes:** the executable is 5,737,208 bytes; the grammar, 3,447,970, and the words, 2,241,283, are kept once for all texts.
 - **The page** was measured with 11.0.0 ([earlier releases](docs/earlier-releases.md)) and not again.
 - **Long headings:** a table of contents of 231 words, nearly all capitalized, is one sentence no linkage links whole:
   reading it alone takes 8 s and 605 MiB (measured with 6.2.0).
@@ -436,10 +440,10 @@ checks of what is read, what follows and what is found, and reads back sentences
 WordNet. CI deploys and releases only after it passes, and the release carries its report (`quality-<version>.md`). It fails when a check
 fails or a number falls below `tests/quality/baseline.txt`.
 
-Release 12.0.0 on the three sets. It reads by the grammar of 9.0.0 to 11.0.0, and its report is 11.0.0's but for the version. 8.5.0 is scored on the same
+Release 13.0.0 on the three sets. It reads by the grammar of 9.0.0 to 12.0.0, and its report is 12.0.0's but for the version. 8.5.0 is scored on the same
 sentences, with the facts judged for 9.0.0 listed, so that both are scored the same way:
 
-| Set | Sentences | Precision 12.0.0 | Precision 8.5.0 | Recall 12.0.0 | Recall 8.5.0 |
+| Set | Sentences | Precision 13.0.0 | Precision 8.5.0 | Recall 13.0.0 | Recall 8.5.0 |
 |---|---:|---:|---:|---:|---:|
 | Held out | 150 | 78.3% (397 of 507) | 75.4% (362 of 480) | 80.1% (121 of 151) | 74.2% (112 of 151) |
 | In whole documents of 449 to 641 KB | 117 | 67.0% (234 of 349) | 70.1% (211 of 301) | 67.6% (50 of 74) | 63.5% (47 of 74) |
@@ -452,7 +456,7 @@ sentences, with the facts judged for 9.0.0 listed, so that both are scored the s
   117 sentences (D088, D097, D100, D112) give 30 of the 115, and gave 3 of the 90. Without the four it is 72.7%, and 69.8% with 8.5.0. What is
   misread in them was not looked at and the grammar was not changed for them, as this set and the held-out one are never used for that.
 - **From facts to sentences and back:** 35 sentence patterns state known facts by how they are made ("Farmers need foods such as {as}, {bs},
-  and {cs}."). Filled with the 8,180 common nouns and 2,501 verbs of WordNet, 12.0.0 finds 99.0% of the 299,954 facts they state and 8.5.0 96.5%;
+  and {cs}."). Filled with the 8,180 common nouns and 2,501 verbs of WordNet, 13.0.0 finds 99.0% of the 299,954 facts they state and 8.5.0 96.5%;
   99.8% and 99.5% of the facts read are stated. The weakest pattern is a list of verbs ("Farmers buy bricks, sell tiles, and ..."), 96.0%. The
   table is in every release's report. It says that these kinds of sentence are read whatever the word, not how good the reader is on real
   text.

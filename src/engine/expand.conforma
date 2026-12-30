@@ -259,9 +259,22 @@ def add_to(inout m: Map<Int, List<Int>>, k: Int, v: Int) {
   }
 }
 
+def Tree.lies_in(t: Tree, child: Int, parent: Int) -> Bool {
+  return has(t.parents, child) && contains(t.parents[child], parent);
+}
+
 def Tree.add(inout t: Tree, child: Int, parent: Int) {
-  add_to(inout t.parents, child, parent);
-  add_to(inout t.children, parent, child);
+  if (t.lies_in(child, parent)) {   // so it is among the other's children too, which may be many
+    return;
+  }
+  if (!has(t.parents, child)) {
+    t.parents[child] = [];
+  }
+  t.parents[child].append(parent);
+  if (!has(t.children, parent)) {
+    t.children[parent] = [];
+  }
+  t.children[parent].append(child);
 }
 
 def Tree.parents_of(t: Tree, n: Int) -> List<Int> {
@@ -446,17 +459,18 @@ def Tree.cycles(t: Tree) -> Map<Int, Int> {
       }
       let v = work[len(work) - 1];
       let i = pos[len(pos) - 1];
-      let ps = t.parents_of(names[v]);
-      if (i < len(ps)) {
+      let n = names[v];
+      if (has(t.parents, n) && i < len(t.parents[n])) {
         pos[len(pos) - 1] = i + 1;
-        match (get(met, ps[i])) {
+        let up = t.parents[n][i];
+        match (get(met, up)) {
           Some(w) => {
             if (stacked[w]) {
               low[v] = min(low[v], w);
             }
           }
           None => {
-            to = ps[i];
+            to = up;
           }
         }
         continue;
@@ -499,21 +513,13 @@ def Tree.cut_cycles(inout t: Tree, cycles: Map<Int, Int>, looped: List<Int>, sur
   for n in looped {
     t.parents[n] = keep(t.parents[n], fn(k: Int) => stays(n, k));
     t.children[n] = keep(t.children_of(n), fn(k: Int) => stays(k, n));
-  }
-  if (len(looped) > 0) {
-    t.parents = without_empty(t.parents);
-    t.children = without_empty(t.children);
-  }
-}
-
-def without_empty(m: Map<Int, List<Int>>) -> Map<Int, List<Int>> {
-  var out: Map<Int, List<Int>> = map();
-  for k in keys(m) {
-    if (len(m[k]) > 0) {
-      out[k] = m[k];
+    if (len(t.parents[n]) == 0) {
+      erase(t.parents, n);
+    }
+    if (len(t.children[n]) == 0) {
+      erase(t.children, n);
     }
   }
-  return out;
 }
 
 // What the names of the program's kinds say they are: by a kind, the narrowest other kind of the program that its name says it

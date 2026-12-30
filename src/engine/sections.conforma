@@ -172,17 +172,12 @@ def sections_at(path: String) -> Result<List<Section>, String> with io {
 // A section's file checked against its name and against what its index says of it: its sources.
 def sure_section(repo: String, one: Section) -> Result<List<Source>, String> with io {
   let path = section_path(repo, one);
-  match (section_read(try sections_of(repo, false).get(one.digest))) {
-    Ok(r) => {
-      if (r.head.facts != one.facts + one.again || r.head.names != one.names || r.head.kinds != one.kinds || r.head.text_bytes != one.text_bytes) {
-        return Err(path + ": not what its index says it holds");
-      }
-      return Ok(r.columns.sources);
-    }
-    Err(e) => {
-      return Err(path + ": " + e);
-    }
+  try sections_of(repo, false).get(one.digest);
+  let its = try open_section(path);
+  if (len((try its.rows()).subjects) != one.facts + one.again || its.head.names != one.names || its.head.kinds != one.kinds || its.head.text_bytes != one.text_bytes) {
+    return Err(path + ": not what its index says it holds");
   }
+  return Ok(its.columns.sources);
 }
 
 // An index file checked against its name and, one of texts, against what it says of its sections.
@@ -521,16 +516,14 @@ def Growing.holds(inout g: Growing, src: Source) -> Result<Bool, String> with io
     let name = hex(row.digest);
     let path = g.index(row);
     if (!has(g.known, name)) {
-      var x = try open_texts(path);
-      let its = try x.between("s", "t");
-      g.known[name] = sorted(collect(its, fn(t: TextOf) => source_in(t.text)));
+      let its = try (try open_texts(path)).between([TextRange("s", "t")]);
+      g.known[name] = sorted(collect(its.each[0], fn(t: TextOf) => source_in(its.texts[t.text])));
     }
     let known = g.known[name];
     let i = lower_bound(known, source_key(src));
     if (i < len(known) && known[i] == source_key(src)) {
-      var x = try open_texts(path);
-      let its = try x.between(source_line(src), source_line(src) + "!");
-      for t in its {
+      let x = try open_texts(path);
+      for t in (try x.between([TextRange(source_line(src), source_line(src) + "!")])).each[0] {
         if (contains(try sources_at(section_path(g.repo, section_of(x.records[t.thing]))), src)) {
           return Ok(true);
         }
