@@ -215,6 +215,9 @@
   names each block has, and the facts that say what lies in what in blocks of their own; so a question unpacks the blocks that have what it
   asks about, where it unpacked whole sections, and the answers are the same. A store with sections that a release before wrote is not read
   any more; its sources are read again)
+- "Try the short pause" (settled as: a thread of Conforma's that has waited for most of a millisecond pauses between looks, a millisecond at
+  most, still by spin-wait and compare-exchange alone; so a waiting `serve` takes 2 to 3% of one processor, not all of them. Questions are
+  no faster for it, and one asked after a rest takes 0.7 ms more)
 
 The specification these add up to, as confirmed with the owner:
 

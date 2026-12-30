@@ -25,7 +25,7 @@ binary, in the bytes the space keeps; no text of a grammar or a list is kept, an
 word, link, suffix or name, and where that is kept. `tests/index_test.mjs` reads the files with code of its own and fails when the index
 lacks anything that is in them; every release has to pass it.
 
-Release 13.0.0, program format 9, built with Conforma 6.1.0. A branch in one file that a release from 5.0 on wrote is read as before; one
+Release 13.0.1, program format 9, built with Conforma 6.1.1. A branch in one file that a release from 5.0 on wrote is read as before; one
 with sections, which releases 10 to 12 wrote of large texts, is refused, and its sources are to be read again. Every release passes the
 quality gate of `tests/quality` (below), and carries its report.
 
