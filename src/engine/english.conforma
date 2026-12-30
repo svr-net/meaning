@@ -217,7 +217,7 @@ def participle_form(form: String) -> Bool {
 }
 
 // The participle of a verb that bids, lets or helps someone do something, from its base: "tell" -> "told", "permit" ->
-// "permitted", "require" -> "required"; whoever is had to do something is made to.
+// "permitted", "require" -> "required"; whoever is had to do something is made to. Of several the verb's own form, where it is one: "cost".
 def participle(base: String) -> String {
   match (told_as(base, "participle-said-as")) {
     Some(w) => {
@@ -226,6 +226,9 @@ def participle(base: String) -> String {
     None => {}
   }
   let its = links_forms_by(base, the("ending-done"));
+  if (list.contains(its, base)) {
+    return base;
+  }
   return match (len(its) > 0) { true => its[len(its) - 1], false => regular(base), };
 }
 
@@ -379,7 +382,7 @@ def made_of(word: String, used: Fn(String, String) -> Bool) -> Made {
       let stem = slice(word, 0, n) + m.was;
       // a verb drops its -e before a vowel: "career" is of no "care", but "seeing" of "see"
       let vowel = m.was == "" && list.contains(members("vowel"), slice(m.ending, 0, 1));
-      if (len(stem) < 2 || (vowel && is_in(slice(stem, len(stem) - 1, len(stem)), "dropped") && !list.any(members("not-dropped"), fn(e: String) => ends_with(stem, e)))) {
+      if (len(stem) < 2 || (vowel && is_in(slice(stem, len(stem) - 1, len(stem)), "dropped") && !list.any(endings_in("not-dropped"), fn(e: String) => ends_with(stem, e)))) {
         continue;
       }
       // what is left takes the verb's -ing or -ed as it took the suffix: "planner", "planning"; "carrier", "carried"; "baker", "baked"

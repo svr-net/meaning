@@ -86,6 +86,11 @@ kept def members(of: String) -> List<String> {
   return list.collect(match all ("=" + of) -["has"]-> () in fixed Meaning, fn(l: List<String>) => written(l[2]));
 }
 
+// The endings in a list, as they are written at a word's end: "al" for "-al" of "of-a-kind".
+kept def endings_in(of: String) -> List<String> {
+  return list.collect(members(of), fn(e: String) => slice(e, 1, len(e)));
+}
+
 // The lists a word is in.
 kept def lists_of(word: String) -> List<String> {
   return lists_with("w:" + word);

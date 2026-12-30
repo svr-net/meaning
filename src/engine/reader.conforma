@@ -289,7 +289,7 @@ def is_quality(w: LinkedWord) -> Bool {
 
 // Whether an adjective says of what kind a thing is, as a noun before it does: "microbial species", not "small species".
 def is_of_kind(w: String) -> Bool {
-  return list.any(members("of-a-kind"), fn(e: String) => ends_with(w, e));
+  return list.any(endings_in("of-a-kind"), fn(e: String) => ends_with(w, e));
 }
 
 // Whether a word is linked as a noun.

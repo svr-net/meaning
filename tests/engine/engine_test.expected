@@ -24,6 +24,8 @@ ok forms: the participle of "grow"
 ok forms: the participle of "find"
 ok forms: the participle of "cause"
 ok forms: the participle of "google"
+ok forms: the participle of "cost"
+ok forms: the participle of "see"
 ok forms: a question's verb is each verb it may be a form of
 ok forms: a verb is known by itself, however it is written
 read Paris* | S O | be | capital
@@ -110,6 +112,7 @@ ok reader: -ing forms and participles joined by and each have what they have of 
 ok reader: a pronoun is the subject of the sentence before, each of a list, and some where that is some
 ok reader: whose, by who does what the verb says
 ok reader: he is a man, and she is neither of two
+ok reader: the word after a list is of each of it, also after a quality that says a kind, "human"
 ok reader: a pronoun of nothing, of what does not fit and of another paragraph is none
 ok reader: with a tool is of the doing, food with food of the food
 ok reader: a phrase of a list, and one that holds a list

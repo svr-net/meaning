@@ -699,6 +699,9 @@ def check_lists_and_pronouns(reads: LinkReader) -> Result<Unit, String> with act
   check("reader: whose, by who does what the verb says", contains(whose, "child | YS | 's | parent") && contains(whose, "capital | YS | 's | France*"), str(whose));
   let sorts = try read_lines(reads, "Anna met Peter in Rome. He sold the house. John Smith met Peter Brown. She sold the ring.");
   check("reader: he is a man, and she is neither of two", contains(sorts, "Peter* | S O | sell | house") && len(sorts) == 4, str(sorts));
+  let shared = try read_lines(reads, "The firm sells plant, animal and human tissues.");
+  check("reader: the word after a list is of each of it, also after a quality that says a kind, \"human\"", contains(shared, "firm | D S O | sell | animal tissue") &&
+        contains(shared, "firm | D S O | sell | plant tissue") && contains(shared, "firm | D S O | sell | human tissue"), str(shared));
   let none = try read_lines(reads, "The Romans built a wall. The Saxons destroyed it. Aspirin is a drug. It is raining in Paris.\n\nIt relieves pain.");
   check("reader: a pronoun of nothing, of what does not fit and of another paragraph is none", none == ["Romans* | S O | build | wall", "aspirin | S O | be | drug"], str(none));
   return Ok();
@@ -762,7 +765,7 @@ def check_forms() {
   for w in keys(verbs) {
     check("forms: the verb of \"" + w + "\"", verb_told(w, true, true) == verbs[w], verb_told(w, true, true));
   }
-  let done: Map<String, String> = ["grow": "grown", "find": "found", "cause": "caused", "google": "googled"];
+  let done: Map<String, String> = ["grow": "grown", "find": "found", "cause": "caused", "google": "googled", "cost": "cost", "see": "seen"];
   for w in keys(done) {
     check("forms: the participle of \"" + w + "\"", participle(w) == done[w], participle(w));
   }

@@ -240,7 +240,7 @@ def doer_said(k: Kind) -> String {
   }
   let all = split(k.words, " ");
   let w = match (len(all) > 1 && is_modal(all[0])) { true => slice(all, 1, len(all)), false => all, };
-  return match (len(w) == 3 && w[0] == the("be") && any(members("suffix-doer"), fn(e: String) => ends_with(w[1], slice(e, 1, len(e))))) { true => w[1], false => "", };
+  return match (len(w) == 3 && w[0] == the("be") && any(endings_in("suffix-doer"), fn(e: String) => ends_with(w[1], e))) { true => w[1], false => "", };
 }
 
 // Where a text says a name lies.
