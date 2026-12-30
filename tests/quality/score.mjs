@@ -24,7 +24,8 @@ import { execFile, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { availableParallelism, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { readPart } from '../part.mjs';
 import { backtest } from './backtest.mjs';
 
 const args = process.argv.slice(2);
@@ -109,16 +110,13 @@ const GOLD_RELATIONS = new Set(('is_a same_as part_of has_part member_of made_of
   'transported_by stored_by done_with treated_by infected_by orbited_by namesake_of time_of supported_by opposed_by ' +
   'influenced_by quantity_of count_of owned_by').split(' '));
 
-// The one of a plural that is not formed by "-s" ("vertices": "vertex"), by the forms the grammar's build writes (forms.txt, beside
-// WordNet's files): the gold sets were annotated when some of them were names of their own.
+// The one of a plural that is not formed by "-s" ("vertices": "vertex"), by the words the engine reads by (en.words beside it): the gold
+// sets were annotated when some of them were names of their own.
 const one = new Map();
-if (wordnet && existsSync(join(wordnet, 'forms.txt'))) {
-  for (const line of readFileSync(join(wordnet, 'forms.txt'), 'utf8').split('\n')) {
-    const [base, kind, ...forms] = line.split(' ');
-    if (kind !== 'n') continue;
-    for (const f of forms) {
-      if (![base, base + 's', base + 'es', base.slice(0, -1) + 'ies'].includes(f) && !one.has(f)) one.set(f, base);
-    }
+for (const { name, links } of wordnet ? readPart(readFileSync(join(dirname(meaning), 'en.words'))) : []) {
+  for (const [label, end] of links) {
+    const f = name.slice(2), base = end.slice(2);  // "s:vertices" -[n4 many]-> "s:vertex"
+    if (label.endsWith(' many') && ![base + 's', base + 'es', base.slice(0, -1) + 'ies'].includes(f) && !one.has(f)) one.set(f, base);
   }
 }
 const nameOf = (s) => s.toLowerCase().split(' ').map((w) => one.get(w) || w).join(' ');

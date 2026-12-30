@@ -15,6 +15,7 @@ import "store.conforma";
 import "expand.conforma";
 import "compiled.conforma";
 import "world.conforma";
+import "language.conforma";
 import "query.conforma";
 import "ingest.conforma";
 import "sections.conforma";
@@ -80,8 +81,8 @@ def ready(path: String, inout kept: Kept, inout compiled: Compiled, inout run: R
 
 // The space emptied, and what the run held of it let go.
 def let_go(inout run: Run) with actor_io {
-  clear(Meaning);
-  run = Run.none(Schema.of(Program.empty()), Nodes.of(Program.empty()), None);
+  emptied();
+  run = Run.none(Schema.standard(), Nodes.of(Program.empty()), None);
 }
 
 // A piece more of what is held made ready: what its kinds of link and its names say, then, of a program held whole, the space filled.
@@ -113,7 +114,7 @@ def answer(kept: Kept, inout compiled: Compiled, inout run: Run, q: Question) ->
         let _ = run.more_names(kept.program, compiled);
       }
     }
-    Drawing("", _) => {
+    Drawing("", _) | Parts => {
       while (more(kept, inout compiled, inout run)) {
       }
     }
@@ -125,7 +126,7 @@ def answer(kept: Kept, inout compiled: Compiled, inout run: Run, q: Question) ->
   if (run.whole() && !run.full()) {
     run.ahead(kept.program);
     if (!run.treed(compiled)) {
-      clear(Meaning);
+      emptied();
       var alone = Run.none(compiled.schema, compiled.nodes, run.picks);
       run = Run.none(compiled.schema, compiled.nodes, None);
       run.picks = alone.picks;
@@ -136,22 +137,40 @@ def answer(kept: Kept, inout compiled: Compiled, inout run: Run, q: Question) ->
   return run.answer(kept.program, compiled, q);
 }
 
+// The program at `path` held, put in the space for about so long, and then the links between near neighbours made: whether nothing is left
+// to do. Until all of these are there, `like` compares a name with every entry of the space.
+def hold(path: String, time: Duration, inout kept: Kept, inout compiled: Compiled, inout run: Run) -> Result<Bool, String> with io, actor_io {
+  let start = clock_ns();
+  try ready(path, inout kept, inout compiled, inout run);
+  while (more(kept, inout compiled, inout run)) {
+    if (elapsed(start) >= time) {
+      return Ok(false);
+    }
+  }
+  return Ok(prepare(Meaning, time));
+}
+
 actor Held [pinned: true] {
   state kept: Kept = Kept.none();
   state compiled: Compiled = compile_names(Program.empty());   // what questions need of the program
-  state run: Run = Run.none(Schema.of(Program.empty()), Nodes.of(Program.empty()), None);
+  state run: Run = Run.none(Schema.standard(), Nodes.of(Program.empty()), None);
 
-  // The program at `path` held before a question asks for it, and put in the space for about so long, and then the links between near
-  // neighbours made: whether nothing is left to do. Until all of these are there, `like` compares a name with every entry of the space.
+  // The program at `path` held before a question asks for it (hold).
   on Hold(path: String, time: Duration) -> Result<Bool, String> with io, actor_io {
-    let start = clock_ns();
-    try ready(path, inout kept, inout compiled, inout run);
-    while (more(kept, inout compiled, inout run)) {
-      if (elapsed(start) >= time) {
-        return Ok(false);
-      }
+    return hold(path, time, inout kept, inout compiled, inout run);
+  }
+
+  // The rest of it, for as long as that program is held: a piece at a time, each behind the questions that have come meanwhile.
+  on GoOn(path: String) with io, actor_io {
+    if (!kept.is(path)) {
+      return;
     }
-    return Ok(prepare(Meaning, time));
+    match (hold(path, 20ms, inout kept, inout compiled, inout run)) {
+      Ok(false) => {
+        Held(self.key) ! GoOn(path);
+      }
+      _ => {}
+    }
   }
 
   // The bytes of the program file that is to be at `path` checked and held.
@@ -175,6 +194,7 @@ actor Held [pinned: true] {
           while (more(kept, inout compiled, inout run)) {
           }
           let _ = prepare(Meaning, 0ms);
+          run.begun();
           let found = run.findings(kept.program, compiled);
           run.answered();
           kept.found = Some(found);

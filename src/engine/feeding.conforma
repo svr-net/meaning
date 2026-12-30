@@ -4,6 +4,7 @@
 // written. Each hands what it has done on to the next in the order of the text, so the program is the same, to the byte, as when
 // one step waits for the other. At most one batch waits to be read, and the facts of one to be added, however large a source is.
 
+import "std:links";
 import "program.conforma";
 import "file.conforma";
 import "reader.conforma";
@@ -14,18 +15,12 @@ import "query.conforma";
 
 // A reader of the grammar, which keeps the words it has met with their templates from one batch to the next.
 actor Reader [pinned: true] {
-  state readers: List<Grammared> = [];
+  state readers: List<LinkReader> = [];
 
-  // The grammar to read by, from the bytes of a grammar file and its words file, or as another has loaded it.
-  on Load(grammar: Bytes, words: Bytes) -> Result<Unit, String> with io {
-    let one = try load_grammar(grammar, words);
-    readers = [one];
+  // A reader of the grammar and the words that the space holds (language.conforma).
+  on Load() -> Result<Unit, String> {
+    readers = [try links_reader()];
     return Ok();
-  }
-
-  on Take(g: Grammared) -> Bool {
-    readers = [g];
-    return true;
   }
 
   // Answered when what it was sent before is read.
@@ -38,20 +33,15 @@ actor Reader [pinned: true] {
     if (len(readers) == 0) {
       return Err("no grammar was given (grammar)");
     }
-    return facts_of(inout readers[0], parts);
+    let facts = facts_of(inout readers[0], parts);
+    return Ok(facts);
   }
 
   // A batch read for the keeper, once that has added the last.
   on Read(batch: Batch) with actor_io {
     let _ = await Keeper("main") ? Room();
-    match (facts_of(inout readers[0], batch.parts)) {
-      Ok(facts) => {
-        Keeper("main") ! Add(batch.places, facts);
-      }
-      Err(e) => {
-        Keeper("main") ! Fail(e);
-      }
-    }
+    let facts = facts_of(inout readers[0], batch.parts);
+    Keeper("main") ! Add(batch.places, facts);
   }
 
   // What the keeper is told once it has the facts of the batches before: a source's end, a version to be written on the way, and
@@ -87,7 +77,7 @@ actor Keeper [pinned: true] {
   state before: Before = Before(0, 0, 0);
   state failed: String = "";    // what went wrong first: nothing is written after it
 
-  // A branch opened: the grammar that read its last source.
+  // A branch opened: the words that read its last source.
   on Open(its: Store) -> Result<Option<Bytes>, String> with io {
     store = its;
     let had = try store.load_into(inout program);
@@ -95,7 +85,7 @@ actor Keeper [pinned: true] {
     growing = Growing.of(store, had.sections);
     adding = Adding.start(len(program.sources));
     before = held_in(growing, program);
-    return last_grammar(store.repo, program.sources, had.sections);
+    return last_words(store.repo, program.sources, had.sections);
   }
 
   on Start(o: Options) -> Bool {
@@ -106,12 +96,6 @@ actor Keeper [pinned: true] {
   // Answered when what it was sent before is done.
   on Room() -> Bool {
     return true;
-  }
-
-  on Fail(what: String) {
-    if (failed == "") {
-      failed = what;
-    }
   }
 
   on Add(places: Places, facts: List<Bytes>) with io {

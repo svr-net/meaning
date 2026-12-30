@@ -1,17 +1,14 @@
-// Which word a phrase belongs to, where the dictionary lets it hang from the noun before it and from the verb: "ate the cake with a
-// fork", "ate the cake with cherries". The definitions are grammar/phrases.txt, in this order; what each word says by them was
-// found when the grammar was built (grammar/types.conforma) and is looked up here.
+// Which word a phrase belongs to, where the grammar lets it hang from the noun before it and from the verb: "ate the cake with a
+// fork", "ate the cake with cherries". What tells them apart are lists and links of the grammar's section, in this order, and what each
+// word says by them and by WordNet's types is said by the tags of its stem in the words' section (language.conforma):
+//
+//   "noun:with"   as a noun, or an -ing form, it takes a phrase with it      "near:on"   as a noun, it lies in a type that does
+//   "verb:with"   as a verb, it does beside an object                        "how:with"  after it, it says how the verb is done
+//   "is:food"     the types it is of                                         "may:food"  and those it is of by any of its senses
 
-import "std:links";
 import "std:list" as list;
-import "english.conforma";
-import "grammar.conforma";
-
-// The definitions of a grammar file, and what the words of its words file say by them.
-struct Phrasing {
-  phrases: Phrases,
-  said: Sayings,
-}
+import "std:text";
+import "language.conforma";
 
 enum Side {
   Either,
@@ -28,100 +25,81 @@ struct Beside {
   time: Bool,
 }
 
-def Phrasing.says(t: Phrasing, word: String) -> Says {
-  let n = unwrap_or(links_stem(G, word), -1);
-  if (n >= 0 && n < len(t.said.of)) {
-    return t.said.says[int(t.said.of[n])];
-  }
-  return t.said.says[int(unwrap_or(get(t.said.others, word), u16(0)))];
+// Whether a word says this of itself: says("fork", "is:tool").
+def says(word: String, what: String) -> Bool {
+  return list.contains(says_of(word), what);
 }
 
-def Phrasing.is(t: Phrasing, word: String, type: Int) -> Bool {
-  return (int(t.says(word).types) >> type & 1) == 1;
-}
-
-// Whether a noun takes a phrase with the preposition of `bit`: by itself, or as an -ing form of a verb that takes it.
-def Phrasing.takes(t: Phrasing, n: Beside, bit: Int) -> Bool {
-  let verb = t.says(n.verb);
-  return (int(t.says(n.name).noun) & bit) != 0 || (n.verb != "" && ((int(verb.noun) | int(verb.verb)) & bit) != 0);
+// Whether a noun takes a phrase with a preposition: by itself, or as an -ing form of a verb that takes it.
+def takes(n: Beside, preposition: String) -> Bool {
+  return says(n.name, "noun:" + preposition) || (n.verb != "" && (says(n.verb, "noun:" + preposition) || says(n.verb, "verb:" + preposition)));
 }
 
 // Which side the phrase of `preposition` belongs to, between what hangs before it: the verbs it may be said of, the nouns (each a
 // list's items, or one), and what the preposition holds.
-def Phrasing.side(t: Phrasing, preposition: String, verbs: List<Beside>, nouns: List<Beside>, objects: List<Beside>) -> Side {
-  let p = t.phrases;
+def side(preposition: String, verbs: List<Beside>, nouns: List<Beside>, objects: List<Beside>) -> Side {
   if (len(objects) == 0) {
     return Either;
   }
-  // the preposition's bit: none for one no word is listed with
-  let bit = match (list.index_of(p.prepositions, preposition)) { Some(i) => 1 << i, None => 0, };
-  if (list.all(nouns, fn(n: Beside) => n.year || list.contains(p.empty, n.name))) {
+  if (list.all(nouns, fn(n: Beside) => n.year || is_in(n.name, "phrase:empty"))) {
     return OfVerb;
   }
-  if ((int(t.says(objects[0].name).how) & bit) != 0) {
+  if (says(objects[0].name, "how:" + preposition)) {
     return OfVerb;
   }
-  let listed = list.any(nouns, fn(n: Beside) => t.takes(n, bit));
-  let time = unwrap_or(list.index_of(p.types, "time"), 63);
-  if (!listed && list.contains(p.when, preposition) && list.all(objects, fn(o: Beside) => o.year || o.time || t.is(o.name, time))) {
+  let listed = list.any(nouns, fn(n: Beside) => takes(n, preposition));
+  if (!listed && is_in(preposition, "phrase:when") && list.all(objects, fn(o: Beside) => o.year || o.time || says(o.name, "is:time"))) {
     return OfVerb;
   }
   if (listed) {
     return OfNoun;
   }
-  if (list.any(verbs, fn(v: Beside) => (int(t.says(v.verb).verb) & bit) != 0)) {
+  if (list.any(verbs, fn(v: Beside) => says(v.verb, "verb:" + preposition))) {
     return OfVerb;
   }
-  for x in p.pairs {
-    if (x.preposition == preposition && list.any(objects, fn(o: Beside) => (int(t.says(o.name).may) >> x.object & 1) == 1)) {
-      if (x.noun && list.any(nouns, fn(n: Beside) => t.is(n.name, x.of))) {
+  for x in pairs() {
+    if (x.preposition == preposition && list.any(objects, fn(o: Beside) => says(o.name, "may:" + x.object))) {
+      if (x.noun && list.any(nouns, fn(n: Beside) => says(n.name, "is:" + x.of))) {
         return OfNoun;
       }
-      if (!x.noun && list.any(verbs, fn(v: Beside) => t.is(v.verb, x.of))) {
+      if (!x.noun && list.any(verbs, fn(v: Beside) => says(v.verb, "is:" + x.of))) {
         return OfVerb;
       }
     }
   }
-  if (list.contains(p.near, preposition) && list.any(nouns, fn(n: Beside) => (int(t.says(n.name).near) & bit) != 0)) {
+  if (list.any(nouns, fn(n: Beside) => says(n.name, "near:" + preposition))) {
     return OfNoun;
   }
-  if (list.contains(p.of_verb, preposition)) {
+  if (is_in(preposition, "phrase:of-verb")) {
     return OfVerb;
   }
-  if (list.contains(p.of_noun, preposition)) {
+  if (is_in(preposition, "phrase:of-noun")) {
     return OfNoun;
   }
   return Either;
 }
 
 // How many of the kinds of things ("kind-food") both of two nouns are of.
-def Phrasing.alike(t: Phrasing, a: String, b: String) -> Int {
-  let both = int(t.says(a).types) & int(t.says(b).types);
-  var n = 0;
-  for i in 0 .. len(t.phrases.types) {
-    if ((both >> i & 1) == 1 && starts_with(t.phrases.types[i], "kind-")) {
-      n += 1;
-    }
-  }
-  return n;
+def alike(a: String, b: String) -> Int {
+  return len(list.keep(says_of(a), fn(t: String) => starts_with(t, "is:kind-") && says(b, t)));
 }
 
 // How a noun stands in a list before a compound noun: "cough" in "cough and cold medicine".
 struct Listed {
-  bare: Bool,      // the dictionary counts it, and it has no determiner, as a noun that is one thing has: "plant and animal species"
+  bare: Bool,      // it is counted, and it has no determiner, as a noun that is one thing has: "plant and animal species"
   own: Bool,       // it has a noun of its own before it: "leisure time and summer travel"
   several: Bool,   // the list has more than two
 }
 
 // Whether what stands first in a list says of what kind the last word is, as the word right before that does: "cough and cold
 // medicine" names two medicines, "durability and water resistance" does not.
-def Phrasing.shares(t: Phrasing, first: String, middle: String, head: String, as: Listed) -> Bool {
+def shares_with(first: String, middle: String, head: String, as: Listed) -> Bool {
   if (first == middle) {
     return false;
   }
-  let near = t.alike(first, middle);
-  let far = t.alike(first, head);
-  let general = match (list.index_of(t.phrases.types, "general")) { Some(i) => t.is(head, i), None => false, };
+  let near = alike(first, middle);
+  let far = alike(first, head);
+  let general = says(head, "is:general");
   if (as.own) {
     return near > far + 1;
   }

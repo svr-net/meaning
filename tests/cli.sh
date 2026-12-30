@@ -15,7 +15,7 @@ has() { if printf '%s\n' "$2" | grep -qF -- "$3"; then ok "$1"; else bad "$1: no
 lacks() { if printf '%s\n' "$2" | grep -qF -- "$3"; then bad "$1: \"$3\" in:"; printf '%s\n' "$2" | sed 's/^/    /'; else ok "$1"; fi; }
 size() { wc -c < "$1" | tr -d ' '; }
 
-out=$("$M" version); has "version" "$out" "meaning 10.7.0, program format 7, reading by the English link grammar"
+out=$("$M" version); has "version" "$out" "meaning 11.0.0, program format 7, reading by the English link grammar"
 has "math: the CPU when the host chose none" "$out" "math cpu"
 # The engine's kernels on the math backend the host chose in CONFORMA_MATH (Conforma's chains, each taking the first of its
 # levels that is there): the level is named, and the program file and the answers are the CPU's.
@@ -63,53 +63,44 @@ out=$("$M" --repo "$R" verify); has "verify" "$out" "ok: "
 out=$("$M" --repo "$R" --branch nothing ask poodle 2>&1); has "a branch nothing was put into says what to do" "$out" "put a text or a file into its branch first"
 if "$M" --repo "$R" ask Atlantis > /dev/null 2>&1; then bad "an unknown name is an error"; else ok "an unknown name is an error"; fi
 
-# The grammar that read the sources, kept in the store once under its SHA-256, named by each source; a source can be read
-# by a grammar the store keeps, chosen by its SHA-256, and without a grammar beside the executable, by the one that read the
-# branch's last source.
+# The words that read the sources, kept in the store once under their SHA-256 and named by each source; a source can be read by words the
+# store keeps, chosen by their SHA-256, and without words beside the grammar, by those that read the branch's last source. The grammar
+# is Conforma's and in no store.
 G=${MEANING_GRAMMAR:-/app/build/en.grammar}
-g=$(sha256sum "$G" | cut -c1-64)
 W=${G%.grammar}.words
 w=$(sha256sum "$W" | cut -c1-64)
-if cmp -s "$G" "$R/$g.grammar"; then ok "grammar: kept in the store under its SHA-256"; else bad "grammar: $R/$g.grammar is not the grammar read with"; fi
-if cmp -s "$W" "$R/$w.words"; then ok "words: kept in the store beside the grammar, under their SHA-256"; else bad "words: $R/$w.words are not those read with"; fi
-out=$("$M" --repo "$R" sources); has "grammar: the source names the grammar that read it" "$out" "$sha	$(size tests/texts/world.txt)	$g"
-out=$("$M" --repo "$R" info); has "grammar: info names it" "$out" "grammar    $g (read 1 source)"
-out=$("$M" --repo "$R" verify); has "grammar: verify finds it kept" "$out" "grammar $g: kept in the store"
-has "words: verify finds them kept" "$out" "words $w: kept in the store"
-out=$("$M" --repo "$R" --branch chosen put --grammar "$g" tests/texts/world.txt); has "grammar: put with a grammar the store keeps" "$out" "wrote $R/chosen.meaning"
-out=$("$M" --repo "$R" --branch chosen sources); has "grammar: the chosen grammar is named" "$out" "$g"
-if "$M" --repo "$R" --branch chosen put --grammar "$(printf '%064d' 0)" tests/texts/world.txt > "$T/g.txt" 2>&1; then bad "grammar: one the store does not keep is refused"
-else has "grammar: one the store does not keep is refused" "$(cat "$T/g.txt")" "the store holds no grammar"; fi
-if "$M" --repo "$R" --branch chosen put --grammar abc tests/texts/world.txt > "$T/g.txt" 2>&1; then bad "grammar: --grammar takes a SHA-256"
-else has "grammar: --grammar takes a SHA-256" "$(cat "$T/g.txt")" "64 hexadecimal digits"; fi
-n=$(ls "$R"/*.grammar "$R"/*.words | wc -l | tr -d ' ')
-if [ "$n" = 2 ]; then ok "grammar: kept once with its words, however many sources it read"; else bad "grammar: $n files of grammars and words in the store"; fi
-# without a grammar beside the executable (moved away for this check), the one the store keeps reads the next source
-away=""
-if [ -z "$MEANING_GRAMMAR" ] && [ -f /app/build/en.grammar ]; then mv /app/build/en.grammar "$T/en.grammar.away" && away=1; fi
-if [ -n "$away" ] || [ -n "$MEANING_GRAMMAR" ]; then
-  out=$(env -u MEANING_GRAMMAR "$M" --repo "$R" --branch chosen put tests/texts/world.txt 2>&1); has "grammar: without one installed, the store's reads" "$out" "wrote $R/chosen.meaning"
-  out=$(env -u MEANING_GRAMMAR "$M" --repo "$T/empty" put tests/texts/world.txt 2>&1); has "grammar: none installed and none kept is an error" "$out" "no grammar at"
-  out=$(env -u MEANING_GRAMMAR "$M" --repo "$R" ask poodle 2>&1); has "words: without any installed, a question asks the store's" "$out" "poodle be animal"
-else
-  bad "grammar: the grammar beside the executable could not be moved away to check the store's"
-fi
-[ -n "$away" ] && mv "$T/en.grammar.away" /app/build/en.grammar
-# a grammar whose bytes are not what its name says is found by verify
+if cmp -s "$W" "$R/$w.words"; then ok "words: kept in the store under their SHA-256"; else bad "words: $R/$w.words are not those read with"; fi
+out=$("$M" --repo "$R" sources); has "words: the source names the words that read it" "$out" "$sha	$(size tests/texts/world.txt)	$w"
+out=$("$M" --repo "$R" info); has "words: info names them" "$out" "read by    $w (1 source)"
+out=$("$M" --repo "$R" verify); has "words: verify finds them kept" "$out" "words $w: kept in the store"
+out=$("$M" --repo "$R" --branch chosen put --words "$w" tests/texts/world.txt); has "words: put with words the store keeps" "$out" "wrote $R/chosen.meaning"
+out=$("$M" --repo "$R" --branch chosen sources); has "words: the chosen words are named" "$out" "$w"
+if "$M" --repo "$R" --branch chosen put --words "$(printf '%064d' 0)" tests/texts/world.txt > "$T/g.txt" 2>&1; then bad "words: some the store does not keep are refused"
+else has "words: some the store does not keep are refused" "$(cat "$T/g.txt")" "the store holds no words"; fi
+if "$M" --repo "$R" --branch chosen put --words abc tests/texts/world.txt > "$T/g.txt" 2>&1; then bad "words: --words takes a SHA-256"
+else has "words: --words takes a SHA-256" "$(cat "$T/g.txt")" "64 hexadecimal digits"; fi
+n=$(ls "$R"/*.words | wc -l | tr -d ' ')
+if [ "$n" = 1 ]; then ok "words: kept once, however many sources they read"; else bad "words: $n files of words in the store"; fi
+# without words beside the grammar, those the store keeps read the next source
+mkdir "$T/alone"
+cp "$G" "$T/alone/en.grammar"
+out=$(MEANING_GRAMMAR="$T/alone/en.grammar" "$M" --repo "$R" --branch chosen put tests/texts/world.txt 2>&1); has "words: without any installed, the store's read" "$out" "wrote $R/chosen.meaning"
+out=$(MEANING_GRAMMAR="$T/alone/en.grammar" "$M" --repo "$R" ask poodle 2>&1); has "words: without any installed, a question asks the store's" "$out" "poodle be animal"
+out=$(MEANING_GRAMMAR="$T/nowhere.grammar" "$M" --repo "$R" put tests/texts/world.txt 2>&1); has "grammar: none installed is an error" "$out" "no grammar at"
+# words whose bytes are not what their name says are found by verify; and what a release before kept, a grammar, is told of as one
 cp -r "$R" "$T/bad-store"
-printf 'x' >> "$T/bad-store/$g.grammar"
-out=$("$M" --repo "$T/bad-store" verify); has "grammar: a changed grammar is found" "$out" "its bytes are not those its name says"
-cp "$R/$g.grammar" "$T/bad-store/"
 printf 'x' >> "$T/bad-store/$w.words"
 out=$("$M" --repo "$T/bad-store" verify); has "words: changed ones are found" "$out" "words $w: $T/bad-store/$w.words: its bytes are not those its name says"
+mv "$T/bad-store/$w.words" "$T/bad-store/$w.grammar"
+out=$("$M" --repo "$T/bad-store" verify); has "words: a grammar of a release before is told of as one" "$out" "grammar $w: "
 # a grammar is read by the words made with it and by no others
 mkdir "$T/apart"
 cp "$G" "$T/apart/en.grammar"
 if MEANING_GRAMMAR="$T/apart/en.grammar" "$M" --repo "$T/none" put tests/texts/world.txt > "$T/g.txt" 2>&1; then bad "words: a grammar without its words is refused"
 else has "words: a grammar without its words is refused" "$(cat "$T/g.txt")" "no words at $T/apart/en.words"; fi
 { cat "$W"; printf 'x'; } > "$T/apart/en.words"
-if MEANING_GRAMMAR="$T/apart/en.grammar" "$M" --repo "$T/none" put tests/texts/world.txt > "$T/g.txt" 2>&1; then bad "words: other words than the grammar's are refused"
-else has "words: other words than the grammar's are refused" "$(cat "$T/g.txt")" "holds other words than"; fi
+if MEANING_GRAMMAR="$T/apart/en.grammar" "$M" --repo "$T/none" put tests/texts/world.txt > "$T/g.txt" 2>&1; then bad "words: damaged ones are refused"
+else ok "words: damaged ones are refused"; cat "$T/g.txt"; fi
 
 # serve: the program read once and all of it put in the space, then each question of the standard input answered from there, as
 # the command alone answers it from the part it puts in, each answer ended by a line ".", and read while the input is still open
@@ -163,9 +154,9 @@ printf 'ask\tneuron\nask\tdog\nfind\t?\tsend\t?\nimpact\tcell\n' | "$M" --repo "
 { "$M" --repo "$T/texts" ask neuron; echo .; "$M" --repo "$T/texts" ask dog; echo .; "$M" --repo "$T/texts" find "?" send "?"; echo .; "$M" --repo "$T/texts" impact cell; echo .; } | grep . > "$T/texts.alone"
 if cmp -s "$T/texts.serve" "$T/texts.alone"; then ok "texts: serve answers as the commands do"; else bad "texts: serve answers as the commands do"; diff "$T/texts.serve" "$T/texts.alone" | head -5; fi
 
-# the store holds program files, the grammars that read their sources and the words these go with, named by their SHA-256, and nothing else
-extra=$(ls -A "$R" | grep -v '\.meaning$' | grep -vE '^[0-9a-f]{64}\.(grammar|words)$' || true)
-if [ -z "$extra" ]; then ok "the store holds only .meaning files, grammars and words, named by their SHA-256"; else bad "the store holds $extra"; fi
+# the store holds program files and the words that read their sources, named by their SHA-256, and nothing else
+extra=$(ls -A "$R" | grep -v '\.meaning$' | grep -vE '^[0-9a-f]{64}\.words$' || true)
+if [ -z "$extra" ]; then ok "the store holds only .meaning files and words, named by their SHA-256"; else bad "the store holds $extra"; fi
 
 # branches
 "$M" --repo "$R" branch side > /dev/null
@@ -209,7 +200,7 @@ else has "no option limits a file's size (--ratio)" "$(cat "$T/r.txt")" "no comm
 # branches that hold them, and the same facts and answers as in one file
 D="$T/sections"
 # one text, whose steps from kind to kind lie far apart
-awk 'BEGIN { srand(7); for (i = 0; i < 4000; i++) { k = i * 7919 % 4000 + 1;
+awk 'BEGIN { srand(7); printf "Town1 was founded in 1867. "; for (i = 0; i < 4000; i++) { k = i * 7919 % 4000 + 1;
   printf "Town%d is located in Region%d. A kind%d is a kind%d. ", i, i * 31 % 900, k, int(rand() * k);
   if (i % 9 == 0) printf "\n" } }' > "$T/spread.txt"
 "$M" --repo "$D" --branch every ingest "$T/spread.txt" > /dev/null
@@ -227,6 +218,13 @@ for q in "ask kind77" "ask kind3999" "ask Region5" "path Town1 $near" "path kind
   cut=$("$M" --repo "$D" "$@"); whole=$("$M" --repo "$D" --branch every "$@")
   if [ -n "$whole" ] && [ "$cut" = "$whole" ]; then ok "sections: $q answers as in one file"; else bad "sections: $q answers as in one file"; fi
 done
+# the index finds the same entries, whichever file has them: a name, a kind of link and a year that only the first section says, a word; and all
+entries() { grep -B1 -A1 '^  is ' | grep -v '^--'; }
+for q in kind77 founded 1867 located -ness; do
+  cut=$("$M" --repo "$D" index $q | entries); whole=$("$M" --repo "$D" --branch every index $q | entries)
+  if [ -n "$whole" ] && [ "$cut" = "$whole" ]; then ok "sections: the index has $q as in one file"; else bad "sections: the index has $q as in one file: $cut"; fi
+done
+out=$("$M" --repo "$D" index); has "sections: every part of the index is found, over all files" "$out" "every one is found through the index"
 out=$(printf 'ask\tkind77\nask\tRegion5\n' | "$M" --repo "$D" serve); has "sections: serve answers" "$out" "kind77 be "
 out=$("$M" --repo "$D" verify); has "sections: verify reads each" "$out" "ok: section "; has "sections: and the index" "$out" "ok: index "
 out=$("$M" --repo "$D" sources); has "sections: provenance" "$out" "$(sha1sum "$T/spread.txt" | cut -c1-40)"
@@ -270,7 +268,7 @@ refused "merge without a name" "merge NAME" merge
 printf 'abcd\n' > "$T/short.key"; refused "a key of another length" "a key file holds a seed of 32 bytes" --key "$T/short.key" info
 printf 'wxyz\n' > "$T/no.key"; refused "a key that is not hexadecimal" "not hexadecimal: wxyz" --key "$T/no.key" info
 printf 'not a program' > "$T/other.txt"; refused "import of what is no program" "$T/other.txt: " import "$T/other.txt"
-out=$(printf 'dance\tdog\n\nask\tdog\n' | "$M" --repo "$R" serve 2>&1); has "serve: what is no question is an error, and serving goes on" "$out" "a question is ask, find, impact, like, findings, path or space"
+out=$(printf 'dance\tdog\n\nask\tdog\n' | "$M" --repo "$R" serve 2>&1); has "serve: what is no question is an error, and serving goes on" "$out" "a question is ask, find, impact, like, findings, path, space or index"
 has "serve: the question after it is answered" "$out" "dog be mammal"
 
 # a program and a key by the standard streams, options of streaming, and a key written in capitals
@@ -312,6 +310,7 @@ if ! sample "$f"; then echo "skip $f: no sample in this build (make fineweb-cach
   out=$("$M" --repo "$L" ingest --rows "$f"); lacks "larger: every fact read is kept" "$out" "let go"
   printf '%s\n' "$out" | tail -1 | cut -d: -f2-
   out=$("$M" --repo "$L" verify); has "larger: verify" "$out" "ok: "
+  out=$("$M" --repo "$L" index); has "larger: every part of the index is found" "$out" "every one is found through the index"
   "$M" --repo "$L" facts --fields > "$T/larger.facts"
   bytes=$("$M" --repo "$L" sources | cut -f3)
   if awk -F'\t' -v n="$bytes" 'NF == 7 { k++; sub(/.*:/, "", $7); if ($7 + 0 >= n + 0) far++ } END { exit !(k > 60000 && n > 3000000 && !far) }' "$T/larger.facts"; then

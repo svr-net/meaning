@@ -1,6 +1,6 @@
 // meaning: the meaning engine from a shell. A Conforma program, compiled ahead of time by `conforma build` into one native
-// executable. It reads text with a grammar of English (grammar/README.md): the file MEANING_GRAMMAR names, else the
-// en.grammar the Dockerfile puts beside it.
+// executable. It reads text by Conforma's grammar of English, the file MEANING_GRAMMAR names, else the en.grammar the Dockerfile puts
+// beside it, and the words that fill its patterns, en.words beside that (grammar/README.md).
 //
 //   meaning [--threads N] [--repo DIR] [--branch NAME] [--file FILE] [--key FILE] [--trust KEYS] COMMAND [ARGS]
 //     --threads N        the threads the text is read on (default: one for each processor); a runtime option, so it comes first
@@ -13,14 +13,12 @@
 //   Every fact read is kept, and no limit is put on how many: a branch that holds more than a section's worth keeps the rest in
 //   sections, files that are written once (<DIR>/sections, sections.conforma).
 //
-//   Reading sources into the branch (nothing of their text is kept), by the grammar MEANING_GRAMMAR names, else the one
-//   beside the executable, else the one the store keeps that read the branch's last source; with --grammar SHA256, the one
-//   the store keeps under that SHA-256. The grammar is kept in the store (<DIR>/<SHA-256>.grammar), once, with the words it goes with
-//   (<DIR>/<SHA-256>.words; en.words beside en.grammar), and each source
-//   names it:
-//     put [--grammar SHA256] [FILE|-]
+//   Reading sources into the branch (nothing of their text is kept), by the words beside the grammar, else those the store keeps that read
+//   the branch's last source; with --words SHA256, those the store keeps under that SHA-256. They are kept in the store
+//   (<DIR>/<SHA-256>.words), once, and each source names them, as they name the grammar whose patterns they fill:
+//     put [--words SHA256] [FILE|-]
 //                        one source
-//     ingest [--rows] [--commit-bytes N] [--max-segment N] [--batch N] [--section N] [--grammar SHA256] [FILE...|-]
+//     ingest [--rows] [--commit-bytes N] [--max-segment N] [--batch N] [--section N] [--words SHA256] [FILE...|-]
 //                        sources streamed 64 KiB at a time, cut into parts of at most N bytes (65536), N parts read
 //                        together (64); a section cut at the first text that starts after N facts (524288); the branch written after
 //                        each N bytes of text (64 MiB) and at the end. With --rows each FILE is a datasets-server answer (FineWeb-Edu's
@@ -36,9 +34,11 @@
 //     space [NAME] [--limit N]
 //                        the space a question about NAME runs in (every name, without one), as Conforma holds it: the
 //                        spheres, and the links it keeps between them, at most N spheres (200)
+//     index [NAME]       what the space's index holds under a word, an ending, a link or a name, and whether that is kept in Conforma or in
+//                        the store; without one, every part of it counted, each entry looked up again
 //     serve              questions on the standard input, one a line, their fields separated by tabs (ask NAME [LIMIT],
 //                        find SUBJECT KIND OBJECT [LIMIT], impact NAME [HOPS [LIMIT]], like NAME [LIMIT], findings [LIMIT],
-//                        path A B, space [NAME [LIMIT]]), each answered and followed by a line ".": the program is read once for
+//                        path A B, space [NAME [LIMIT]], index [NAME]), each answered and followed by a line ".": the program is read once for
 //                        them all
 //   Branches:
 //     branches | branch NAME [FROM] | delete-branch NAME | merge NAME | export [FILE] | import [FILE|-]
@@ -52,6 +52,7 @@ import "std:hash";
 import "std:sign" as sign;
 import "std:text";
 import "program.conforma";
+import "language.conforma";
 import "file.conforma";
 import "ingest.conforma";
 import "feeding.conforma";
@@ -76,10 +77,10 @@ struct Cli {
 
 def usage() -> String {
   return "usage: meaning [--threads N] [--repo DIR] [--branch NAME] [--file FILE] [--key FILE] [--trust KEYS] COMMAND [ARGS]\n" +
-         "  put [--grammar SHA256] [FILE|-] | ingest [--rows] [--commit-bytes N] [--max-segment N] [--batch N] [--section N]\n" +
-         "    [--grammar SHA256] [FILE...|-]\n" +
+         "  put [--words SHA256] [FILE|-] | ingest [--rows] [--commit-bytes N] [--max-segment N] [--batch N] [--section N]\n" +
+         "    [--words SHA256] [FILE...|-]\n" +
          "  info | verify | sources | facts [--fields] [N] | entities [N] | findings [N] | ask NAME [--limit N] | path A B\n" +
-         "  impact NAME [HOPS] [--limit N] | like NAME [--limit N] | space [NAME] [--limit N] | serve | branches | branch NAME [FROM] | delete-branch NAME\n" +
+         "  impact NAME [HOPS] [--limit N] | like NAME [--limit N] | space [NAME] [--limit N] | index [NAME] | serve | branches | branch NAME [FROM] | delete-branch NAME\n" +
          "  merge NAME | export [FILE] | import [FILE|-] | tidy | keygen [FILE] | version";
 }
 
@@ -177,15 +178,15 @@ def Cli.files(c: Cli) -> Result<Files, String> with io {
   return files_at(c.path());
 }
 
-def Cli.last_grammar(c: Cli) -> Result<Option<Bytes>, String> with io {
+def Cli.last_words(c: Cli) -> Result<Option<Bytes>, String> with io {
   let sources = try sources_at(c.path());
-  return last_grammar(directory_of(c.path()), sources, try sections_at(c.path()));
+  return last_words(directory_of(c.path()), sources, try sections_at(c.path()));
 }
 
 // One question of the branch.
 def Cli.answer(c: Cli, q: Question) -> Result<Unit, String> with io, actor_io, approx_route {
   let f = try c.files();
-  try c.know(try c.last_grammar());
+  try c.know(try c.last_words());
   if (len(f.sections) > 0) {
     print(try f.answer(q));
   } else {
@@ -219,10 +220,14 @@ def flag_number(xs: List<String>, flag: String, otherwise: Int) -> Result<Flagge
 
 // ---------------------------------------------------------------- reading sources
 
-// The grammar the reader reads with (grammar/README.md): the one the store keeps under `chosen` (a SHA-256 in hexadecimal),
-// when one is chosen; else the file MEANING_GRAMMAR names, else the one the Dockerfile puts beside the executable it builds;
-// without either, the grammar the store keeps that read the last of the branch's sources (`last`).
-def reading_grammar(repo: String, last: Option<Bytes>, chosen: String) -> Result<GrammarFile, String> with io {
+// What a source is read by (grammar/README.md): the grammar MEANING_GRAMMAR names, else the one the Dockerfile puts beside the executable it
+// builds, and the words the store keeps under `chosen` (a SHA-256 in hexadecimal), when some are chosen; else those beside the grammar;
+// without them, those of the store that read the last of the branch's sources (`last`).
+def language_of(repo: String, last: Option<Bytes>, chosen: String) -> Result<Language, String> with io {
+  let path = grammar_path();
+  if (!file_exists(path)) {
+    return Err("no grammar at " + path + ": en.grammar is needed (docker build --target tools); set MEANING_GRAMMAR to where it is");
+  }
   if (chosen != "") {
     var digest: Bytes = [];
     match (from_hex(chosen)) {
@@ -232,35 +237,21 @@ def reading_grammar(repo: String, last: Option<Bytes>, chosen: String) -> Result
       Err(_) => {}
     }
     if (len(digest) != 32) {
-      return Err("--grammar takes a grammar's SHA-256 (64 hexadecimal digits), not " + chosen);
+      return Err("--words takes the SHA-256 of a file of words (64 hexadecimal digits), not " + chosen);
     }
-    return stored_grammar(repo, digest);
+    return language_at(path, repo, Some(digest));
   }
-  let path = grammar_path();
-  if (file_exists(path)) {
-    return grammar_at(path);
-  }
-  match (last) {
-    Some(digest) => {
-      if (is_none(env("MEANING_GRAMMAR"))) {
-        return stored_grammar(repo, digest);
-      }
-    }
-    None => {}
-  }
-  return Err("no grammar at " + path + ": en.grammar is needed, and en.words beside it (docker build --target tools); set " +
-             "MEANING_GRAMMAR to where en.grammar is");
+  return language_at(path, repo, match (file_exists(words_beside(path))) { true => None, false => last, });
 }
 
 def grammar_path() -> String with io {
   return env_or("MEANING_GRAMMAR", "/app/build/en.grammar");
 }
 
-// The words of the language made ready to tell a form of a word by ("grew" of "grow"), as a question does: those a source would now be
-// read by.
-def Cli.know(c: Cli, last: Option<Bytes>) -> Result<Unit, String> with io {
-  let g = try reading_grammar(c.store.repo, last, "");
-  return know_words(g.data, g.words);
+// The language put in the space, as a question needs it ("grew" is of "grow"): what a source would now be read by.
+def Cli.know(c: Cli, last: Option<Bytes>) -> Result<Unit, String> with io, actor_io {
+  let l = try language_of(c.store.repo, last, "");
+  return know(l.grammar, l.words);
 }
 
 def ingest(c: Cli, a: List<String>) -> Result<Unit, String> with io, actor_io {
@@ -287,7 +278,7 @@ def ingest(c: Cli, a: List<String>) -> Result<Unit, String> with io, actor_io {
     } else if (f == "--section" && has_value) {
       o.section = try number(a[i + 1], f);
       i += 2;
-    } else if (f == "--grammar" && has_value) {
+    } else if (f == "--words" && has_value) {
       chosen = a[i + 1];
       i += 2;
     } else {
@@ -300,13 +291,13 @@ def ingest(c: Cli, a: List<String>) -> Result<Unit, String> with io, actor_io {
   }
   let start = clock_ns();
   let last = try await Keeper("main") ? Open(c.store);
-  // the grammar kept in the store before any version names it
-  let g = try reading_grammar(c.store.repo, last, chosen);
-  let reader = try load_grammar(g.data, g.words);
-  try g.keep(c.store.repo);
-  o.grammar = g.digest;
+  // the words kept in the store before any version names them
+  let l = try language_of(c.store.repo, last, chosen);
+  try know(l.grammar, l.words);
+  try goes_with(l.grammar);
+  o.words = try words_of(c.store.repo).put(l.words);
   let _ = await Keeper("main") ? Start(o);
-  let _ = await Reader("main") ? Take(reader);
+  try await Reader("main") ? Load();
   var since = 0;
   var read = 0;
   for k in 0 .. len(inputs) {
@@ -357,9 +348,9 @@ def run(c: Cli) -> Result<Unit, String> with io, actor_io, approx_route {
     print("meaning " + RELEASE + ", program format " + str(FORMAT) + ", reading by the English link grammar, math " +
           math_backend());
   } else if (cmd == "put") {
-    let sources = match (len(a) >= 2 && a[0] == "--grammar") { true => len(a) - 2, false => len(a), };
+    let sources = match (len(a) >= 2 && a[0] == "--words") { true => len(a) - 2, false => len(a), };
     if (sources > 1) {
-      return Err("put takes one source: put [--grammar SHA256] [FILE|-] (ingest takes several)");
+      return Err("put takes one source: put [--words SHA256] [FILE|-] (ingest takes several)");
     }
     return ingest(c, a);
   } else if (cmd == "ingest") {
@@ -369,23 +360,9 @@ def run(c: Cli) -> Result<Unit, String> with io, actor_io, approx_route {
     print(info_text(l, try c.file_bytes(), c.trust));
   } else if (cmd == "verify") {
     let read_by = try (try c.files()).verify(stdout());
-    // the grammars its sources were read by, and the words these go with: kept in the store, their bytes what their names say
-    for g in read_by {
-      match (shelf_of(c.store.repo, A_GRAMMAR).get(g)) {
-        Ok(data) => {
-          print("grammar " + hex(g) + ": kept in the store");
-          // (a grammar of a release before 9.0.0 holds its words itself)
-          match (words_named(data)) {
-            Ok(w) => {
-              print("words " + hex(w) + ": " + match (shelf_of(c.store.repo, ITS_WORDS).get(w)) { Ok(_) => "kept in the store", Err(e) => e, });
-            }
-            Err(_) => {}
-          }
-        }
-        Err(e) => {
-          print("grammar " + hex(g) + ": " + e);
-        }
-      }
+    // the words its sources were read by: kept in the store, their bytes what their names say
+    for w in read_by {
+      print(told_of_reader(c.store.repo, w));
     }
   } else if (cmd == "sources") {
     return (try c.files()).tell_sources(stdout());
@@ -393,7 +370,9 @@ def run(c: Cli) -> Result<Unit, String> with io, actor_io, approx_route {
     let fields = len(a) > 0 && a[0] == "--fields";
     let rest = match (fields) { true => slice(a, 1, len(a)), false => a, };
     let n = match (len(rest) > 0) { true => try number(rest[0], "facts"), false => 1 << 40, };
-    return (try c.files()).tell_facts(stdout(), fields, n);
+    let f = try c.files();
+    try c.know(try c.last_words());   // a fact is told in words: "not", "some"
+    return f.tell_facts(stdout(), fields, n);
   } else if (cmd == "entities") {
     let n = match (len(a) > 0) { true => try number(a[0], "entities"), false => 20, };
     let f = try c.files();
@@ -429,6 +408,11 @@ def run(c: Cli) -> Result<Unit, String> with io, actor_io, approx_route {
       return Err("like NAME [--limit N]");
     }
     return c.answer(Like(f.rest[0], f.value));
+  } else if (cmd == "index") {
+    if (len(a) > 1) {
+      return Err("index [NAME]");
+    }
+    return c.answer(match (len(a) == 1) { true => Entry(a[0]), false => Parts, });
   } else if (cmd == "space") {
     let f = try flag_number(a, "--limit", 200);
     if (len(f.rest) > 1) {
@@ -501,14 +485,16 @@ def run(c: Cli) -> Result<Unit, String> with io, actor_io, approx_route {
 
 // Questions read from the standard input, one a line, its fields separated by tabs, each answered from the branch's program
 // (or --file's) held from one question to the next (held.conforma): the file is decoded, and the whole program put in the
-// space, once for as long as the file stays as it is, before the first question is read. After each answer a line that holds only "."; an error is one line "error: ..." before it.
+// space, once for as long as the file stays as it is, a piece at a time while no question waits. After each answer a line that
+// holds only "."; an error is one line "error: ..." before it.
 def serve(c: Cli) -> Result<Unit, String> with io, actor_io, approx_route {
   let path = c.path();
   let input = stdin();
   let out = stdout();
-  // (which grammars the program names is asked of it only where none is at hand)
-  try c.know(match (file_exists(grammar_path()) || !file_exists(path)) { true => None, false => try c.last_grammar(), });
-  let _ = await Held("main") ? Hold(path, 300s);   // a program that cannot be read is an error of the first question
+  // (which words the program names is asked of it only where none are at hand)
+  try c.know(match (file_exists(words_beside(grammar_path())) || !file_exists(path)) { true => None, false => try c.last_words(), });
+  let _ = await Held("main") ? Hold(path, 0ms);   // a program that cannot be read is an error of the first question
+  Held("main") ! GoOn(path);
   while (true) {
     match (try read_line(input)) {
       None => {
@@ -539,7 +525,7 @@ def serve(c: Cli) -> Result<Unit, String> with io, actor_io, approx_route {
 }
 
 // One question of serve by its fields: ask NAME [LIMIT] | find SUBJECT KIND OBJECT [LIMIT] | impact NAME [HOPS [LIMIT]] |
-// findings [LIMIT] | path A B | space [NAME [LIMIT]].
+// findings [LIMIT] | path A B | space [NAME [LIMIT]] | index [NAME].
 def asked_by(f: List<String>) -> Result<Question, String> {
   let cmd = f[0];
   let n = len(f);
@@ -552,6 +538,8 @@ def asked_by(f: List<String>) -> Result<Question, String> {
     return Ok(From(f[1], hops, match (n == 4) { true => try number(f[3], "LIMIT"), false => 50, }));
   } else if (cmd == "like" && (n == 2 || n == 3)) {
     return Ok(Like(f[1], match (n == 3) { true => try number(f[2], "LIMIT"), false => 10, }));
+  } else if (cmd == "index" && n <= 2) {
+    return Ok(match (n == 2) { true => Entry(f[1]), false => Parts, });
   } else if (cmd == "findings" && n <= 2) {
     return Ok(Against(match (n == 2) { true => try number(f[1], "LIMIT"), false => 50, }));
   } else if (cmd == "path" && n == 3) {
@@ -559,7 +547,7 @@ def asked_by(f: List<String>) -> Result<Question, String> {
   } else if (cmd == "space" && n <= 3) {
     return Ok(Drawing(match (n >= 2) { true => f[1], false => "", }, match (n == 3) { true => try number(f[2], "LIMIT"), false => 200, }));
   }
-  return Err("a question is ask, find, impact, like, findings, path or space, its fields separated by tabs: " + join(f, " "));
+  return Err("a question is ask, find, impact, like, findings, path, space or index, its fields separated by tabs: " + join(f, " "));
 }
 
 def served(path: String, f: List<String>) -> Result<String, String> with actor_io, approx_route {

@@ -1,11 +1,10 @@
 // The engine as a library for the page: the functions JavaScript calls (`export def`), built by `conforma build --target wasm
 // --lib` into meaning-core.js and meaning-core.wasm. The store is a directory of the library's own files (in memory, as a
-// WebAssembly library's files are): /store/<branch>.meaning and /store/sections, and beside them the grammars and their words, as the
-// page puts them there. The browser keeps the store from one visit to the next (conformaLoad's `keep`, meaning.js). A source comes in
-// pieces: reading_start; reading_cut for each piece, and
-// reading_last, which give the parts of its text to be read; read_parts, which any engine that has the grammar answers, so that
-// several read at once, each in a worker of its own; reading_add for the facts of each batch of parts, in the order they were cut;
-// reading_end.
+// WebAssembly library's files are): /store/<branch>.meaning and /store/sections, and beside them the words that read them. The browser
+// keeps the store from one visit to the next (conformaLoad's `keep`, meaning.js). A source comes in pieces: reading_start; reading_cut for
+// each piece, and reading_last, which give the parts of its text to be read; read_parts, which any engine that has the language answers
+// (reader), so that several read at once, each in a worker of its own; reading_add for the facts of each batch of parts, in the order they
+// were cut; reading_end.
 //
 // Between calls a reading waits in files of its own, so that a call's work is the size of its piece, however much was read
 // before it: the reading's state (packed; never more than a part of text), the facts of the parts read since the program was
@@ -16,6 +15,7 @@
 import "std:files";
 import "std:hash";
 import "program.conforma";
+import "language.conforma";
 import "reader.conforma";
 import "file.conforma";
 import "ingest.conforma";
@@ -36,7 +36,7 @@ const STATE: String = "/work/reading";    // the reading between calls (Pending)
 const LOG: String = "/work/pieces";       // the parts read since the program was brought up to date: pack(Piece), each after its length
 const PROG: String = "/work/program";     // the program read into (a program file), when last brought up to date
 const FOLD = 16 << 20;                    // the log's bytes past which the program is brought up to date (by default)
-const GRAMMAR_DIGEST: String = "/work/grammar";  // the SHA-256 of the grammar given (`grammar`): what the sources read name
+const WORDS_DIGEST: String = "/work/words";     // the SHA-256 of the words given (`language`): what the sources read name
 const SAID: String = "/work/said";        // what is told or handed on, before it is given to the page
 
 // A reading between calls: its branch, its options, where it stands, the digest of the branch's version it began from, the
@@ -173,8 +173,8 @@ def start_reading(branch: String, rows: Bool, section: Int, fold: Int) -> Result
   if (section > 0) {
     o.section = section;
   }
-  if (file_exists(GRAMMAR_DIGEST)) {
-    o.grammar = try read_file(GRAMMAR_DIGEST);
+  if (file_exists(WORDS_DIGEST)) {
+    o.words = try read_file(WORDS_DIGEST);
   }
   var prog = Program.empty();
   let had = try s.load_into(inout prog);
@@ -250,38 +250,30 @@ export def version() -> String {
          math_backend();
 }
 
-def named_grammar(digest: Bytes) -> Result<Unit, String> with io {
-  try make_dir("/work");
-  return write_file(GRAMMAR_DIGEST, digest);
-}
-
-// The grammar this engine reads with and the words it goes with (grammar/README.md, en.grammar and en.words beside the page), given once
-// before any reading: the grammar's SHA-256 in hexadecimal, which each source it reads names (Source.grammar). The page keeps the
-// grammar under it (meaning.js).
-export def grammar(data: Bytes, words: Bytes) -> String with io, actor_io {
-  done(goes_with(data, words));
-  done(await Reader("main") ? Load(data, words));
-  let digest = sha256(data);
-  done(named_grammar(digest));
-  return hex(digest);
-}
-
-// The same two, to an engine whose sources other engines read the parts of: what it names in them, and what questions tell the forms of
-// words by. It holds no reader.
-export def read_by(data: Bytes, words: Bytes) -> String with io {
-  done(goes_with(data, words));
-  done(know_words(data, words));
-  let digest = sha256(data);
-  done(named_grammar(digest));
-  return hex(digest);
-}
-
-def goes_with(data: Bytes, words: Bytes) -> Result<Unit, String> {
-  let named = try words_named(data);
-  if (sha256(words) != named) {
-    return Err("these are not the words the grammar goes with: their SHA-256 is " + hex(sha256(words)) + ", not " + hex(named));
+// What this engine reads by, Conforma's grammar and the words of the store (en.grammar and en.words beside the page), given once before any
+// reading or question: the SHA-256 of the words in hexadecimal, under which the store keeps them and which each source it reads names
+// (Source.words).
+export def language(grammar: Bytes, words: Bytes) -> String with io, actor_io {
+  done(know(grammar, words));
+  done(goes_with(grammar));
+  match (words_of(REPO).put(words)) {
+    Ok(digest) => {
+      done(make_dir("/work"));
+      done(write_file(WORDS_DIGEST, digest));
+      return hex(digest);
+    }
+    Err(e) => {
+      assert(false, e);
+    }
   }
-  return Ok();
+  return "";
+}
+
+// The same, to an engine that reads the parts of a text (read_parts).
+export def reader(grammar: Bytes, words: Bytes) -> String with io, actor_io {
+  let digest = language(grammar, words);
+  done(await Reader("main") ? Load());
+  return digest;
 }
 
 // A source begins: its text (or, with rows, a datasets-server answer) follows in pieces. `fold`: the log's bytes past which
@@ -410,6 +402,11 @@ export def space_lines(branch: String, name: String, most: Int) -> String with i
 
 export def path(branch: String, a: String, b: String) -> String with io, actor_io {
   return ok_or_fail(await Held("main") ? Answer(branch_path(REPO, branch), Between(a, b)));
+}
+
+// What the index holds under a word, an ending, a link or a name, and where that is kept; of no name, every part of it counted.
+export def index_text(branch: String, name: String) -> String with io, actor_io {
+  return ok_or_fail(await Held("main") ? Answer(branch_path(REPO, branch), match (name == "") { true => Parts, false => Entry(name), }));
 }
 
 // The names nearest a name of which the texts say something alike, and what.

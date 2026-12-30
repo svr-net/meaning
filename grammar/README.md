@@ -1,70 +1,69 @@
-# The English grammar
+# The words of English
 
-The reader (`src/engine/reader.conforma`) reads text by the grammar of English of [Conforma](https://github.com/svr-net/conforma)
-(`conforma/grammar/`, in the submodule): definitions of the closed classes, phrases and clauses of English, written there by the
-analysis of descriptive grammars, *The Oxford English Grammar* above all, and templates for the words of the open classes. The grammar
-holds none of those words: the nouns, verbs, adjectives and adverbs of WordNet and the first names are a file beside it, each stem with
-the pattern it fills, which says what links it may make to its left and to its right, and how its endings are written. A sentence is
-read by linking its words so that every definition is met. Conforma's `std:links` does the linking; it keeps
-every linkage of the least cost that keeps the grammar's rules. Nothing is learned from text and nothing is counted. What the grammar
-is made of, what its links are and what it does not read yet is told in `conforma/grammar/README.md`.
+`en.words` is the words a text is read by: 92,416 stems, forms of stems and first names, 2,241,283 bytes. It is a part of a Conforma space
+in the bytes the space keeps ("Parts" in `conforma/docs/language.md`), loaded as it is into the space where the names and the facts lie, and a
+store keeps it once, as `<SHA-256>.words`. There is no text it is made from any more.
 
-Releases up to 8.5.0 read by the English dictionary of the Link Grammar project, with 136 amendments and 13 lists of words written
-here. Neither is used any more.
+The grammar whose templates these words fill is Conforma's, `conforma/grammar/en.grammar`: links, templates, patterns, endings, suffixes,
+and the lists and rules the reader and the questions go by. What is in it, what its links say and what it does not read yet is told in
+`conforma/grammar/README.md`. It holds no noun, verb, adjective, adverb or name; a stem names the pattern it fills, and no pattern
+names a stem. `en.words` is tagged with the SHA-256 of the grammar it goes with, and another grammar is refused.
 
-What is here is made into three things when the engine is built, and no program holds a word of English itself:
+## What an entry holds
 
-- `src/engine/words.conforma`, the tables of words the engine goes by, compiled into it;
-- `en.grammar`, the grammar: templates, and what tells which word a phrase belongs to. It names its words by the SHA-256 of their file;
-- `en.words`, the words: some 105,000 stems and first names, each once, with the forms no ending makes ("women", "took") and what each
-  says of a phrase beside it. What a word is a form of is asked of it, by the reader and by every question.
+```
+$ meaning index took
+s:took
+  is         a stem, a form of one or a name
+  kept in    the store
+  lies in    words
+  link       s:took -[v1145 past]-> s:take
+$ meaning index fork
+s:fork
+  is         a stem, a form of one or a name
+  kept in    the store
+  lies in    words
+  tags       near:from, near:against, is:doing, is:kind-act, may:kind-act, is:kind-event, may:kind-event, may:tool and 1 more
+  link       s:fork -[fills]-> p:n1
+  link       s:fork -[fills]-> p:v431
+```
 
-| File | What it is |
-|---|---|
-| `words.txt` | the words the engine goes by, in lists, tables and rules of endings, each with what it stands for: which words deny, which say that only some are meant, what a plural's ending becomes, what each suffix makes |
-| `words.conforma` | makes of it `src/engine/words.conforma`, which the engine's code asks by name (`is_in(w, L_NOT)`) |
-| `phrases.txt` | the definitions that tell which of two words a phrase belongs to |
-| `types.conforma` | works out what each word says by them, with the types of WordNet |
-| `compile.conforma` | makes the two files, `en.grammar` and `en.words`, of the grammar, its words and those answers |
-
-They are made of:
-
-- **The grammar of Conforma's release**, which the submodule pins.
-- **WordNet 3.1**, a dictionary of English by its senses, as the npm package `wordnet-db` 3.1.14 carries its database files,
-  pinned by the SHA-256 of that package (9b93831ae01771d02f360c1ebf3fe415ed2426a31f2201cb0943025c7403e79a): the words of the open
-  classes and what each takes, what sort of thing a noun is, and which nouns are made of verbs. Its license, which allows any use, is
-  [below](#the-license-of-wordnet) and goes with every words file, inside it.
-
-  Christiane Fellbaum (ed.). WordNet: An Electronic Lexical Database. MIT Press, 1998.
-
-The grammar file holds the grammar compiled, the parser's tables and the definitions of phrases; the words file the stems compiled for
-that grammar and what each says by those definitions. The parts of both are compressed with DEFLATE (`src/engine/grammar.conforma`). The
-same sources give the same bytes on every machine. The store keeps both beside the programs they read, each once under its SHA-256.
+- **A link to the pattern it fills** (`fills`), which says what links the word may make to its left and to its right and how its endings are
+  written, so that "cities" is read as "city" with the ending `many`.
+- **A link from each form no ending makes to its stem**: "women" to "woman" (`many`), "took" to "take" (`past`).
+- **Tags for what it says of the phrases beside it**: which prepositions it takes, and which sort of thing it is.
 
 ## Which word a phrase belongs to
 
 The grammar lets a phrase hang from the noun before it and from the verb, and says nothing of which it belongs to: read by it
-alone, "The boy ate the cake with a fork" gives both "eat with fork" and "cake with fork". Before 8.2.0 the reader kept both, so
-one of the two was wrong. `phrases.txt` holds the definitions that tell them apart, each written by hand: the words that take a
-preposition ("access to", "add … to"), and what the types of the words say where no word is listed ("cake with cherries" is food
-with food; "cut with a saw" is a doing with a tool). The file explains the order in which they are asked. Where none answers, both
-facts stay.
+alone, "The boy ate the cake with a fork" gives both "eat with fork" and "cake with fork". The definitions that tell them apart were each
+written by hand and are lists and links of the grammar in the space (`=word:…`, `=phrase:…`, `y:food`): the words that take a preposition
+("access to", "add … to"), and what the types of the words say where no word is listed ("cake with cherries" is food with food; "cut with a
+saw" is a doing with a tool). `src/engine/phrases.conforma` tells the order in which they are asked. Where none answers, both facts stay.
 
-`types.conforma` works out what each word says by them, once, when the grammar is built. WordNet says what sort of thing a noun is:
-a fork is cutlery, which is tableware, and so on up. The types the definitions speak of are put in a Conforma space
-(`space Types`), each once, a sphere in the sphere of the type it is a sort of, tagged with the prepositions it takes and with the
-name the definitions give it. The nearest type a noun lies in, and whether one of the types around it takes a preposition, is read
-off the space by what lies in what (`over`). The words file keeps the answers alone, a few bits for each word, so a program that
-reads needs neither WordNet nor the space.
+What sort of thing a noun is was taken from WordNet: a fork is cutlery, which is tableware, and so on up; a noun is of a type by its first two
+senses, and beside a word whose type fits by any of them (a cherry is a wood, a tree and a fruit: beside a cake, the fruit). WordNet lists
+the senses of a word with the usual ones first, and its authors took that order partly from how often each was marked in texts. Nothing here is
+learned from text or counted by the engine.
 
-Nothing here is learned from text or counted by the engine. WordNet lists the senses of a word with the usual ones first, and its
-authors took that order partly from how often each was marked in texts; a noun is of a type by its first two senses, and beside a
-word whose type fits by any of them (a cherry is a wood, a tree and a fruit: beside a cake, the fruit).
+## Changing it
+
+A word is an entry: it is put, linked or removed in the space, and the part is saved again (`save(Meaning, "en.words", in: "words")`).
+`links_words` of `std:links` makes entries of a list of stems by pattern. A changed file has another SHA-256, and a store that has sources
+read by the old one keeps both.
 
 ## The links
 
 The kinds of relation the reader stores are paths of the grammar's link types (`S O`, `S P MV J`, `M J`, `MX`, …) and the
 base forms of the words on those paths. What each link type says is described in `conforma/grammar/README.md`.
+
+## Where the words come from
+
+WordNet 3.1, a dictionary of English by its senses: the words of the open classes, what each takes, what sort of thing a noun is, and which
+nouns are made of verbs. Its license, which allows any use, is below, and goes with every file of words as a tag of the sphere `words`
+(`notice:`). The first names are Conforma's list up to its release 5.0.0.
+
+Christiane Fellbaum (ed.). WordNet: An Electronic Lexical Database. MIT Press, 1998.
 
 ## The license of WordNet
 

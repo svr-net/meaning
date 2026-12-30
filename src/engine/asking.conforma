@@ -6,6 +6,7 @@
 
 import "std:files";
 import "std:list";
+import "std:set";
 import "std:text";
 import "program.conforma";
 import "file.conforma";
@@ -16,7 +17,9 @@ import "english.conforma";
 import "expand.conforma";
 import "compiled.conforma";
 import "world.conforma";
+import "language.conforma";
 import "query.conforma";
+import "index.conforma";
 
 enum Question {
   About(String, Int),                       // a name, and at most how many lines
@@ -26,11 +29,14 @@ enum Question {
   Against(Int),
   Drawing(String, Int),
   Like(String, Int),
+  Entry(String),                            // what the index holds under a word, and where that is kept
+  Parts,                                    // every part of the index, counted
 }
 
 // A question of a program, asked of the space.
 def Run.answer(inout run: Run, p: Program, c: Compiled, q: Question) -> Result<String, String> with actor_io, approx_route {
   var out: Result<String, String> = Ok("");
+  run.begun();
   match (q) {
     About(name, limit) => {
       out = run.ask(p, c, name, limit);
@@ -54,6 +60,13 @@ def Run.answer(inout run: Run, p: Program, c: Compiled, q: Question) -> Result<S
     Like(name, limit) => {
       out = run.like(p, c, name, limit);
     }
+    Entry(name) => {
+      let said = run.entries_text(p, c, name);
+      out = Ok(said);
+    }
+    Parts => {
+      out = Ok(counted_text(concat(language_counted(), run.counted(p, c))));
+    }
   }
   run.answered();
   return out;
@@ -61,9 +74,9 @@ def Run.answer(inout run: Run, p: Program, c: Compiled, q: Question) -> Result<S
 
 // One question alone: what it needs of the program put in the space, the answer, and the space empty again.
 def Program.answer(p: Program, c: Compiled, q: Question) -> Result<String, String> with actor_io, approx_route {
-  var run = match (q) { Like(_, _) => expand(p, c), _ => Run.part(p, c), };   // what is near a name is asked of all of them
+  var run = match (q) { Like(_, _) => expand(p, c), Parts => expand(p, c), _ => Run.part(p, c), };   // what is near a name is asked of all
   let out = run.answer(p, c, q);
-  clear(Meaning);   // a drawing without a name puts the whole program in
+  emptied();   // a drawing without a name puts the whole program in
   return out;
 }
 
@@ -120,7 +133,7 @@ def files_in(repo: String, own: Bytes, path: String) -> Result<Files, String> {
   }
 }
 
-// Every file of the branch read and checked against what names it, a line for each; the grammars their sources were read by.
+// Every file of the branch read and checked against what names it, a line for each; the words their sources were read by.
 def Files.verify(f: Files, to: File) -> Result<List<Bytes>, String> with io {
   let l = try decode(f.own);
   try write(to, "ok: " + str(len(f.own)) + " bytes, " + str(len(l.program.facts)) + " facts, digest " + hex(l.digest) + "\n");
@@ -130,15 +143,15 @@ def Files.verify(f: Files, to: File) -> Result<List<Bytes>, String> with io {
       try write(to, "ok: index " + hex(one.digest) + " of " + str(one.over) + " sections\n");
     }
   }
-  var read_by = grammars_of(l.program);
+  var words = read_by(l.program);
   for row in f.sections {
     for one in try row.listed(f.repo) {
       let p = try sure_section(f.repo, one);
       try write(to, "ok: section " + hex(one.digest) + ": " + str(one.size) + " bytes, " + str(len(p.facts)) + " facts\n");
-      read_by = dedup(concat(read_by, grammars_of(p)));
+      words = set_of(concat(words, read_by(p))).values();
     }
   }
-  return Ok(read_by);
+  return Ok(words);
 }
 
 // The sources of the branch, in the order they were read, each once.
@@ -201,7 +214,7 @@ def Files.entities(f: Files, most: Int) -> Result<String, String> with io {
   return Ok(counts_text(first_of(values(counts), most)));
 }
 
-// The files looked up for one name, at most: the first of more.
+// The files looked up for one name or kind of link, at most: the first of more.
 const LOOKED = 4096;
 
 // What a question is asked of: the facts that name some names, as one program; which names those are, each with the way asked for; and
@@ -345,6 +358,32 @@ def Files.gather_ends(f: Files, inout g: Gathered, ends: List<OpenEnd>) -> Resul
   return f.bring(inout g, dedup(names), 0, [], ends);
 }
 
+// Some facts by each kind of link so called ("locate"), and with a figure or a date so written, of the last file that has one: the sections'
+// indexes list names alone.
+def Files.gather_said(f: Files, inout g: Gathered, word: String) -> Result<Unit, String> with io, actor_io {
+  var stems = stems_asked(word);
+  var figure = stretch(word);
+  for back in 1 .. min(f.count(), LOOKED) + 1 {
+    let at = f.count() - back;
+    let kinds = match (back == 1) { true => (try f.program(at)).kinds, false => try kinds_at(section_path(f.repo, try nth_section(f.repo, f.sections, at))), };
+    let said = collect(kinds, fn(k: Kind) => k.doing().stem);
+    let here = keep(stems, fn(stem: String) => contains(said, stem));
+    if (len(here) == 0 && is_none(figure)) {
+      continue;
+    }
+    let p = try f.program(at);
+    let some = fn(is_one: Fn(Gate) -> Bool) => shown_of(keep(keys(p.facts), is_one));
+    let with_it = match (figure) { Some(e) => some(fn(x: Gate) => e.holds(x.o)), None => [], };
+    if (len(with_it) > 0) {
+      figure = None;
+    }
+    let its = fold(here, with_it, fn(all: List<Gate>, stem: String) => concat(all, some(fn(x: Gate) => said[x.rel] == stem)));
+    try f.gather_ends(inout g, collect(its, fn(x: Gate) => OpenEnd(p.names[x.s].name, p.kinds[x.rel].words, true)));
+    stems = keep(stems, fn(stem: String) => !contains(here, stem));
+  }
+  return Ok();
+}
+
 def Files.bring(f: Files, inout g: Gathered, names: List<String>, way: Int, also: List<String>, ends: List<OpenEnd>) -> Result<Unit, String>
     with io, actor_io {
   let its = try f.naming(names, way, also);
@@ -420,7 +459,8 @@ def Compiled.beyond(c: Compiled, p: Program, ids: List<Int>, up: Bool, turns: In
   var out: Map<Int, Bool> = map();
   if (len(ids) > 0) {
     for t in 1 .. len(c.trees) + 1 {
-      for n in c.nodes.ways(c.nodes.all_of(ids), up, turns, fn(nodes: List<Int>, up: Bool) => c.next(t, nodes, up)).names {
+      let uses = fn(names: List<Int>) => c.nodes.uses_by(names);
+      for n in c.nodes.ways(c.nodes.all_of(ids), up, turns, uses, fn(nodes: List<Int>, up: Bool) => c.next(t, nodes, up)).names {
         out[n] = true;
       }
     }
@@ -477,7 +517,7 @@ def Files.answer(f: Files, q: Question) -> Result<String, String> with io, actor
       try f.named(inout g, [name], UP, ONCE);
     }
     Saying(subject, _, object, limit) => {
-      let ends = keep([trim(subject), trim(object)], fn(s: String) => s != "" && s != "?" && !is_figure(s));
+      let ends = keep([trim(subject), trim(object)], fn(s: String) => s != "" && s != "?" && is_none(stretch(s)));
       if (len(ends) == 0) {
         return f.one_by_one(q, limit);
       }
@@ -504,6 +544,13 @@ def Files.answer(f: Files, q: Question) -> Result<String, String> with io, actor
     }
     Against(limit) => {
       return f.one_by_one(q, limit);
+    }
+    Entry(name) => {
+      try f.gather(inout g, forms_asked(name), 0);
+      try f.gather_said(inout g, trim(name));
+    }
+    Parts => {
+      return f.counted();
     }
     Like(name, _) => {
       // its facts, and those that say the same of another: alike but for the end where it stands
@@ -541,11 +588,6 @@ def forms_asked(name: String) -> List<String> {
   return concat([trim(name)], ones_of(trim(name)));
 }
 
-def is_figure(s: String) -> Bool {
-  let ends = split(s, "..");
-  return len(ends) <= 2 && is_some(parse_float(trim(ends[0]))) && is_some(parse_float(trim(ends[len(ends) - 1])));
-}
-
 // The facts of some names, and of what a text says is short for one, or it for; then, step by step, those that say what they lie in (UP), or
 // what lies in them (DOWN), until none says more; and then, as what is said of what lies in a name is said of some of it, the facts of all
 // that does.
@@ -566,7 +608,7 @@ def Files.named(f: Files, inout g: Gathered, names: List<String>, way: Int, turn
 
 // The names some names ask about in what was gathered, as its facts say (Run.asked).
 def Program.asked_all(p: Program, names: List<String>) -> List<Int> with actor_io {
-  let r = Run.none(Schema.of(p), Nodes.of(p), Some(Picks.of(p)));
+  let r = Run.none(Schema.standard(), Nodes.of(p), Some(Picks.of(p)));
   return dedup(fold(names, [], fn(ids: List<Int>, name: String) => concat(ids, r.asked(p, name))));
 }
 
@@ -633,6 +675,26 @@ def Files.path(f: Files, a: String, b: String) -> Result<String, String> with io
     steps += 1;
   }
   return Err("");   // not reached
+}
+
+// Every part of the index, counted: the language once, and what each file of the branch says, put in the space by itself.
+def Files.counted(f: Files) -> Result<String, String> with io, actor_io {
+  var rows = language_counted();
+  let language = len(rows);
+  for i in 0 .. f.count() {
+    let p = try f.program(i);
+    let c = compile_program(p);
+    let its = expand(p, c).counted(p, c);
+    emptied();
+    for k in 0 .. len(its) {
+      if (i == 0) {
+        rows.append(its[k]);
+      } else {
+        rows[language + k] = Counted(its[k].part, rows[language + k].there + its[k].there, rows[language + k].found + its[k].found);
+      }
+    }
+  }
+  return Ok(counted_text(rows));
 }
 
 // A question that names nothing, asked of one file after another until there are as many lines as it may give.

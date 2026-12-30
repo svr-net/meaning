@@ -1,9 +1,10 @@
 // The engine's WebAssembly library under Node.js, through meaning.js as the page calls it: a source streamed in pieces,
 // every answer, branches, a file exported and put back, and a damaged one refused.
-//   node tests/wasm_test.mjs DIR      (DIR holds meaning-core.js, meaning-core.wasm, the grammar, en.grammar, and its words, en.words)
+//   node tests/wasm_test.mjs DIR      (DIR holds meaning-core.js, meaning-core.wasm, en.grammar.gz, en.words.gz and en.words.sha256)
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
+import { gunzipSync } from 'node:zlib';
 import { loadMeaning } from '../meaning.js';
 
 const dir = resolve(process.argv[2] || 'build/wasm') + '/';
@@ -13,16 +14,20 @@ const has = (what, text, part) => check(what, text.includes(part), JSON.stringif
 let threw = '';
 
 const meaning = await loadMeaning({ base: dir, persist: null });
-has('version', (await meaning.version()), 'meaning 10.7.0, program format 7, reading by the English link grammar');
+has('version', (await meaning.version()), 'meaning 11.0.0, program format 7, reading by the English link grammar');
 const world = readFileSync('tests/texts/world.txt');
 const sha = createHash('sha1').update(world).digest('hex');
 // in pieces of 100 bytes, as a stream would come
 async function* chunks() { for (let at = 0; at < world.length; at += 100) yield world.subarray(at, at + 100); }
 has('put', await meaning.put('main', chunks()), 'sha1 ' + sha);
 has('sources: the SHA-1 of the text', (await meaning.sources('main')), sha);
-const grammarSha = createHash('sha256').update(readFileSync(dir + 'en.grammar')).digest('hex');
-has('sources: the SHA-256 of the grammar that read it', (await meaning.sources('main')), sha + '\t' + world.length + '\t' + grammarSha);
-has('info: the grammar that read the sources', (await meaning.info('main')), 'grammar    ' + grammarSha + ' (read 1 source)');
+const wordsSha = readFileSync(dir + 'en.words.sha256', 'utf8').trim();
+check('the words are what their name says', wordsSha === createHash('sha256').update(gunzipSync(readFileSync(dir + 'en.words.gz'))).digest('hex'), wordsSha);
+has('sources: the SHA-256 of the words that read it', (await meaning.sources('main')), sha + '\t' + world.length + '\t' + wordsSha);
+has('info: the words that read the sources', (await meaning.info('main')), 'read by    ' + wordsSha + ' (1 source)');
+has('index: every part of it is found', (await meaning.index('main')), 'every one is found through the index');
+has('index: a link is kept in Conforma', (await meaning.index('main', 'MV')), 'u:MV\n  is         a link of the grammar\n  kept in    Conforma\n');
+has('index: a stem is kept in the store', (await meaning.index('main', 'poodle')), 's:poodle\n  is         a stem, a form of one or a name\n  kept in    the store\n');
 let fed = 0;
 await meaning.put('progress', world, { progress: n => { fed = n; } });
 check('put reports the bytes it fed', fed === world.length, String(fed));

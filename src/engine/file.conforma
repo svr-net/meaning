@@ -4,7 +4,7 @@
 //
 //   file      "CFMEANING", the format (one byte: 6, or 7 when it has the record P), then the records. Formats 4 and 5 are read
 //             too: their facts have the first place each was read alone and each source is one text, as they do not say where a
-//             dataset's rows start; and the sources of format 4 name no grammar. Formats 1 to 3 held the relations of the rule reader of releases
+//             dataset's rows start; and the sources of format 4 name nothing they were read by. Formats 1 to 3 held the relations of the rule reader of releases
 //             before 5.0, which this one does not have: their sources are to be read again
 //   record    kind (one byte), the payload's length (a varint), the payload, CRC-32 of the three (4 bytes, low byte first)
 //   'H'       pack(Head): 0 (the ratio a file was held to by releases before 4.6, which could be asked for a size), what
@@ -51,7 +51,7 @@ import "program.conforma";
 const MAGIC: String = "CFMEANING";
 const FORMAT = 7;
 const PLAIN = 6;                // the format a file without P is written in: releases from 8.0 on read it
-const FIRST_FORMAT = 4;         // the oldest format this build reads: its sources name no grammar
+const FIRST_FORMAT = 4;         // the oldest format this build reads: its sources name nothing they were read by
 const MAX_GRAIN = 12;          // the coarsest offsets a file holds: the 4 KiB window a sentence starts in (before 4.6)
 
 struct Head {
@@ -528,7 +528,7 @@ def encode_body(p: Program, sections: List<Section>) -> Bytes {
 struct SourceRow {
   sha1: Bytes,
   bytes: Int,
-  grammar: Bytes,
+  words: Bytes,
   starts: List<Int>,
 }
 
@@ -549,7 +549,7 @@ def source_rows(p: Program) -> List<SourceRow> {
         }
       }
     }
-    out.append(SourceRow(s.sha1, s.bytes, s.grammar, steps));
+    out.append(SourceRow(s.sha1, s.bytes, s.words, steps));
   }
   return out;
 }
@@ -833,7 +833,13 @@ def sources_at(path: String) -> Result<List<Source>, String> with io {
     return Err(path + ": not a meaning program");
   }
   let rows: List<SourceRow> = try unpack(try inflated(rs[0]));
-  return Ok(list.collect(rows, fn(r: SourceRow) => Source(r.sha1, r.bytes, r.grammar)));
+  return Ok(list.collect(rows, fn(r: SourceRow) => Source(r.sha1, r.bytes, r.words)));
+}
+
+// Its kinds of link.
+def kinds_at(path: String) -> Result<List<Kind>, String> with io {
+  let rs = try records_at(path, ["R"]);
+  return match (len(rs) == 0) { true => Err(path + ": not a meaning program"), false => unpack(try inflated(rs[0])), };
 }
 
 // The records of a file; with `every` false, the CRC-32 of the records only the digest record E and the signature K are
@@ -903,7 +909,7 @@ def decode(data: Bytes) -> Result<Loaded, String> {
   return Ok(Loaded(p, d.sections, d.head, d.digest, d.signer));
 }
 
-// A source as format 4 wrote it: no grammar.
+// A source as format 4 wrote it: not by what it was read.
 struct Source4 {
   sha1: Bytes,
   bytes: Int,
@@ -918,7 +924,7 @@ def sources_of(data: Bytes, format: Int) -> Result<List<SourceRow>, String> {
   if (format == 5) {
     let rows: List<Source> = try unpack(data);
     for s in rows {
-      out.append(SourceRow(s.sha1, s.bytes, s.grammar, []));
+      out.append(SourceRow(s.sha1, s.bytes, s.words, []));
     }
   } else {
     let rows: List<Source4> = try unpack(data);
@@ -1230,13 +1236,13 @@ def columns(rs: List<Record>, format: Int) -> Result<Columns, String> {
       at += step;
       its.append(at);
     }
-    sources.append(Source(src.sha1, src.bytes, src.grammar));
+    sources.append(Source(src.sha1, src.bytes, src.words));
     starts.append(its);
     if (len(src.sha1) != 20 || src.bytes < 0) {
       return Err("a source without a SHA-1 of 20 bytes");
     }
-    if (len(src.grammar) != 0 && len(src.grammar) != 32) {
-      return Err("a source whose grammar is not named by a SHA-256 of 32 bytes");
+    if (len(src.words) != 0 && len(src.words) != 32) {
+      return Err("a source whose words are not named by a SHA-256 of 32 bytes");
     }
   }
   if (len(sources) != head.sources) {

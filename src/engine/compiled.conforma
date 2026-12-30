@@ -1,7 +1,7 @@
-// A program compiled for its questions: what they and the space need of all of it, worked out once and the same every time from its facts
-// alone. The page and `meaning serve` hold it beside the program for as long as the file stays as it is, and with it the space
-// the whole program expands into (held.conforma, world.conforma); a command that answers one question compiles it for that one,
-// with the lists that say which facts to put in the space for it (Picks). No file holds it: it follows from the facts.
+// What is to go in the space of a program, worked out from its facts once and the same every time. The page and `meaning serve` let it go
+// when all of the program is in the space, which says it from then on (Compiled.let_go; held.conforma, world.conforma); a command that
+// answers one question works it out for that one, with the lists that say which facts to put in the space for it (Picks). No file holds
+// it: it follows from the facts.
 //
 //   the names        as each text uses them (expand.conforma, Nodes)
 //   the trees        what lies in what, as the names of the kinds say it and as each text says it of the names as it uses them,
@@ -17,6 +17,7 @@ import "std:map";
 import "program.conforma";
 import "reader.conforma";
 import "english.conforma";
+import "language.conforma";
 import "expand.conforma";
 
 // Numbers in lists, one after another in one: those of the k-th list are at[starts[k] .. starts[k + 1]].
@@ -93,10 +94,10 @@ struct Compiled {
   nodes: Nodes,
   trees: List<Tree>,             // of every name and use of one, without cycles
   named: Map<Int, List<Int>>,    // what the names of kinds say they are, as each text uses them, where no fact says it: in the first tree
-  cycles: List<List<Int>>,       // the names of each on a cycle, as one text states it. This, the trees, the stems, the verbs, the nouns made,
-                                 // what they are made of and the doers only say what to put in the space, and are let go once all is there
-                                 // (let_go)
-  doings: List<Doing>,           // of each kind
+  cycles: List<List<Int>>,       // the names of each on a cycle, as one text states it. This and all below only say what to put
+                                 // in the space, and are let go once all is there (let_go), as the trees are
+  lying: List<Int>,              // what each kind says of what lies in what (Kind.lies),
+  doings: List<Doing>,           // and of what is done
   stems: Map<String, Bool>,      // the stems those say something by
   verbs: Map<String, String>,    // the verbs the facts are said by: each one's mark, and the verb as the text gives it
   made: Map<Int, Made>,          // the kinds made of one of them, of an adjective or of another kind
@@ -129,7 +130,7 @@ def Words.read_kinds(inout r: Words, kinds: List<Kind>) {
         fresh[w] = true;
       }
     }
-    if (len(words) > 1 && words[0] == W_BE) {
+    if (len(words) > 1 && words[0] == the("be")) {
       r.sorts[words[1]] = true;
     }
   }
@@ -216,15 +217,14 @@ def Compiled.next(c: Compiled, tree: Int, nodes: List<Int>, up: Bool) -> List<Ne
 // How a fact is worded between the names as a text uses them (`used`): whether it says what lies in what there, as the trees have it.
 def Compiled.worded(c: Compiled, p: Program, g: Gate, used: Gate) -> Wording {
   var w = c.wording(p, g);
-  let up = c.schema.places[g.rel];
-  let tree = up + c.schema.sorts[g.rel];
-  if (tree > 0 && !g.neg && !g.hedged) {
+  let way = c.lying[g.rel];
+  if (way != 0 && !g.neg && !g.hedged) {
     match (used.o) {
       Ent(o) => {
-        let what = match (up > 0) { true => used.s, false => o, };
-        let within = match (up > 0) { true => o, false => used.s, };
-        if (contains(c.trees[tree - 1].parents_of(what), within)) {
-          w.lies = match (up > 0) { true => UP, false => DOWN, };
+        let what = match (way == UP) { true => used.s, false => o, };
+        let within = match (way == UP) { true => o, false => used.s, };
+        if (contains(c.trees[0].parents_of(what), within)) {
+          w.lies = way;
         }
       }
       _ => {}
@@ -235,12 +235,12 @@ def Compiled.worded(c: Compiled, p: Program, g: Gate, used: Gate) -> Wording {
 
 // The noun a kind of link says who does it by: "producer" of "be producer of" and "may be producer of" ("" for any other kind).
 def doer_said(k: Kind) -> String {
-  if (!any(R_DOER_OF, fn(e: String) => ends_with(k.words, e))) {
+  if (!ends_with(k.words, " " + the("of"))) {
     return "";
   }
   let all = split(k.words, " ");
   let w = match (len(all) > 1 && is_modal(all[0])) { true => slice(all, 1, len(all)), false => all, };
-  return match (len(w) == 3 && w[0] == W_BE) { true => w[1], false => "", };
+  return match (len(w) == 3 && w[0] == the("be") && any(endings_in("suffix-doer"), fn(e: String) => ends_with(w[1], e))) { true => w[1], false => "", };
 }
 
 // Where a text says a name lies.
@@ -311,10 +311,10 @@ def Nodes.tell_apart(inout x: Nodes, p: Program, facts: List<Gate>, stated: List
   let only = x.only;
   var uses = keep(keys(found), fn(u: Use) => only[u.name] == SEVERAL);
   sort_by(inout uses, fn(a: Use, b: Use) => a.text < b.text || (a.text == b.text && a.name < b.name));
+  x.apart = len(uses) > 0;
   for u in uses {
-    let n = x.names + len(x.uses);
-    x.uses.append(u);
-    x.at[u] = n;
+    let n = x.node_of(u.name, u.text);
+    x.uses[n] = len(x.uses);
     if (has(x.of, u.name)) {
       x.of[u.name].append(n);
     } else {
@@ -335,13 +335,14 @@ def compile_program(p: Program) -> Compiled {
 
 // What places the names and finds them, compiled; the kinds of link and the nouns made of other words are left to be read (Compiled.more).
 def compile_names(p: Program) -> Compiled {
-  let sc = Schema.of(p);
+  let sc = Schema.standard();
+  let lies = collect(p.kinds, fn(k: Kind) => k.lies());
   let facts = keys(p.facts);
   let named = named_kinds(p, facts);
   var x = Nodes.of(p);
   var lying: List<Stated> = [];
   for g in facts {
-    let l = sc.lies(p, g);
+    let l = p.lies(g, lies[g.rel]);
     if (l.tree > 0) {
       for w in p.places(g) {
         lying.append(Stated(l, x.text_of(p, w)));
@@ -349,7 +350,6 @@ def compile_names(p: Program) -> Compiled {
     }
   }
   x.tell_apart(p, facts, lying, named);
-  let count = x.names + len(x.uses);
   var stated: List<Tree> = [];
   for t in 1 .. sc.count() + 1 {
     stated.append(Tree.empty(t, sc.names[t]));
@@ -369,7 +369,7 @@ def compile_names(p: Program) -> Compiled {
         t.add(k, named[k]);
       }
       // as a text uses it, what a name says to be one is one of those as the text uses them
-      for n in match (len(x.uses) > 0) { true => concat(keys(named), values(x.at)), false => [], } {
+      for n in match (x.apart) { true => concat(keys(named), keys(x.uses)), false => [], } {
         match (get(named, x.name(n))) {
           Some(k) => {
             let its = x.used(k, x.text(n));
@@ -382,9 +382,9 @@ def compile_names(p: Program) -> Compiled {
         }
       }
     }
-    let comp = t.components(count);
-    let looped = t.on_cycles(comp);
-    t.cut_cycles(comp, looped, sure);
+    let round = t.cycles();
+    let looped = t.on_cycles(round);
+    t.cut_cycles(round, looped, sure);
     if (t.index == 1) {
       for said in [named, sure] {
         for n in keys(said) {
@@ -401,15 +401,18 @@ def compile_names(p: Program) -> Compiled {
       its[n] = true;
     }
     let alone = one.within(its);
-    cycles.append(x.names_of(alone.on_cycles(alone.components(count))));
+    cycles.append(x.names_of(alone.on_cycles(alone.cycles())));
   }
-  return Compiled(schema: sc, nodes: x, trees: trees, named: by_name, cycles: cycles, doings: [], stems: map(), verbs: map(), made: map(), makes: map(),
+  return Compiled(schema: sc, nodes: x, trees: trees, named: by_name, cycles: cycles, lying: lies, doings: [], stems: map(), verbs: map(), made: map(), makes: map(),
                   doers: map(), words: Words.none(), left: true);
 }
 
 // What only says what to put in the space let go, once all of the program is there: the space says it from then on (Run.more_facts).
 def Compiled.let_go(inout c: Compiled) {
+  c.nodes.let_go();
   c.trees = [];
+  c.lying = [];
+  c.doings = [];
   c.named = map();
   c.cycles = [];
   c.stems = map();
@@ -484,7 +487,7 @@ def Compiled.more(inout c: Compiled, p: Program) -> Bool {
 
 // The kind of link that says what a short form stands for ("Climate Action Fund be CAF"; reader.conforma, Read.stands), by its number (-1: none).
 def Program.short_kind(p: Program) -> Int {
-  return match (get(p.kind_ids, Kind("MX", W_BE))) { Some(k) => k, None => -1, };
+  return match (get(p.kind_ids, Kind("MX", the("be")))) { Some(k) => k, None => -1, };
 }
 
 // What a name stands for as a short form, and the short forms that stand for it, as facts of that kind that name it say.
@@ -587,7 +590,7 @@ def verb_of(k: Kind, doing: Doing, marks: Map<String, Marks>) -> Verb {
 def verb_said(words: String, marks: Map<String, Marks>) -> String {
   let all = split(words, " ");
   let w = match (len(all) > 1 && is_modal(all[0])) { true => slice(all, 1, len(all)), false => all, };
-  return match (len(w) > 1 && w[0] == W_BE && marked(marks, w[1], true) != "") { true => w[1], false => w[0], };
+  return match (len(w) > 1 && w[0] == the("be") && marked(marks, w[1], true) != "") { true => w[1], false => w[0], };
 }
 
 // The facts that name any of `ids`, by their numbers, in the program's order.

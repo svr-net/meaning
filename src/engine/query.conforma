@@ -6,10 +6,12 @@
 
 import "std:hash";
 import "std:list";
+import "std:set";
 import "std:text";
 import "program.conforma";
 import "file.conforma";
 import "english.conforma";
+import "language.conforma";
 import "expand.conforma";
 import "compiled.conforma";
 import "world.conforma";
@@ -82,10 +84,10 @@ def Run.shortening(r: Run, p: Program, n: Int) -> List<Gate> with actor_io {
     None => {}
   }
   var facts: List<Int> = [];
-  for e in r.entries_of(n) {
+  for e in r.entries_of(r.all_of([n])) {
     for label in plain_labels(by) {
       for way in match all (e) -[label]- () in Meaning {
-        facts.append(p.number(r.fact(as_said(way))));
+        facts.append(p.number(r.fact(p, as_said(way))));
       }
     }
   }
@@ -210,24 +212,24 @@ def info_text(l: Loaded, file_bytes: Int, trusted: List<Bytes>) -> String {
     let standing = match (contains(trusted, l.signer)) { true => "trusted", false => "not trusted", };
     out += "signer     " + hex(l.signer) + " (" + standing + ")\n";
   }
-  for g in grammars_of(p) {
+  for w in read_by(p) {
     var n = 0;
     for s in p.sources {
-      if (s.grammar == g) {
+      if (s.words == w) {
         n += 1;
       }
     }
-    out += "grammar    " + hex(g) + " (read " + str(n) + match (n == 1) { true => " source)", false => " sources)", } + "\n";
+    out += "read by    " + hex(w) + " (" + str(n) + match (n == 1) { true => " source)", false => " sources)", } + "\n";
   }
   return out;
 }
 
-// Sources: each one's number, from `first` on, the SHA-1 of its text, its bytes and the SHA-256 of the grammar that read it ("-" for none).
+// Sources: each one's number, from `first` on, the SHA-1 of its text, its bytes and the SHA-256 of the words that read it ("-" for none).
 def sources_text(sources: List<Source>, first: Int) -> String {
   var out = "";
   for i in 0 .. len(sources) {
     let s = sources[i];
-    out += str(first + i) + "\t" + hex(s.sha1) + "\t" + str(s.bytes) + "\t" + match (len(s.grammar) > 0) { true => hex(s.grammar), false => "-", } +
+    out += str(first + i) + "\t" + hex(s.sha1) + "\t" + str(s.bytes) + "\t" + match (len(s.words) > 0) { true => hex(s.words), false => "-", } +
            "\n";
   }
   return out;
@@ -353,40 +355,56 @@ struct Said {
   fact: Gate,
   where: Where,
   edge: List<String>,
-  doing: String,
+  w: Wording,    // what the edge's label stands for
   number: Int,   // the fact's in the program
 }
 
 def said_less(a: Said, b: Said) -> Bool {
-  if (a.where.source != b.where.source) {
-    return a.where.source < b.where.source;
+  return earlier(a.where, a.number, b.where, b.number);
+}
+
+// Whether a fact, by where it is said first and its number, comes before another in the text.
+def earlier(a: Where, i: Int, b: Where, j: Int) -> Bool {
+  if (a.source != b.source) {
+    return a.source < b.source;
   }
-  return a.where.at < b.where.at || (a.where.at == b.where.at && a.number < b.number);
+  return a.at < b.at || (a.at == b.at && i < j);
 }
 
 // The facts that name `n`, as its edges in the space say them.
 def Run.naming(r: Run, p: Program, n: Int) -> List<Said> with actor_io {
-  return r.said(p, r.edges_naming(n));
+  return r.said(p, r.edges_of(r.all_of([n])));
 }
 
-// The facts that name `n`, in the same order: as its edges say them or, while the facts are still being put in, as the program does.
-def Run.facts_naming(r: Run, p: Program, n: Int) -> List<Gate> with actor_io {
-  var all: List<Said> = [];
+// The facts that name a name, given with its uses, in the same order: as its edges say them or, while the facts are still being put in, as
+// the program does.
+def Run.facts_naming(r: Run, p: Program, its: List<Int>) -> List<Gate> with actor_io {
   match (r.picks) {
     Some(k) => {
-      for i in k.naming([n]) {
-        let g = p.fact(i);
-        if (g.o != Ent(g.s)) {
-          all.append(Said(g, p.facts[g], [], "", i));
-        }
-      }
-      sort_by(inout all, said_less);
+      return p.facts_at(keep(k.naming([its[0]]), fn(i: Int) => p.fact(i).o != Ent(p.fact(i).s)));
     }
     None => {
-      all = r.naming(p, n);
+      return p.facts_at(keys(r.numbers(p, r.edges_of(its))));
     }
   }
-  return collect(all, fn(s: Said) => s.fact);
+}
+
+// Facts, by their numbers, in text order.
+def Program.facts_at(p: Program, numbers: List<Int>) -> List<Gate> {
+  var out = numbers;
+  sort_by(inout out, fn(i: Int, j: Int) => earlier(p.facts[p.fact(i)], i, p.facts[p.fact(j)], j));
+  return collect(out, fn(i: Int) => p.fact(i));
+}
+
+// The numbers of the facts that edges say, each once.
+def Run.numbers(r: Run, p: Program, edges: List<List<String>>) -> Map<Int, Bool> {
+  var out: Map<Int, Bool> = map();
+  for e in edges {
+    if (says_fact(e)) {
+      out[p.number(r.fact(p, e))] = true;
+    }
+  }
+  return out;
 }
 
 // A link of the space as its text says it, from who does it to whom: `match` gives one gone along backwards the other way round.
@@ -394,61 +412,60 @@ def as_said(way: List<String>) -> List<String> {
   return match (way[3] == "->") { true => way, false => [way[2], way[1], way[0], "->"], };
 }
 
-// The edges of a name, as every text uses it.
-def Run.edges_naming(r: Run, name: Int) -> List<List<String>> with actor_io {
-  var out: List<List<String>> = [];
-  for n in r.nodes.all_of([name]) {
-    if (r.entry(n) != "") {
-      out = concat(out, collect(match all (r.entry(n)) -[]- () in Meaning, as_said));
-    }
-  }
-  return out;
+// The edges of some names, or uses of names.
+def Run.edges_of(r: Run, nodes: List<Int>) -> List<List<String>> with actor_io {
+  let entries = r.entries_of(nodes);
+  return match (len(entries)) { 0 => [], _ => collect(match all (entries) -[]- () in Meaning, as_said), };
 }
 
-// The facts of its edges alone, in the program's order.
-def Run.facts_of(r: Run, p: Program, n: Int) -> List<List<String>> with actor_io {
-  var by: Map<Int, List<String>> = map();
-  for e in r.edges_naming(n) {
-    if (has(r.wordings, e[1])) {
-      by[p.number(r.fact(e))] = e;
-    }
-  }
-  var numbers = keys(by);
-  sort(inout numbers);
-  return collect(numbers, fn(i: Int) => by[i]);
+// The facts of its edges alone, in the program's order, each by the last of those that say it.
+def Run.facts_of(r: Run, p: Program, n: Int) -> List<Said> with actor_io {
+  var out = r.each_said(p, reversed(r.edges_of(r.all_of([n]))));
+  sort_by(inout out, fn(a: Said, b: Said) => a.number < b.number);
+  return out;
 }
 
 // The facts that edges of the space say, each once, in text order.
 def Run.said(r: Run, p: Program, edges: List<List<String>>) -> List<Said> with actor_io {
+  var out = r.each_said(p, edges);
+  sort_by(inout out, said_less);
+  return out;
+}
+
+def Run.each_said(r: Run, p: Program, edges: List<List<String>>) -> List<Said> with actor_io {
   var out: List<Said> = [];
   var seen: Map<Int, Bool> = map();
+  var read: Map<String, Wording> = map();   // each label of them is read once
   for e in edges {
-    if (!has(r.wordings, e[1])) {
-      continue;   // it says how a word is made (Run.put_made), and no fact
+    if (!says_fact(e)) {
+      continue;
     }
-    let g = r.fact(e);
+    if (!has(read, e[1])) {
+      read[e[1]] = p.wording(e[1]);
+    }
+    let w = read[e[1]];
+    let g = r.fact_by(e, w);
     let n = p.number(g);
     if (!has(seen, n)) {
       seen[n] = true;
-      out.append(Said(g, p.facts[g], e, r.doings[doing_entry(r.wordings[e[1]].doing)], n));
+      out.append(Said(g, p.facts[g], e, w, n));
     }
   }
-  sort_by(inout out, said_less);
   return out;
 }
 
 // What a fact says is done, by whom and to whom or what, whether by only some of them, and whether it is denied: two facts that say
 // one doing give the same, but for one a noun says ("producer of oil"), which stays apart from what the verb says.
-def Run.done(r: Run, s: Said) -> String {
+def Said.done(s: Said) -> String {
   let g = s.fact;
-  let w = r.wordings[s.edge[1]];
+  let w = s.w;
   let who = "n" + str(g.s);
   let whom = value_entry(g.o);
   let both = match (g.o) {
     Ent(o) => match (w.doing.turned) { true => whom + "\t" + who, false => who + "\t" + whom, },
     _ => who + "\t" + whom,
   };
-  return s.doing + "\t" + w.noun + "\t" + both + match (w.doing.by_few) { true => "\tsome", false => "", } +
+  return w.doing.words + "\t" + w.noun + "\t" + both + match (w.doing.by_few) { true => "\tsome", false => "", } +
          match (g.neg) { true => "\tnot", false => "", } + match (g.neg && w.doing.to_few) { true => "\tto some", false => "", };
 }
 
@@ -466,7 +483,7 @@ def Run.told(r: Run, p: Program, facts: List<Said>, limit: Int) -> String {
   var all: List<Told> = [];
   var line_of: Map<String, Int> = map();
   for f in facts {
-    let done = r.done(f);
+    let done = f.done();
     let words = p.gate_str(f.fact);
     var wheres: List<String> = [];
     for w in p.places(f.fact) {
@@ -534,7 +551,7 @@ def Run.ask(inout run: Run, p: Program, c: Compiled, name: String, limit: Int) -
     var said: List<List<Int>> = [];
     var follows = "";
     var across = "";
-    let uses = c.nodes.all_of([id]);
+    let uses = run.all_of([id]);
     for t in 1 .. sc.count() + 1 {
       var none: Map<Int, Bool> = map();    // what does not follow anew
       let near = run.said_up(p, c, t, id);
@@ -544,7 +561,7 @@ def Run.ask(inout run: Run, p: Program, c: Compiled, name: String, limit: Int) -
       }
       let ways = run.ways(c, t, uses, true, NEVER);
       follows += p.lines_up(c.nodes, ways, sc.says[t], keep(ways.names, fn(k: Int) => !has(none, k)), limit);
-      if (len(c.nodes.uses) > 0) {
+      if (c.nodes.apart) {
         let new = fn(k: Int) => !has(ways.last, k) && !has(none, k);
         let once = run.ways(c, t, uses, true, ONCE);
         let by_one = keep(once.names, new);
@@ -602,7 +619,7 @@ def Run.ask(inout run: Run, p: Program, c: Compiled, name: String, limit: Int) -
 // "natural disaster" is a "disaster". What is said of those in turn is not here: that follows (Run.ways).
 def Run.said_up(r: Run, p: Program, c: Compiled, tree: Int, name: Int) -> List<Int> with actor_io {
   var out: Map<Int, Bool> = map();
-  var todo = collect(r.next(c, tree, c.nodes.all_of([name]), true), fn(s: Next) => s.to);
+  var todo = collect(r.next(c, tree, r.all_of([name]), true), fn(s: Next) => s.to);
   var seen: Map<Int, Bool> = map();
   var at = 0;
   while (at < len(todo)) {
@@ -630,7 +647,7 @@ def Run.said_down(r: Run, p: Program, c: Compiled, tree: Int, name: Int, limit: 
   while (at < len(named) && len(out) < limit) {
     let of = named[at];
     at += 1;
-    for k in c.nodes.names_of(collect(r.next(c, tree, c.nodes.all_of([of]), false), fn(s: Next) => s.to)) {
+    for k in c.nodes.names_of(collect(r.next(c, tree, r.all_of([of]), false), fn(s: Next) => s.to)) {
       if (k == name || k == of || has(out, k) || len(out) == limit) {
         continue;
       }
@@ -647,7 +664,7 @@ const CROSSED_AT_ONCE = 256;      // names whose holders are looked up in one wa
 
 // The names that cross one: each holds some of what it holds, as a text uses them, and neither holds the other (some mammals are pets).
 def Run.crosses(r: Run, c: Compiled, tree: Int, name: Int, limit: Int) -> List<Int> with actor_io {
-  let mine = c.nodes.all_of([name]);
+  let mine = r.all_of([name]);
   let below = r.ways(c, tree, mine, false, NEVER);
   var seen: Map<Int, Bool> = map();
   for k in concat(r.ways(c, tree, mine, true, NEVER).names, below.names) {
@@ -774,21 +791,18 @@ def Run.asked_end(run: Run, p: Program, s: String) -> Result<Asked, String> with
   if (len(ids) > 0) {
     return Ok(Asked(false, ids, 0.0, 0.0));
   }
-  let ends = split(t, "..");
-  if (len(ends) <= 2) {
-    match (parse_float(trim(ends[0]))) {
-      Some(a) => {
-        match (parse_float(trim(ends[len(ends) - 1]))) {
-          Some(b) => {
-            return Ok(Asked(false, [], min(a, b), max(a, b)));
-          }
-          None => {}
-        }
-      }
-      None => {}
-    }
+  return match (stretch(t)) { Some(its) => Ok(its), None => Err("no name " + t + " in the program"), };
+}
+
+// A number, a year, or a stretch of them.
+def stretch(s: String) -> Option<Asked> {
+  let ends = split(s, "..");
+  if (len(ends) > 2) {
+    return None;
   }
-  return Err("no name " + t + " in the program");
+  let a = parse_float(trim(ends[0]));
+  let b = parse_float(trim(ends[len(ends) - 1]));
+  return match (a) { Some(x) => match (b) { Some(y) => Some(Asked(false, [], min(x, y), max(x, y))), None => None, }, None => None, };
 }
 
 def Asked.is_stretch(e: Asked) -> Bool {
@@ -819,12 +833,7 @@ def Run.end_entries(r: Run, e: Asked) -> List<String> with actor_io {
   if (e.any) {
     return [""];
   }
-  var out: List<String> = [];
-  for n in r.nodes.all_of(e.names) {
-    if (r.entry(n) != "") {
-      out.append(r.entry(n));
-    }
-  }
+  var out = r.entries_of(r.all_of(e.names));
   if (e.is_stretch()) {
     let lows = [figure_at(e.from), date_at(int(floor(e.from)), 0, 0)];
     let highs = [figure_at(e.to), date_at(int(floor(e.to)) + 1, 0, 0)];
@@ -858,13 +867,13 @@ def AskedKind.entries(k: AskedKind) -> List<String> {
 
 def asked_kind(words: String) -> AskedKind {
   let w = split(lower(trim(words)), " ");
-  let is_be = contains(asked_verbs(w[0]), W_BE);
+  let is_be = contains(asked_verbs(w[0]), the("be"));
   var forms: List<List<String>> = [];
-  if (is_be || len(w) == 1 || w[len(w) - 1] != W_BY) {
+  if (is_be || len(w) == 1 || w[len(w) - 1] != the("by")) {
     forms.append(w);
   }
   if (!is_be && len(w) > 1) {
-    forms.append(concat([W_BE], w));
+    forms.append(concat([the("be")], w));
   }
   var out = AskedKind([], [], false);
   for form in forms {
@@ -892,7 +901,7 @@ def Run.find(inout run: Run, p: Program, c: Compiled, subject: String, kind: Str
   let any_doing = trim(kind) == "?" || trim(kind) == "";
   let asked = asked_kind(match (any_doing) { true => "?", false => kind, });
   // "is toxic": an adjective is no name, but a stem; one that is a name too is asked for both ways
-  let quality = match (contains(asked.words, verb_mark(W_BE, false)) && len(split(trim(object), " ")) == 1) {
+  let quality = match (contains(asked.words, verb_mark(the("be"), false)) && len(split(trim(object), " ")) == 1) {
     true => "a " + lower(trim(object)),
     false => "",
   };
@@ -923,7 +932,7 @@ const NOTHING_SAYS = "nothing says so\n";
 def Run.found(inout run: Run, p: Program, c: Compiled, asked: AskedKind, any_doing: Bool, a: Asked, b: Asked, limit: Int) -> String with actor_io {
   run.need_between(p, c, asked, any_doing, a, b);
   // what lies in each end, where some of it does by what another text says
-  let far = len(c.nodes.uses) > 0;
+  let far = c.nodes.apart;
   let in_a = match (far) { true => run.lying_in(c, a), false => map(), };
   let in_b = match (far) { true => run.lying_in(c, b), false => map(), };
   let froms = run.end_entries(a);
@@ -931,8 +940,12 @@ def Run.found(inout run: Run, p: Program, c: Compiled, asked: AskedKind, any_doi
   var plain: List<List<String>> = [];   // the facts whose own words are asked for, and those a noun says otherwise
   var nouns: List<List<String>> = [];
   for e in run.edges_between(froms, run.asked_tags(asked, any_doing), tos) {
-    let w = run.wordings[e[1]];
-    if (w.noun == "" || (any_doing && !w.doing.turned)) {
+    if (!by_noun(e[1])) {
+      plain.append(e);
+      continue;
+    }
+    let w = p.marked(e[1]);
+    if (any_doing && !w.doing.turned) {
       plain.append(e);
     } else if (!w.neg) {
       nouns.append(e);
@@ -940,8 +953,7 @@ def Run.found(inout run: Run, p: Program, c: Compiled, asked: AskedKind, any_doi
   }
   if (any_doing) {
     for e in run.edges_between(tos, [""], froms) {
-      let w = run.wordings[e[1]];
-      if (w.noun != "" && w.doing.turned) {
+      if (by_noun(e[1]) && p.marked(e[1]).doing.turned) {
         plain.append(e);
       }
     }
@@ -951,18 +963,19 @@ def Run.found(inout run: Run, p: Program, c: Compiled, asked: AskedKind, any_doi
     if (len(a.names) + len(b.names) > 0) {
       for turned in [false, true] {
         for e in run.edges_between(match (turned) { true => tos, false => froms, }, [""], match (turned) { true => froms, false => tos, }) {
-          let w = run.wordings[e[1]];
-          if (w.noun != "" && w.doing.turned == turned && asked.asks(c.doings[w.rel])) {
-            plain.append(e);
+          if (by_noun(e[1])) {
+            let w = p.marked(e[1]);
+            if (w.doing.turned == turned && asked.asks(p.kinds[w.rel].says())) {
+              plain.append(e);
+            }
           }
         }
       }
     } else if (a.any && b.any) {
       for key in concat(asked.stems, asked.entries()) {
-        for label in match (get(run.by_noun, key)) { Some(ls) => ls, None => [], } {
-          for e in match all () -[label]-> () in Meaning {
-            plain.append(e);
-          }
+        let its = tagged(OWN + key);
+        for e in match all () -[its]-> () in Meaning {
+          plain.append(e);
         }
       }
     }
@@ -972,7 +985,7 @@ def Run.found(inout run: Run, p: Program, c: Compiled, asked: AskedKind, any_doi
   var below: List<Said> = [];
   var denied: List<Said> = [];
   for f in run.said(p, plain) {
-    let e = run.ends_said(f);
+    let e = f.ends();
     if (f.fact.neg) {
       denied.append(f);
     } else if (run.is_end(a, e[0]) && run.is_end(b, e[1])) {
@@ -988,7 +1001,7 @@ def Run.found(inout run: Run, p: Program, c: Compiled, asked: AskedKind, any_doi
   if (len(below) > 0) {
     out += "  follows\n" + run.told_below(p, c, below, a, b, limit);
   }
-  if (len(c.nodes.uses) > 0) {
+  if (c.nodes.apart) {
     let across = run.found_across(p, c, asked, any_doing, a, b, [in_a, in_b], concat(plain, nouns));
     if (len(across) > 0) {
       out += ACROSS + run.told_below(p, c, across, a, b, limit);
@@ -1007,38 +1020,58 @@ def Run.found(inout run: Run, p: Program, c: Compiled, asked: AskedKind, any_doi
 // causes food poisoning" in one text, "E. coli is a bacterium" in another.
 def Run.found_across(r: Run, p: Program, c: Compiled, asked: AskedKind, any_doing: Bool, a: Asked, b: Asked, lying: List<Map<Int, Bool>>,
                      found: List<List<String>>) -> List<Said> with actor_io {
-  var had: Map<Int, Bool> = map();
-  for e in found {
-    had[p.number(r.fact(e))] = true;
-  }
-  var out: List<List<String>> = [];
-  for turn in [false, true] {
-    let e = match (turn) { true => b, false => a, };
-    let other = match (turn) { true => a, false => b, };
-    let i = match (turn) { true => 1, false => 0, };
-    for name in c.nodes.names_of(keys(lying[i])) {
-      for edge in r.facts_of(p, name) {
-        let w = r.wordings[edge[1]];
-        if (w.neg || has(had, p.number(r.fact(edge))) || !(any_doing || asked.asks(w.doing) || (w.noun != "" && asked.asks(c.doings[w.rel])))) {
-          continue;
+  var had = r.numbers(p, found);
+  var out: List<Said> = [];
+  var read: Map<String, Option<Wording>> = map();   // the labels met, with what those say that say what is asked for
+  for i in 0 .. 2 {
+    let e = match (i) { 1 => b, _ => a, };
+    let other = match (i) { 1 => a, _ => b, };
+    let names = c.nodes.names_of(keys(lying[i]));
+    var at = 0;
+    while (at < len(names)) {
+      let end = min(len(names), at + ACROSS_AT_ONCE);
+      for edge in r.edges_of(r.all_of(slice(names, at, end))) {
+        let label = edge[1];
+        if (!has(read, label)) {
+          read[label] = match (says_fact(edge)) { true => asked.said_by(p, p.wording(label), any_doing), false => None, };
         }
-        let ends = match (any_doing || !asked.asks(w.doing)) { true => r.ends_of(edge), false => [edge[0], edge[2]], };
-        if (e.has_in(lying[i], ends[i], true) && other.has_in(lying[1 - i], ends[1 - i], false)) {
-          had[p.number(r.fact(edge))] = true;
-          out.append(edge);
+        match (read[label]) {
+          Some(w) => {
+            let turned = w.noun != "" && w.doing.turned && (any_doing || !asked.asks(w.doing));
+            let mine = match (turned) { true => edge[2 - 2 * i], false => edge[2 * i], };
+            let its = match (turned) { true => edge[2 * i], false => edge[2 - 2 * i], };
+            if (e.has_in(lying[i], mine, true) && other.has_in(lying[1 - i], its, false)) {
+              let g = r.fact_by(edge, w);
+              let n = p.number(g);
+              if (!has(had, n)) {
+                had[n] = true;
+                out.append(Said(g, p.facts[g], edge, w, n));
+              }
+            }
+          }
+          None => {}
         }
       }
+      at = end;
     }
   }
-  return r.said(p, out);
+  sort_by(inout out, said_less);
+  return out;
 }
+
+// A wording if it says what is asked for and does not deny it.
+def AskedKind.said_by(k: AskedKind, p: Program, w: Wording, any_doing: Bool) -> Option<Wording> {
+  return match (!w.neg && (any_doing || k.asks(w.doing) || (w.noun != "" && k.asks(p.kinds[w.rel].says())))) { true => Some(w), false => None, };
+}
+
+const ACROSS_AT_ONCE = 1024;   // names whose facts are asked of the space in one question
 
 // The names an end asks for and all that lies in them, as the texts use them (Nodes): whether it does by what one text says, or would if one
 // name on its way there were one thing in two texts.
 def Run.lying_in(r: Run, c: Compiled, e: Asked) -> Map<Int, Bool> with actor_io {
   var out: Map<Int, Bool> = map();
   for t in 1 .. c.schema.count() + 1 {
-    let its = r.ways(c, t, c.nodes.all_of(e.names), false, ONCE).nodes;
+    let its = r.ways(c, t, r.all_of(e.names), false, ONCE).nodes;
     for n in keys(its) {
       out[n] = its[n] || (has(out, n) && out[n]);
     }
@@ -1052,22 +1085,21 @@ def Asked.has_in(e: Asked, lying: Map<Int, Bool>, entry: String, turned: Bool) -
   return e.any || match (end) { Ent(n) => has(lying, n) && (turned || lying[n]), _ => e.holds(end), };
 }
 
-// The tags of the edges that say what is asked for: a stem's sphere, which holds all that is said by it, or a doing's, or its only
-// wording when it has one; "" for any.
-def Run.asked_tags(r: Run, asked: AskedKind, any_doing: Bool) -> List<String> {
+// The entries that say what is asked for, which the labels of the edges lie in: a stem's sphere, which holds all that is said by it, or a
+// doing's, or its only wording when it has one; "" for any.
+def Run.asked_tags(r: Run, asked: AskedKind, any_doing: Bool) -> List<String> with actor_io {
   if (any_doing) {
     return [""];
   }
   var out: List<String> = [];
   for s in asked.stems {
-    if (has(r.stems, s)) {
+    if (grade(Meaning, s) > 0) {
       out.append(s);
     }
   }
-  for d in asked.entries() {
-    if (has(r.doings, d) && !contains(out, r.doings[d])) {
-      out.append(r.doings[d]);
-    }
+  for words in set_of(asked.words).values() {
+    let d = "d " + words;
+    out = concat(out, match (grade(Meaning, d) > 0) { true => [d], false => tagged(DOES + words), });
   }
   return out;
 }
@@ -1094,7 +1126,7 @@ def Run.need_between(inout r: Run, p: Program, c: Compiled, asked: AskedKind, an
         let g = p.fact(i);
         let o = match (g.o) { Ent(n) => n, _ => -1, };
         // an end may be the fact's subject or its object, as its wording turns it: the space, which has it the right way round, says
-        return o != g.s && (len(a.names) == 0 || has(ends_a, g.s) || has(ends_a, o)) && (len(b.names) == 0 || has(ends_b, g.s) || has(ends_b, o)) &&
+        return (len(a.names) == 0 || has(ends_a, g.s) || has(ends_a, o)) && (len(b.names) == 0 || has(ends_b, g.s) || has(ends_b, o)) &&
                (!a.is_stretch() || a.holds(g.o)) && (!b.is_stretch() || b.holds(g.o));
       }));
     }
@@ -1102,15 +1134,17 @@ def Run.need_between(inout r: Run, p: Program, c: Compiled, asked: AskedKind, an
   }
 }
 
-// The entries of a name, one for each use of it that has its own.
-def Run.entries_of(r: Run, name: Int) -> List<String> {
-  var out: List<String> = [];
-  for n in r.nodes.all_of([name]) {
-    if (r.entry(n) != "") {
-      out.append(r.entry(n));
-    }
-  }
+// The entries of what is said: the wordings, in the order the texts first say them, or the stems.
+def said_entries(wordings: Bool) -> List<String> with actor_io {
+  let begin = match (wordings) { true => ["w"], false => ["v ", "a "], };
+  var out = keep(collect(under(Meaning, LINKS), fn(h: Hit<Meaning>) => h.name), fn(x: String) => any(begin, fn(b: String) => starts_with(x, b)));
+  sort_by(inout out, fn(a: String, b: String) => kind_at(a) < kind_at(b) || (kind_at(a) == kind_at(b) && a < b));
   return out;
+}
+
+// The entries of names and uses of names, of each that has one.
+def Run.entries_of(r: Run, nodes: List<Int>) -> List<String> {
+  return keep(collect(nodes, fn(n: Int) => r.entry(n)), fn(e: String) => e != "");
 }
 
 // The facts' edges between what lies in any of some entries and what lies in any of others, by any of some tags, each once: not
@@ -1126,7 +1160,7 @@ def Run.edges_between(r: Run, froms: List<String>, tags: List<String>, tos: List
       }
       for tag in tags {
         for e in match all (in from) -[in tag]-> (in to) in Meaning {
-          if (has(r.wordings, e[1])) {
+          if (says_fact(e)) {
             out[e] = true;
           }
         }
@@ -1143,13 +1177,9 @@ def Run.text_at(r: Run, entry: String) -> Int {
 
 // The ends of a fact as its own words have them: "production by farmers" goes from the production to the farmers, though its edge,
 // which has the noun for what the farmers do, goes the other way.
-def Run.ends_said(r: Run, f: Said) -> List<String> {
-  return r.ends_of(f.edge);
-}
-
-def Run.ends_of(r: Run, e: List<String>) -> List<String> {
-  let w = r.wordings[e[1]];
-  return match (w.noun != "" && w.doing.turned) { true => [e[2], e[0]], false => [e[0], e[2]], };
+def Said.ends(f: Said) -> List<String> {
+  let e = f.edge;
+  return match (f.w.noun != "" && f.w.doing.turned) { true => [e[2], e[0]], false => [e[0], e[2]], };
 }
 
 // Whether an entry is an end asked for itself, not only something that lies in it.
@@ -1174,7 +1204,7 @@ def Run.told_by_noun(r: Run, p: Program, c: Compiled, facts: List<Said>, a: Aske
   for f in slice(all, 0, min(limit, len(all))) {
     let line = r.told(p, [f], 1);
     let e = f.edge;
-    let w = r.wordings[e[1]];
+    let w = f.w;
     out += slice(line, 0, len(line) - 1) + "\t" + w.noun + " = " + r.stem_said(p, w.doing.stem) + " + " + w.suffix +
            r.way_in(p, c, e[0], a) + r.way_in(p, c, e[2], b) + "\n";
   }
@@ -1212,7 +1242,7 @@ def Run.told_below(r: Run, p: Program, c: Compiled, facts: List<Said>, a: Asked,
   var out = "";
   for f in slice(facts, 0, min(limit, len(facts))) {
     let line = r.told(p, [f], 1);
-    let e = r.ends_said(f);
+    let e = f.ends();
     out += slice(line, 0, len(line) - 1) + r.way_in(p, c, e[0], a) + r.way_in(p, c, e[1], b) + "\n";
   }
   if (len(facts) > limit) {
@@ -1250,19 +1280,20 @@ def Run.path(inout run: Run, p: Program, c: Compiled, a: String, b: String) -> R
     }
   }
   run.need_facts(p, c, fn(its: Picks) => its.between(p, from, to));
-  let ends = fn(ids: List<Int>) => keep(collect(ids, fn(n: Int) => run.entry(n)), fn(e: String) => e != "");
-  let made = [MADE_BY, NAMED];
+  let ends_a = run.entries_of(from);
+  let ends_b = run.entries_of(to);
+  let made = [MADE_BY, NAMED, AS_USED];
   let values = [FIGURES, DATES];
   var ways: List<List<List<String>>> = [];
-  if (len(ends(from)) > 0 && len(ends(to)) > 0) {
-    ways = match (ends(from)) (-[!in made]- (!in values)){1,} (ends(to)) in Meaning limit 1;
+  if (len(ends_a) > 0 && len(ends_b) > 0) {
+    ways = match (ends_a) (-[!in made]- (!in values)){1,} (ends_b) in Meaning limit 1;
   }
   if (len(ways) == 0) {
     return Err("no path between " + a + " and " + b);
   }
   var out = "";
   for e in ways[0] {
-    let g = run.fact(along(e));
+    let g = run.fact(p, along(e));
     out += p.gate_str(g) + "\t" + p.where_str(p.facts[g]) + "\n";
   }
   return Ok(out);
@@ -1283,10 +1314,11 @@ struct Reached {
   names: List<Int>,
 }
 
-// What the texts say of a name that they may say of another as well: what it lies in, and each of its facts with a name.
-def Run.said_of(r: Run, p: Program, name: Int) -> List<String> with actor_io {
+// What the texts say of a name, given with its uses, that they may say of another as well: what it lies in, and each of its facts with a name.
+def Run.said_of(r: Run, p: Program, its: List<Int>) -> List<String> with actor_io {
+  let name = its[0];
   var out: Map<String, Bool> = map();
-  for e in r.entries_of(name) {
+  for e in r.entries_of(its) {
     for k in meets(Meaning, e, "inside") {
       let holder = r.name_at(k);
       if (holder >= 0) {
@@ -1294,7 +1326,7 @@ def Run.said_of(r: Run, p: Program, name: Int) -> List<String> with actor_io {
       }
     }
   }
-  for f in r.facts_naming(p, name) {
+  for f in r.facts_naming(p, its) {
     let says = said_str(p.kinds[f.rel].words, f.neg, f.hedged);
     match (f.o) {
       Ent(o) => {
@@ -1346,9 +1378,10 @@ def Run.like(inout run: Run, p: Program, c: Compiled, name: String, limit: Int) 
   }
   var out = "";
   for id in ids {
-    let own = run.said_of(p, id);
+    let its = run.all_of([id]);
+    let own = run.said_of(p, its);
     var at: Map<Int, Float> = map();       // the names near it, and how near
-    for e in run.entries_of(id) {
+    for e in run.entries_of(its) {
       for grade in POINTS_AND_SPHERES {
         for h in run.names_near(grade, e, 4 * limit) {
           let n = run.name_at(h.name);
@@ -1359,8 +1392,9 @@ def Run.like(inout run: Run, p: Program, c: Compiled, name: String, limit: Int) 
       }
     }
     var near: List<Near> = [];
+    let uses = run.uses_by(keys(at));
     for n in keys(at) {
-      let both = once_each(keep(run.said_of(p, n), fn(s: String) => contains(own, s)));
+      let both = once_each(keep(run.said_of(p, followed([n], uses)), fn(s: String) => contains(own, s)));
       if (len(both) > 0) {
         near.append(Near(n, at[n], both));
       }
@@ -1391,7 +1425,7 @@ def Run.reached(inout run: Run, p: Program, c: Compiled, name: String, hops: Int
   var front: List<Int> = ids;
   for i in ids {
     for t in 1 .. c.schema.count() + 1 {
-      for n in run.ways(c, t, c.nodes.all_of([i]), false, NEVER).names {
+      for n in run.ways(c, t, run.all_of([i]), false, NEVER).names {
         if (!has(seen, n) && count < limit) {
           seen[n] = true;
           front.append(n);
@@ -1412,18 +1446,18 @@ def Run.reached(inout run: Run, p: Program, c: Compiled, name: String, hops: Int
     // the facts that name one of them, and those one of them does something in
     run.need_facts(p, c, fn(k: Picks) => keep(k.naming(front), fn(i: Int) -> Bool {
       let g = p.fact(i);
-      return !g.neg && match (g.o) { Ent(o) => o != g.s && (has(last, o) || c.doings[g.rel].acts), _ => false, };
+      return !g.neg && match (g.o) { Ent(o) => o != g.s && (has(last, o) || p.kinds[g.rel].says().acts), _ => false, };
     }));
     var next: List<Int> = [];
     for n in front {
       if (count >= limit) {
         break;
       }
-      let edges = run.facts_of(p, n);
+      let facts = run.facts_of(p, n);
       for outward in [false, true] {   // the facts that name it, then those it does something in
-        for e in edges {
-          let g = run.fact(e);
-          if (g.neg || outward != (g.s == n) || (outward && !run.wordings[e[1]].doing.acts)) {
+        for f in facts {
+          let g = f.fact;
+          if (g.neg || outward != (g.s == n) || (outward && !f.w.doing.acts)) {
             continue;
           }
           let other = other_end(g, n);
@@ -1479,7 +1513,7 @@ def Run.findings(inout run: Run, p: Program, c: Compiled) -> Found with actor_io
     }
     if (g.neg) {
       denied.append(g);
-      let l = sc.lies(p, positive(g));
+      let l = p.lies(positive(g), p.kinds[g.rel].lies());
       if (l.tree > 0) {
         seeds.append(l.what);
       }
@@ -1513,11 +1547,8 @@ def Run.findings(inout run: Run, p: Program, c: Compiled) -> Found with actor_io
   var follows: List<Said> = [];   // the denials nothing states the contrary of
   var denials: List<List<String>> = [];
   if (len(denied) > 0) {
-    for label in keep(keys(run.wordings), fn(l: String) => run.wordings[l].neg && !run.wordings[l].hedged) {
-      for e in match all () -[label]-> () in Meaning {
-        denials.append(e);
-      }
-    }
+    let denied = tagged(DENIED);
+    denials = match all () -[denied]-> () in Meaning;
   }
   let said = run.said(p, denials);
   var between: Map<Int, List<List<String>>> = map();   // the edges that state something, by the two ends of a denial
@@ -1528,11 +1559,12 @@ def Run.findings(inout run: Run, p: Program, c: Compiled) -> Found with actor_io
     between[from * base + run.name_at(f.edge[2])] = [];
   }
   for from in keys(from_these) {
-    for entry in run.entries_of(from) {
+    for entry in run.entries_of(run.all_of([from])) {
       for other in match all (entry) -[]-> () in Meaning {
-        if (has(run.wordings, other[1]) && !run.wordings[other[1]].neg && !run.wordings[other[1]].hedged) {
-          let ends = from * base + run.name_at(other[2]);
-          if (has(between, ends)) {
+        let ends = from * base + run.name_at(other[2]);
+        if (says_fact(other) && has(between, ends)) {
+          let w = p.wording(other[1]);
+          if (!w.neg && !w.hedged) {
             between[ends].append(other);
           }
         }
@@ -1541,10 +1573,10 @@ def Run.findings(inout run: Run, p: Program, c: Compiled) -> Found with actor_io
   }
   for f in said {
     let e = f.edge;
-    let own = run.wordings[e[1]];
+    let own = f.w;
     var against: List<List<String>> = [];
     for other in between[run.name_at(e[0]) * base + run.name_at(e[2])] {
-      let w = run.wordings[other[1]];
+      let w = p.wording(other[1]);
       if (w.noun == own.noun && doing_entry(w.doing) == doing_entry(own.doing) && own.doing.denies(w.doing)) {
         against.append(other);
       }
@@ -1562,10 +1594,10 @@ def Run.findings(inout run: Run, p: Program, c: Compiled) -> Found with actor_io
     var firsts: Map<String, Said> = map();
     for f in run.said(p, match all () -[]-> (in world) in Meaning) {
       let g = f.fact;
-      if (g.neg || g.hedged || run.wordings[f.edge[1]].doing.by_few) {
+      if (g.neg || g.hedged || f.w.doing.by_few) {
         continue;
       }
-      let k = str(g.s) + "\t" + f.doing + match (g.o) { Val(bits, unit, attr) => "\t" + str(unit) + "\t" + str(attr), _ => "", };
+      let k = str(g.s) + "\t" + f.w.doing.words + match (g.o) { Val(bits, unit, attr) => "\t" + str(unit) + "\t" + str(attr), _ => "", };
       if (!has(firsts, k)) {
         firsts[k] = f;
         continue;
@@ -1604,11 +1636,11 @@ def Run.findings(inout run: Run, p: Program, c: Compiled) -> Found with actor_io
   // denials of what the space places
   for f in follows {
     let pos = positive(f.fact);
-    let l = sc.lies(p, pos);
+    let l = p.lies(pos, p.kinds[pos.rel].lies());
     if (l.tree == 0) {
       continue;
     }
-    let ways = run.ways(c, l.tree, c.nodes.all_of([l.what]), true, NEVER);
+    let ways = run.ways(c, l.tree, run.all_of([l.what]), true, NEVER);
     if (has(ways.last, l.within)) {
       lines.append("denied, yet follows\t" + p.gate_str(f.fact) + "\t" + p.where_str(f.where) + "\t" + p.gate_str(pos) + " follows" +
                    p.by_way(c.nodes, ways, l.within));
@@ -1662,12 +1694,12 @@ def Program.node_str(p: Program, x: Nodes, n: Int) -> String {
   if (n < x.names) {
     return name;
   }
-  let text = x.text(n);
   var s = 0;
-  while (s + 1 < len(x.firsts) && x.firsts[s + 1] <= text) {
+  var i = x.text(n);                    // which of its source's texts it is
+  while (i >= p.texts_of(s)) {
+    i -= p.texts_of(s);
     s += 1;
   }
-  let i = text - x.firsts[s];
   return name + " in " + p.where_str(Where(s, match (i == 0) { true => 0, false => p.starts[s][i - 1], }));
 }
 
@@ -1739,13 +1771,13 @@ def link_spheres(p: Program, c: Compiled, run: Run, labels: List<String>, all: B
   var doings: Map<String, String> = map();     // the stem of each doing that has a sphere
   var stems: Map<String, Bool> = map();
   for label in labels {
-    let w = run.wordings[label];
+    let w = p.wording(label);
     let d = doing_entry(w.doing);
     let v = w.doing.stem;
     stems[v] = true;
-    let words = match (w.noun != "" && !starts_with(p.kinds[w.rel].words, W_BE + " ")) { true => w.noun + " ", false => "", } + p.kinds[w.rel].words;
+    let words = match (w.noun != "" && !starts_with(p.kinds[w.rel].words, the("be") + " ")) { true => w.noun + " ", false => "", } + p.kinds[w.rel].words;
     var holder = v;
-    if (run.doings[d] == d) {
+    if (grade(Meaning, d) > 0) {
       holder = d;
       doings[d] = v;
     }
@@ -1774,7 +1806,7 @@ def link_spheres(p: Program, c: Compiled, run: Run, labels: List<String>, all: B
   out.spheres.append(Drawn(LINKS, world, "world", -1, -1, 0, []));
   var at: Map<String, Int> = map();
   let label_of = fn(entry: String, stem: String) => match (get(called, entry)) { Some(l) => l, None => run.stem_said(p, stem), };
-  for v in match (all) { true => keys(run.stems), false => keys(stems), } {
+  for v in match (all) { true => set_of(concat(keys(stems), said_entries(false))).values(), false => keys(stems), } {
     at[v] = len(out.spheres);
     out.spheres.append(Drawn(v, world, label_of(v, v), -1, -1, 1, [0]));
   }
@@ -1871,17 +1903,17 @@ def Run.drawn(inout run: Run, p: Program, c: Compiled, name: String, most: Int) 
     if (!run.whole()) {
       run = expand(p, c);
     }
-    labels = keys(run.wordings);
+    labels = said_entries(true);
   } else {
     run.need(p, c, ids);
     run.need_facts(p, c, fn(k: Picks) => k.naming(ids));
     // what lies in them, and what any of that lies in
     focus = Some(fold(range(1, c.schema.count() + 1), [], fn(all: List<Int>, t: Int) =>
-                      concat(all, keys(run.ways(c, t, keys(run.ways(c, t, c.nodes.all_of(ids), false, NEVER).nodes), true, NEVER).nodes))));
+                      concat(all, keys(run.ways(c, t, keys(run.ways(c, t, run.all_of(ids), false, NEVER).nodes), true, NEVER).nodes))));
     var said: Map<String, Bool> = map();
     for id in ids {
-      for e in run.facts_of(p, id) {
-        said[e[1]] = true;
+      for f in run.facts_of(p, id) {
+        said[f.edge[1]] = true;
       }
     }
     labels = keys(said);

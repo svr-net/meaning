@@ -8,27 +8,41 @@ running the program works out what follows from them, which is never stored.
 
 The engine is a [Conforma](https://github.com/svr-net/conforma) program (`src/engine/*.conforma`), compiled ahead of time by
 the Conforma compiler of the `conforma/` submodule into one native executable, `meaning`, and into a WebAssembly library for
-the page. It reads text by Conforma's grammar of English, linked by its `std:links`, with definitions of what goes with what
-(`grammar/`); it learns nothing from text and counts nothing. No word of English is in its code: the words it goes by are lists in
-`grammar/words.txt`, compiled into it as tables when it is built. It has no C++ of its own.
+the page. It reads text by Conforma's grammar of English, linked by its `std:links`; it learns nothing from text and counts nothing. It
+has no C++ of its own.
 
-Release 10.7.0, program format 7, built with Conforma 5.0.0. Every release passes the quality gate of `tests/quality` (below),
-and carries its report.
+**Everything it goes by is an entry of one index**, a Conforma space with its EC-HNSW: every link of the grammar, template, ending,
+suffix, list and rule, every stem and first name, and every name, kind of link, figure, date and fact read from a text. All of it is
+binary, in the bytes the space keeps; no text of a grammar or a list is kept, and none is in the code. Entries differ only in where their bytes are:
+
+| Where | What | |
+|---|---|---|
+| Conforma, `conforma/grammar/en.grammar` | what is the same for every text: links, templates, patterns, endings, suffixes, lists of words, rules of phrases | 18,854 entries, 3,447,970 bytes |
+| the store, `<SHA-256>.words` | the words that fill the templates: stems, their forms, first names | 92,417 entries, 2,241,283 bytes, once for all branches |
+| the store, `<branch>.meaning` and `sections/` | what the texts say | as many as their facts need |
+
+`meaning index` counts every part and looks each entry up again by its name, and `meaning index NAME` shows what the index holds under any
+word, link, suffix or name, and where that is kept. `tests/index_test.mjs` reads the files with code of its own and fails when the index
+lacks anything that is in them; every release has to pass it.
+
+Release 11.0.0, program format 7, built with Conforma 6.0.0. Releases up to 10.7.0 were built from text files of the grammar, its words and
+the lists, and their index held 20 of those 111,268 parts; branches they wrote are read as before. Every release passes the quality gate of
+`tests/quality` (below), and carries its report.
 
 ## How it works
 
 1. **Read.** Each sentence is read by Conforma's grammar of English (`conforma/grammar`, `grammar/README.md`), linked by its
    `std:links`. The grammar is a fixed set of definitions and templates: a placeholder says which links a word may make to its left and
    to its right (a verb wants a subject to its left and may take an object to its right). The words that fill the placeholders,
-   WordNet's stems and first names, are a file beside it, and no noun, verb, adjective or name is in the grammar. A sentence is
+   WordNet's stems and first names, are the store's, and no noun, verb, adjective or name is in the grammar. A sentence is
    read by linking its words so that every definition is met. Where linkages overlap, which one holds has
    an order: the least cost by the grammar, then the shortest links, so that a word hangs from the nearest word it can hang
    from; of those still equal none is put before another, and a fact is what all of them say (of some of a kind, where they differ in
    whether it is of all). A phrase that the grammar lets hang from the verb and from the noun before it is told by what the words
    mean: "The boy ate the cake with a fork" is a boy who eats with a fork, "The boy ate the cake with cherries" a cake with cherries
    (`src/engine/phrases.conforma`). First come the words that take the preposition ("a vaccine against", "add … to"), then the types of
-   things that go together (a tool with a doing, food with food), by the nearest type a word lies in. The definitions are written by
-   hand and the types are WordNet's (`grammar/README.md`); what each word says by them is worked out when the grammar is built. Where
+   things that go together (a tool with a doing, food with food), by the nearest type a word lies in. The definitions were written by
+   hand and are links of the grammar in the space, the types are WordNet's, and what each word says by them is tags of the word. Where
    nothing tells, both facts stay. The reader
    (`src/engine/reader.conforma`) walks the links in every direction, as deep as they go: left and right along a list, down
    from a verb to its objects and their prepositions, up from what a comma adds to the one that does it ("Music can change
@@ -98,22 +112,21 @@ and carries its report.
    that says it by itself, "smoke detector" to "detector". `ask`, `find`, `impact` and `findings` walk those edges up or down, a
    level in one question of the space (`match`), and so have the way to each name too. What an entry lies in is therefore what one text
    says of it, step by step. The spheres go in 4,096 to a message and come out the same way, and
-   the space keeps links between near neighbours, the HNSW of its index, made for all names together: by `serve` when the program is loaded, on the page
-   a little at a time between questions, so that none waits for them. `like` searches along those links, or, until they are all there, compares the name with
+   the space keeps links between near neighbours, the HNSW of its index, made for all names together, a little at a time
+   between questions, so that none waits for them; those of the grammar and the words are made once and stay. `like` searches along those links, or, until they are all there, compares the name with
    every entry, and answers with the names near one of which the texts say something alike, the most said of both first. An entry of a name is called by the name's number in the program, so what a walk through the space
    comes to is the program's record itself, with no list between them. A poodle is a dog, a dog a mammal and a pet, so a poodle is a pet, a mammal and an animal.
    A name that holds nothing is a point where the spheres of what holds it overlap (Conforma
    chooses where by the spheres, not by their order); a name in no tree is a point on the band between the worlds, inside no
    sphere.
-6. **Place what is said.** Everything a question asks by lies in that one space (`src/engine/world.conforma`). What is the same in
-   every program, the worlds of the kinds of link, of the figures and of the dates, and the suffixes, is worked out ahead of time and
-   compiled into the engine as the bytes the space keeps (`src/engine/fixed.conforma`), loaded before anything else goes in. The kinds of
+6. **Place what is said.** Everything a question asks by lies in that one space (`src/engine/world.conforma`), in which the grammar and
+   its words lie from the start (`src/engine/language.conforma`), each in a sphere of its own; they stay when a program is taken out. The kinds of
    link have a world of their own, across from the names: each stem a sphere, the verb that tells what is done ("cause") or the
    word that tells what a thing is ("toxic" of "be toxic to"), in it a sphere for each thing said by it that is worded in several ways, and in that a point for
    each wording ("cause", "can cause", "be caused by", denied, of some), tagged with the link types the grammar read it by. What a noun
    made of the stem by a suffix says lies there too, tagged with the suffix: "production of", "production by" and "be producer of"
    with "produce", "toxicity of" with "toxic". Where they lie is worked out from the words alone, so it is the same in every
-   program. The suffixes ("-ion", "-er", "-ness", "-ship") are a point each in a sphere of their own, and a noun has an edge to
+   program. The suffixes ("-ion", "-er", "-ness", "-ship") are the grammar's, a point each in a sphere of their own, and a noun has an edge to
    what it is made of, tagged with its suffix: "crop production" to "produce" by "-ion", "leadership" to the name "leader" by
    "-ship". That edge says how a word is made and nothing of the world: the words stay apart and nothing follows from it. The
    figures lie along an arc by their size, the dates along another by their day. Every fact is an
@@ -131,14 +144,15 @@ and carries its report.
    asked, in pieces of some milliseconds while no question waits, the names before the facts. A question does not wait for all of it: what
    it needs goes in before its turn, and the rest after it. `like` waits for the names, as what is near is asked of all of them, and
    `findings` and the drawing of everything for all the facts. A question finds the facts it is about there, by the space's edges and by
-   what lies in what, which are edges too. A command that answers one question puts in only what that one needs, picked by lists of the facts by name and by kind, and leaves the space
-   empty: putting all of it in takes longer than the answer is worth. `Held` does the same for a branch in
+   what lies in what, which are edges too. A command that answers one question puts in only what that one needs, picked by lists of the facts by name and by kind, and leaves nothing of it
+   in the space: putting all of it in takes longer than the answer is worth. `Held` does the same for a branch in
    sections, of which a question reads the facts that name what it is about. The answers are the same in each of these ways, which the tests check, as no answer
    depends on what else is in the space or on where anything was placed. What a short form stands for, what lies in what, what a word is made of and what is
    made of it, the word the text has for a verb, and which names are on a cycle are asked of the space too: the tables that say what of
-   these to put there are let go once all of the program is in. What a question needs of the whole program besides (which texts use a name
-   as their own, what each kind says is done) is compiled from the facts first (`src/engine/compiled.conforma`), the same every time, and
-   stays beside the space; no file holds it. A doing is one doing whichever way the text says it: "bacteria
+   these to put there (`src/engine/compiled.conforma`) are let go once all of the program is in. Which texts use a name in their own way,
+   and what each kind says is done, are asked of it as well: a name has an edge to each such use, whose number says which name and which
+   text it is, and a wording says itself, by its entry's name and tags. So beside the space are only the program's own records and, while
+   a text is read, the numbers Conforma's reader gives the kinds of link and the rules it finds in the space, to link words by. A doing is one doing whichever way the text says it: "bacteria
    cause cholera", "bacteria can cause cholera" and "cholera is caused by bacteria" are one, for the links tell how a sentence
    was built, a modal how sure it is, and a passive with "by" is its verb with the two sides exchanged (`Kind.doing` in
    `src/engine/program.conforma`; the file keeps each fact as it was read). `ask` gives it on one line, with each wording and
@@ -168,7 +182,7 @@ and carries its report.
 |---|---|
 | `CFMEANING`, format | the header |
 | `H` | 0 (the ratio a file was held to by releases before 4.6); the bytes of text read, the parts, the facts read and let go (0 since 10.0.0); the counts of names, facts and sources; the previous version's digest; the grain of the offsets |
-| `S` | each source: the SHA-1 of its text, its length, the SHA-256 of the grammar that read it, and where the texts in it that say a fact start (a dataset's rows), as differences |
+| `S` | each source: the SHA-1 of its text, its length, the SHA-256 of the words that read it (in a file that 10.7.0 or an earlier release wrote, of the grammar), and where the texts in it that say a fact start (a dataset's rows), as differences |
 | `N` | the names in byte order, front-coded, each marked kind or individual |
 | `R` | the kinds of fact, each once (the grammar's path and words), in byte order |
 | `F` | the facts, each once for every text that says it, as columns: runs of one kind, objects and subjects as differences, flags (denied, hedged), source and offset, values and dates; the objects, subjects and offsets as byte planes (each byte place of the numbers apart, for DEFLATE) |
@@ -218,19 +232,21 @@ looks for the nearest among those names. The line of `ask` that says what a name
 
 ```
 meaning [--threads N] [--repo DIR] [--branch NAME] [--file FILE] [--key FILE] [--trust KEYS] COMMAND [ARGS]
-  put [--grammar SHA256] [FILE|-]
+  put [--words SHA256] [FILE|-]
                               one source into the branch
-  ingest [--rows] [--commit-bytes N] [--max-segment N] [--batch N] [--section N] [--grammar SHA256] [FILE...|-]
+  ingest [--rows] [--commit-bytes N] [--max-segment N] [--batch N] [--section N] [--words SHA256] [FILE...|-]
                               sources streamed in; with --rows each FILE is a datasets-server answer (FineWeb-Edu's /rows
-                              or /filter) or JSON lines, and its source the texts of its rows; with --grammar, read by the grammar the
+                              or /filter) or JSON lines, and its source the texts of its rows; with --words, read by the words the
                               store keeps under that SHA-256; --section is the facts a section holds (524,288; tests use fewer)
   info | verify | sources | facts [--fields] [N] | entities [N] | findings [N]
   ask NAME [--limit N] | path A B | impact NAME [HOPS] [--limit N] | like NAME [--limit N] | space [NAME] [--limit N]
   find SUBJECT KIND OBJECT [--limit N]
                               the facts that say it, and what follows from what is said of what lies in a name; "?" for
                               any of the three, and a figure, a year or a stretch (1800..1900) for the object
+  index [NAME]                what the index holds under a word, a link, a suffix or a name, and where that is kept; without
+                              one, every part of the index counted and looked up
   serve                       questions on standard input, one a line, fields separated by tabs (ask NAME [LIMIT],
-                              impact NAME [HOPS [LIMIT]], like NAME [LIMIT], find S K O [LIMIT], findings [LIMIT], path A B, space [NAME [LIMIT]]), each
+                              impact NAME [HOPS [LIMIT]], like NAME [LIMIT], find S K O [LIMIT], findings [LIMIT], path A B, space [NAME [LIMIT]], index [NAME]), each
                               answered from the program read once and held whole in the space, then a line "."
   branches | branch NAME [FROM] | delete-branch NAME | merge NAME | export [FILE] | import [FILE|-]
   tidy                        the sections that no branch of the store names are removed
@@ -238,13 +254,12 @@ meaning [--threads N] [--repo DIR] [--branch NAME] [--file FILE] [--key FILE] [-
 ```
 
 The store is `--repo` (default `$MEANING_REPO`, else `./.meaning`): one `<branch>.meaning` per branch, the sections the branches name in
-`sections/`, the grammars that read their sources, each once as `<SHA-256>.grammar`, the words each goes with, once as `<SHA-256>.words`, and nothing else. The
-program files hold no words and a grammar holds templates; the words of the language are in the words file. Both are kept so that a source
-can be read again by the grammar that read it. Each source names its grammar (`sources`, `info`), a grammar its words, and `verify`
-checks that the store keeps each that the branch's sources name and that its bytes are what its name says. `MEANING_GRAMMAR` names the
-grammar the reader reads with, its words beside it (`en.words` beside `en.grammar`; else `/app/build/en.grammar`, where the Dockerfile
-puts them; `make tools` gives them beside the executable; without either, the one the store keeps that read the branch's last
-source); `--grammar SHA256` reads with one the store keeps. A question asks the same words what a form is a form of ("grew"). `facts --fields` gives each fact's subject, denial, hedge, kind path, kind words,
+`sections/`, the words that read their sources, each once as `<SHA-256>.words`, and nothing else. The grammar is not in the store: it is
+Conforma's, the same whatever is read, and the words are tagged with the SHA-256 of the grammar whose patterns they fill, so that a source
+can be read again as it was. Each source names its words (`sources`, `info`), and `verify` checks that the store keeps those the branch's
+sources name and that their bytes are what their name says. `MEANING_GRAMMAR` names the grammar (else `/app/build/en.grammar`, where the
+Dockerfile puts it; `make tools` gives it beside the executable). The words are `en.words` beside it, else those the store keeps that read
+the branch's last source; `--words SHA256` reads with some the store keeps. A question asks the same words what a form is a form of ("grew"). `facts --fields` gives each fact's subject, denial, hedge, kind path, kind words,
 object and place, separated by tabs.
 `CONFORMA_MATH` (`cpu`, `shared`, `gpu` or `qpu`) is the math backend the engine's kernels run on; a name that is none of
 those stops it.
@@ -302,7 +317,8 @@ in pieces of 64 KiB; between pieces the engine keeps what it read, never the tex
 brought up to date, and that program, brought up to date once the log holds 16 MiB. So a piece takes as long however much
 came before it. The page shows how much of a file it has read. A file named `.json` or `.jsonl` is read as rows (the
 `"text"` values). The store is kept in the browser's IndexedDB from one visit to the next, each file once: the branches, their
-sections, and the grammar and its words under their SHA-256, as the command's store holds them. A kept file is read when a question
+sections, and the words under their SHA-256, as the command's store holds them; the grammar comes with the page. A box takes any word,
+link, suffix, name or year and shows its entry in the index and where that is kept (`index`). A kept file is read when a question
 needs it, not when the page opens; branches that a release up to 10.0.0 kept are carried over at the first visit. Two pages open at once
 each have the store as it was when they loaded: read into a branch from one of them at a time. A branch's program is
 put in the space once the branch is written, or by the first question to it, and kept for the next ones until the branch is written again; its links
@@ -320,165 +336,58 @@ puts the same sentences and questions to the site's engine and fails when a fact
 
 ## Measured
 
-10.7.0 reads as 10.0.0 does and writes the same file. What was new in 10.2.0 is measured below, in turn with 10.0.0, and after it what was
-new in 10.3.0 and 10.4.0, the first `like` on the page, in 10.5.0, the first `ask`, in 10.6.0, every question after it, and last how 10.7.0 compares. The table of texts is 10.0.0's.
+Measured on 30 December 2026: release 11.0.0 in turn with 10.7.0, on one machine with 4 processors and nothing else running. The same
+measurement an hour before gave times up to 15% off these. In short: the facts read are the same; reading takes from 5% less to 16% more time;
+a command that answers one question takes 0.1 to 0.3 s more; memory grows by up to 140 MiB. That is what it costs that all of the language is
+now asked of the index, and none of it stands in the code or in tables made beforehand.
 
-Release 10.0.0, the native executable, 4 processors, `ingest --rows`, with nothing else running; the times and memory of 9.0.0 were measured
-earlier on the same day (two runs each of the first text, one of the others):
+**The index.** Everything in the files is looked up again by its name (`meaning index`), and all of it is found: 111,357 entries with the
+page's example text, 611,419 with a 10.7 MB text, 2,902,779 with a 62.3 MB text in sections. 10.7.0 finds 20 of the language's 111,268.
 
-| Text | Read and written | 9.0.0 | Peak memory | 9.0.0 | Bytes of the files | Of the text | Facts kept | Names |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 2,021,245 bytes of FineWeb-Edu | 10.8 and 10.9 s | 12.0 and 16.0 s | 392 and 414 MiB | 378 and 405 MiB | 620,492 | 1/3.3 | 53,515 | 30,848 |
-| 3,068,571 bytes: 6 documents of 449 to 641 KB | 29.4 s | 26.7 s | 575 MiB | 532 MiB | 848,678 | 1/3.6 | 79,537 | 40,722 |
-| 10,700,241 bytes of FineWeb-Edu | 63.4 s | 68.0 s | 726 MiB | 748 MiB | 3,083,142 | 1/3.5 | 283,622 | 131,309 |
-| 62,337,678 bytes of FineWeb-Edu: 3 sections and the branch's own file | 391.8 s | not run | 988 MiB | not run | 17,752,221 | 1/3.5 | 1,627,840 | 712,758, counted in each file |
+**Reading**, `ingest --rows` of FineWeb-Edu:
 
-The facts are those of 9.0.0. A few that a text says twice are now placed where it says them first; 9.0.0 placed them at the second.
+| Text | 10.7.0 | 11.0.0 | Peak memory, 10.7.0 | 11.0.0 | Bytes of the files | Facts |
+|---|---:|---:|---:|---:|---:|---:|
+| 2,021,245 bytes | 9.9 and 9.7 s | 10.6 and 10.4 s | 367 and 432 MiB | 430 and 429 MiB | 620,491 | 53,515, the same |
+| 3,068,571 bytes: 6 documents of 449 to 641 KB | 24.4 s | 23.1 s | 574 MiB | 656 MiB | 848,678 | 79,537, the same |
+| 10,700,241 bytes | 55.6 s | 64.4 s | 704 MiB | 719 MiB | 3,083,142 | 283,622, the same |
+| 62,337,678 bytes: 3 sections and the branch's own file | 392.7 s | 409.9 s | 899 MiB | 1,038 MiB | 17,752,218 | 1,627,840, the same |
 
-**Memory does not grow with the text.** It holds the part that is not yet a section, and what the readers of the four threads work with.
-With sections of 40,000 facts the same 62.3 MB kept 240 to 394 MiB in use in each of six minutes, by the average of the minute, as much in the fifth as in
-the first; the process had some 500 MiB and at most 862. With sections of the usual size it has up to a section's 524,288 facts more.
+**One question, one command**, to the 10.7 MB text (131,309 names), two runs each:
 
-| | 10.2.0 | 10.0.0 |
+| Question | 10.7.0 | 11.0.0 |
 |---|---:|---:|
-| The executable, without the grammar | 5,214,352 bytes | 5,054,640 bytes |
-| The page's engine (WebAssembly), compressed | 1,598,215 bytes | 1,562,186 bytes |
-| The grammar | 1,257,124 bytes | the same |
-| Its words | 539,043 bytes | the same |
+| `ask`, `find`, `path`, `impact` | 0.7 to 1.0 s | 0.8 to 1.2 s |
+| `findings` | 0.9 and 1.1 s | 1.1 and 1.1 s |
+| `like` | 4.7 to 5.4 s | 5.2 to 5.6 s |
+| `space`, of everything | 4.9 and 4.9 s | 6.2 and 6.3 s |
 
-A store keeps the grammar and its words once, 1.8 MB together, however many texts and branches it holds.
+**Many questions**, `meaning serve` with the 10.7 MB text, 1,199 of them, asked 25 s after it began. The names were drawn at random:
 
-**A branch in one file.** `meaning serve` holds the whole program in the space. On the 10.7 MB, each question 6 times, in 3 processes:
+| Question | The same answer | Middle, 10.7.0 | 11.0.0 | Longest, 10.7.0 | 11.0.0 |
+|---|---:|---:|---:|---:|---:|
+| `ask` | 200 of 200 | 1.1 ms | 1.2 ms | 6 ms | 16 ms |
+| `impact` | 200 of 200 | 0.8 ms | 1.2 ms | 8 ms | 16 ms |
+| `find x ? ?` | 200 of 200 | 0.5 ms | 0.6 ms | 77 ms | 70 ms |
+| `find ? ? x` | 199 of 200 | 0.5 ms | 0.6 ms | 97 ms | 76 ms |
+| `path` | 199 of 199 | 0.9 ms | 1.1 ms | 3 ms | 4 ms |
+| `like` | 186 of 200 | 7.5 ms | 8.9 ms | 134 ms | 160 ms |
 
-| Question to `serve` | 10.2.0 | 10.0.0 |
-|---|---:|---:|
-| the program read and put in the space, in 10.2.0 with the links between near names, before the first answer | 3.4 to 3.5 s | 2.6 to 2.7 s |
-| `ask dog`, `ask bacterium`, `ask city`, `ask leadership` | 1 to 16 ms | 1 to 17 ms |
-| `path dog animal`, `path cat animal` | 0.3 to 0.7 ms | 0.3 to 0.6 ms |
-| `impact water`, `impact bacterium`, `impact smoking` | 0.1 to 0.8 ms | 0.1 to 0.8 ms |
-| `find ? cause cancer`, `find bacterium cause ?`, `find ? is toxic`, `find ? produces oil` | 0.4 to 7 ms | 0.4 to 5 ms |
-| `like dog`, `like bacterium`, `like city`, `like leadership` | 9 to 54 ms | |
-| `findings`, and `findings` again | 211 to 228 ms, then under 1 ms | 206 to 216 ms, then under 1 ms |
-| Peak memory | 419 to 485 MiB | 354 to 367 MiB |
+- **Answers that differ:** in 14 of the 200 `like` other names are shown of those that are equally near, as some names lie elsewhere in
+  their sphere; one `find` lists six facts more, which 10.7.0 left out against its own rule. A fact that joins a name to itself, as "a cook book pays for
+  a cook book", is told by `ask` and `find`; 10.7.0 has it in its file and no question reaches it. The 62.3 MB have 11 such facts.
+- **Just after the start:** the first answer takes 5.1 to 6.2 s in both, as it waits for the text to be in the space. While the links between near
+  neighbours are being made a question waits some 20 ms more. `serve` holds at most 375 to 404 MiB (10.7.0: 449 to 474).
+- **In sections:** to the 62.3 MB a question takes 0.2 to 2.1 s (10.7.0: 0.2 to 2.2 s) and `serve` holds at most 686 MiB (553); all answers but one
+  line of a `like` are the same.
+- **The page**, in Chromium with the 10.7 MB text: it is ready in 0.8 to 0.9 s (0.6), the first text added takes 0.35 s (0.2) and those after it
+  0.1 s (0.1); asked at once after loading, `like` takes 1.2 to 1.6 s (1.2 to 1.3) and `ask` 0.5 s (0.35); 1 s after it `ask` takes 0.05 s (0.05).
+  It reads 1,000,000 bytes in 8.3 s under Node.js (8.0 and 8.2). All it downloads is 3.49 MB (3.47).
+- **Sizes:** the executable is 5,425,880 bytes; the grammar, 3,447,970, and the words, 2,241,283, are kept once for all texts.
 
-So the links cost 0.8 s when a program of this size is loaded, and some 100 MiB.
-
-A question in a process of its own (`ask water`, `ask dog`, `path dog animal`, `find ? is toxic`, `findings`) puts in only its part and takes
-0.8 to 0.9 s and 146 to 160 MiB on that program (the median of 3 each; 10.0.0 0.8 to 1.0 s and 145 to 158 MiB). `like dog` looks for the
-nearest among all names, so it puts in the whole program: 3.3 s and 467 MiB.
-So holding the program pays from about the fifth question on.
-
-**A branch in sections.** On the 62.3 MB, three runs of twelve questions one after another to `serve`, and of single questions each in a process of
-its own:
-
-| Question | To `serve` | In a process of its own | Its peak memory |
-|---|---:|---:|---:|
-| `ask water`, the first question asked | 1.2 to 1.3 s | 1.2 s | 318 to 319 MiB |
-| `ask water` again | 0.5 to 0.6 s | | |
-| `ask photosynthesis` | 0.11 to 0.14 s | 0.8 to 0.9 s | 286 to 317 MiB |
-| `impact water` | 0.6 s | 1.3 to 1.4 s | 341 to 349 MiB |
-| `find ? causes cancer` | 0.3 to 0.4 s | 1.0 to 1.3 s | 321 to 334 MiB |
-| `path water cancer` | 0.14 to 0.15 s | 0.8 to 1.0 s | 294 to 309 MiB |
-| `ask person`, the slowest of the others | 1.0 s | | |
-| `like photosynthesis` (10.2.0) | | 0.8 s | 312 MiB |
-| `like water` (10.2.0) | | 2.2 s | 427 MiB |
-
-After the twelve `serve` held 349 to 362 MiB. The three sections are not enough for an index, so each question asks them all. The same text cut into 40
-sections of 40,000 facts, 32 of them listed by two indexes, takes 1/3.2 of the text, as a name is held once in each section that says something
-of it; the same questions took 0.05 to 1.3 s and at most 282 MiB. How long a question takes on thousands of sections: not verified.
-
-In the page's engine (WebAssembly, one thread, under Node.js, two runs) the first question to the 10.7 MB program takes 5.5 s, at 386 and
-392 MiB, and the next ones 3 to 19 ms, the first `findings` 0.2 s. With 10.2.0 it took 5.0 and 5.4 s, at 390 and 395 MiB, and
-the first `like` 12 s, as it had the links between near names made. With 10.3.0 the first question took 4.3 s, at 404 and 410 MiB, and the first `like` right
-after it 52 and 55 ms, comparing the name with every entry; all links were made 4.9 and 5.0 s after the first question, in steps of at most 30 ms, and `like`
-took 11 and 12 ms along them, at 472 and 475 MiB. For 36 names, `like` answered the same to the byte before and after. On the page in Chromium, the program put in as a file,
-the first `like` as the first question took 48 and 64 ms when asked 5 s later (a third run, 6 s later, 35 ms), and 4.4 s when asked at once, as the program is put in the space first;
-with 10.2.0, asked at once, 14.9 s.
-
-10.4.0 puts the names in first. On the page in Chromium, with the program of the 10.7 MB text put in as a file, a new page for each time:
-
-| The first `like` asked | 10.4.0 | 10.3.0 |
-|---|---:|---:|
-| at once after loading | 1.13 and 1.16 s | 4.66 s |
-| 0.5 s, 1 s and 1.5 s after it | 0.72, 0.32 and 0.17 s | 3.05 s after 1.5 s |
-| 2.5 s and 4 s after it | 84 and 88 ms | |
-
-It waits for no more than the piece in hand, 0.15 s at most once the names are in. For 200 names `like` answered the same right after loading as
-later. Any other question waited for all of the program: `ask` after two `like` at once took 3.3 and 3.4 s more, which is as long in all as
-with 10.3.0. The file is read once, where 10.3.0 read it again for the first question and for `info`.
-
-10.5.0 puts what a question needs in before its turn. The same page and program, a new page for each time:
-
-| The first question asked | 10.5.0 | 10.4.0 |
-|---|---:|---:|
-| `ask`, at once after loading | 0.37, 0.40 and 0.41 s | 5.7 s |
-| 0.2 s and 0.5 s after it | 0.25 and 0.15 s | |
-| 1 s after it | 64 and 66 ms | 5.7 s |
-| 2 s after it | 0.11 s | |
-| `like`, at once after loading | 1.22 s | 1.13 and 1.16 s |
-| 1.5 s and 2.5 s after it | 0.38 and 0.12 s | 0.17 s and 84 ms |
-
-What is left at once after loading is reading what the 69,531 kinds of link and the names say, which every question but `like` needs. It is done
-first now, each word looked up once, so the names are in a little later and `like` with them. Of 570 questions of five kinds (`ask`, `like`,
-`find`, `path`, `impact`) none was answered otherwise before all of the program was in than after. Along the links between near names, once those are
-made, 18 of the 200 `like` among them were answered a little otherwise than by comparing every name, as such a search is approximate; with 10.4.0
-12 of 200.
-
-10.6.0 asks the space what lies in what, along edges, and no longer copies the program for every question, which 10.5.0 and 10.5.1 did. In the
-page's engine (WebAssembly, one thread, under Node.js), with all of the same program in the space, both releases in one process and each
-question asked of both in turn, the middle time and the longest, in two runs:
-
-| Question | 10.6.0 | 10.5.1 |
-|---|---:|---:|
-| `ask`, 107 names | 4.3 and 4.5 ms, at most 61 ms | 26 and 27 ms, at most 70 ms |
-| `find`, 121 of them | 13 and 16 ms, at most 93 ms | 29 and 34 ms, at most 113 ms |
-| `path`, 53 of them | 1.5 and 1.6 ms, at most 3 ms | 24 and 25 ms, at most 29 ms |
-| `findings`, the first time | 0.29 and 0.44 s | 0.25 and 0.37 s |
-| The drawing of the whole branch, 60 spheres | 0.67 s | 0.47 s |
-| All of it in the space, three runs each | 4.7, 5.5 and 6.5 s | 4.7, 5.3 and 5.8 s |
-| The space | 226,653 entries, 401,294 edges | 226,643 entries, 322,128 edges |
-
-`impact`, asked of 100 names in a run of its own, takes 0.7 ms, at most 13 ms. The 79,166 edges more are those of names that
-say what they are ("smoke detector", a detector). Of 682 questions asked for all they have to tell, `ask` and `find` gave the same lines, but
-for 6 answers that name another way as short, and `impact` the same names after as many steps. Of names told alike `ask` gives what a text
-says before what a name says by itself, and each of the two by name, so a list cut short may show others.
-
-On the page in Chromium, three times each, the first `ask` takes 0.34, 0.35 and 0.45 s at once after loading (10.5.1: 0.36, 0.46 and 0.56 s)
-and 42 to 57 ms when asked 1 s after it (69 to 94 ms); the first `like` at once 1.2, 1.2 and 1.8 s (1.2, 1.3 and 1.3 s).
-
-10.7.0 is built with Conforma 5.0.0, whose spaces have nineteen calls in place of more than eighty, and does what 10.6.0 does: of 463,123
-bytes of FineWeb-Edu both write the same file to the byte. In the page's engine under Node.js, the same program of the 10.7 MB, both in one
-process and each question asked of both in turn, 299 of 300 answers are the same; the other is a `like`, whose search is approximate.
-
-| Question, of 50 names each | 10.7.0 | 10.6.0 |
-|---|---:|---:|
-| `ask` | 3.1 ms, at most 17 ms | 3.4 ms, at most 16 ms |
-| `find`, what causes it | 3.7 ms, at most 23 ms | 4.1 ms, at most 24 ms |
-| `find`, all it does | 8.9 ms, at most 33 ms | 9.2 ms, at most 34 ms |
-| `path` | 1.3 ms, at most 3 ms | 1.2 ms, at most 3 ms |
-| `impact` | 0.8 ms, at most 5 ms | 0.8 ms, at most 3 ms |
-| `like` | 26 ms, at most 132 ms | 27 ms, at most 128 ms |
-| `findings` asked after the first question, so that all goes in, three runs | 4.6, 5.1 and 5.3 s | 4.4, 4.5 and 5.3 s |
-
-The command that answers one `like`, three runs each in turn, took 5.2 to 5.3 s (10.6.0: 4.8 to 5.1 s), a part of it as the kinds of link take
-0.1 s longer to go in; the others took as long as before.
-
-In a browser (Chromium, 4 processors, the page and its engine in workers), 10.1.0 and 10.0.0 in turn, two runs each:
-
-| In the page | 10.1.0 | 10.0.0 |
-|---|---:|---:|
-| 1,000,000 bytes of the long documents read, with 3 workers | 8.8 s | 8.7 and 8.9 s |
-| the longest the page stood still meanwhile | 9 and 13 ms | 11 and 15 ms |
-| after a reload, the first question to them | 0.5 s | 0.9 s |
-| after a reload, the first question to the program of the 10.7 MB | 5.8 and 6.0 s | 6.2 and 6.4 s |
-| after a reload, `ask photosynthesis` of the 62.3 MB in sections | 2.1 and 2.2 s | 2.0 and 2.1 s |
-| the engine, compressed (meaning-core.wasm, meaning-core.js) | 1,560,680 and 29,861 bytes | 1,562,186 and 25,791 bytes |
-| `meaning.js` | 162 lines | 278 lines |
-
-- **Speed:** 104 to 187 KB/s on the 4 processors, the long documents the slowest; 159 KB/s over the 62.3 MB. At that rate 50 GB would take 3.6
+- **Speed:** 133 to 194 KB/s on the 4 processors, the long documents the slowest; 152 KB/s over the 62.3 MB. At that rate 50 GB would take 3.8
   days on such a machine, and 50 TB ten years: a text of that size is read in parts by many machines, and their branches joined by `merge`,
-  which takes over the sections as they are. Not run beyond 62.3 MB: not verified. The page's engine (WebAssembly) read 1,000,000 bytes in 20.8 and
-  21.0 s at 224 and 229 MiB on one thread under Node.js; in a browser it reads on up to 4 threads more.
+  which takes over the sections as they are. Not run beyond 62.3 MB: not verified.
 - **Long headings:** a table of contents of 231 words, nearly all capitalized, is one sentence no linkage links whole:
   reading it alone takes 8 s and 605 MiB (measured with 6.2.0).
 
@@ -492,10 +401,10 @@ checks of what is read, what follows and what is found, and reads back sentences
 WordNet. CI deploys and releases only after it passes, and the release carries its report (`quality-<version>.md`). It fails when a check
 fails or a number falls below `tests/quality/baseline.txt`.
 
-Release 10.7.0 on the three sets. It reads as 9.0.0 to 10.6.0 do, by the same grammar, and its numbers are the same. 8.5.0 is scored on the same
+Release 11.0.0 on the three sets. It reads as 9.0.0 to 10.7.0 do, by the same grammar, and its report is 10.7.0's to the byte. 8.5.0 is scored on the same
 sentences, with the facts judged for 9.0.0 listed, so that both are scored the same way:
 
-| Set | Sentences | Precision 10.7.0 | Precision 8.5.0 | Recall 10.7.0 | Recall 8.5.0 |
+| Set | Sentences | Precision 11.0.0 | Precision 8.5.0 | Recall 11.0.0 | Recall 8.5.0 |
 |---|---:|---:|---:|---:|---:|
 | Held out | 150 | 78.3% (397 of 507) | 75.4% (362 of 480) | 80.1% (121 of 151) | 74.2% (112 of 151) |
 | In whole documents of 449 to 641 KB | 117 | 67.0% (234 of 349) | 70.1% (211 of 301) | 67.6% (50 of 74) | 63.5% (47 of 74) |
@@ -508,7 +417,7 @@ sentences, with the facts judged for 9.0.0 listed, so that both are scored the s
   117 sentences (D088, D097, D100, D112) give 30 of the 115, and gave 3 of the 90. Without the four it is 72.7%, and 69.8% with 8.5.0. What is
   misread in them was not looked at and the grammar was not changed for them, as this set and the held-out one are never used for that.
 - **From facts to sentences and back:** 35 sentence patterns state known facts by how they are made ("Farmers need foods such as {as}, {bs},
-  and {cs}."). Filled with the 8,180 common nouns and 2,501 verbs of WordNet, 10.7.0 finds 99.0% of the 299,954 facts they state and 8.5.0 96.5%;
+  and {cs}."). Filled with the 8,180 common nouns and 2,501 verbs of WordNet, 11.0.0 finds 99.0% of the 299,954 facts they state and 8.5.0 96.5%;
   99.8% and 99.5% of the facts read are stated. The weakest pattern is a list of verbs ("Farmers buy bricks, sell tiles, and ..."), 96.0%. The
   table is in every release's report. It says that these kinds of sentence are read whatever the word, not how good the reader is on real
   text.
@@ -587,9 +496,9 @@ every pull request and on the deployed site.
 
 | Path | What it is |
 |---|---|
-| `src/engine/` | the engine, in Conforma: reader, program, ingest, file, store, the space (expand, world, fixed), compiled, query, main (the executable), lib (the page's library) |
-| `grammar/` | what the engine knows of English: the words it goes by (`words.txt`), which word a phrase belongs to (`phrases.txt`, with WordNet's types, `types.conforma`), how the grammar file and its words file are made of these and Conforma's grammar (`compile.conforma`), and the license of WordNet |
+| `src/engine/` | the engine, in Conforma: reader, program, ingest, file, store, the space (language, expand, world, index), compiled, query, main (the executable), lib (the page's library) |
+| `grammar/` | `en.words`, the words that fill the grammar's templates, as a store keeps them; what they are and the license of WordNet, which they come from |
 | `conforma/` | the Conforma compiler and runtime (submodule, pinned) |
-| `tests/` | `engine/` (the modules), `cli.sh` (the executable), `wasm_test.mjs`, `page_test.mjs`, `quality/` (the quality gate), `texts/` |
+| `tests/` | `engine/` (the modules), `cli.sh` (the executable), `index_test.mjs` (all of it found through the index), `wasm_test.mjs`, `page_test.mjs`, `quality/` (the quality gate), `texts/` |
 | `docs/4.0-conforma.md` | why and how the engine moved onto Conforma, and what was removed |
 | `docs/earlier-releases.md` | what was measured of the releases before this one: time, memory, file size and quality |
