@@ -10,12 +10,13 @@
 // (src/engine/file.conforma), with every fact it read. Running it expands it (src/engine/expand.conforma).
 
 import "std:list" as list;
+import "std:map";
 import "reader.conforma";
 import "english.conforma";
 import "language.conforma";
 
 // The engine's release (.github/release.sh reads it here).
-const RELEASE: String = "12.0.0";
+const RELEASE: String = "13.0.0";
 
 // A name of the program: a thing the text names, and whether it names a kind of thing (a dog) or one individual (Rex). Bill
 // the person and a bill are two names.
@@ -220,6 +221,21 @@ def Program.say(inout p: Program, g: Gate, w: Where) {
     p.again[g].append(w);
     p.repeats += 1;
   }
+}
+
+// The same, in whatever order the places come.
+def Program.say_at(inout p: Program, g: Gate, w: Where) {
+  if (has(p.facts, g)) {
+    let last = match (has(p.again, g)) { true => p.again[g][len(p.again[g]) - 1], false => p.facts[g], };
+    if (!where_less(last, w)) {
+      let its = p.places(g);
+      if (!list.contains(its, w)) {
+        p.place_at(g, list.concat(its, [w]));
+      }
+      return;
+    }
+  }
+  p.say(g, w);
 }
 
 // ---------------------------------------------------------------- the texts
@@ -526,28 +542,36 @@ def Program.place_source(inout p: Program, at: Int, src: Source, from: Int) {
   p.text_bytes += src.bytes - from;
 }
 
-// The facts of `other` added to `p`, with its sources after `p`'s; a source both read (the same SHA-1 and length) is one source.
-def Program.merge(inout p: Program, other: Program) {
+// The numbers of some sources, with where their texts start; those the program does not have yet come after its own.
+def Program.source_ids(inout p: Program, sources: List<Source>, starts: List<List<Int>>) -> List<Int> {
   var number: Map<Source, Int> = map();
   for i in 0 .. len(p.sources) {
     number[p.sources[i]] = i;
   }
-  var source_of: List<Int> = [];
-  var new_bytes = other.text_bytes;
-  for s in 0 .. len(other.sources) {
-    let src = other.sources[s];
-    var found = match (get(number, src)) { Some(i) => i, None => -1, };
-    if (found < 0) {
-      found = len(p.sources);
-      number[src] = found;
-      p.sources.append(src);
-    } else {
-      new_bytes -= src.bytes - match (s == 0) { true => other.before_it(), false => 0, };
+  var out: List<Int> = [];
+  for s in 0 .. len(sources) {
+    let found = get_or(number, sources[s], len(p.sources));
+    if (found == len(p.sources)) {
+      number[sources[s]] = found;
+      p.sources.append(sources[s]);
     }
-    source_of.append(found);
+    out.append(found);
     p.text_starts(found, 0);
-    if (s < len(other.starts)) {
-      p.starts[found] = both_in_order(p.starts[found], other.starts[s]);
+    if (s < len(starts)) {
+      p.starts[found] = both_in_order(p.starts[found], starts[s]);
+    }
+  }
+  return out;
+}
+
+// The facts of `other` added to `p`, with its sources after `p`'s; a source both read (the same SHA-1 and length) is one source.
+def Program.merge(inout p: Program, other: Program) {
+  let had = len(p.sources);
+  let source_of = p.source_ids(other.sources, other.starts);
+  var new_bytes = other.text_bytes;
+  for s in 0 .. len(source_of) {
+    if (source_of[s] < had) {
+      new_bytes -= other.sources[s].bytes - match (s == 0) { true => other.before_it(), false => 0, };
     }
   }
   for g in keys(other.facts) {

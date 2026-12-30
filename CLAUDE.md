@@ -211,6 +211,10 @@
   belong to the verb or to the noun the definitions decide 569 and 89% of those rightly, the network 529 and 71% after a minute of training,
   65% after 15; where the definitions keep both facts, 63% and 59%, and always the noun 71%. It infers a hidden type of a thing in 61 to 66%,
   a hidden preposition of a noun or a verb in 18 to 24%)
+- "Make questions faster" (settled as: a section holds its facts in blocks of up to 4,096, each packed by itself, with a directory of which
+  names each block has, and the facts that say what lies in what in blocks of their own; so a question unpacks the blocks that have what it
+  asks about, where it unpacked whole sections, and the answers are the same. A store with sections that a release before wrote is not read
+  any more; its sources are read again)
 
 The specification these add up to, as confirmed with the owner:
 

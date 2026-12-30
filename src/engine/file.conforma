@@ -2,11 +2,11 @@
 // records of a saved space - a kind, a length, the payload and a CRC-32 of the three - after a header of a magic word and
 // the format's number. No JSON and no text: names are the only strings, and they are the things' names.
 //
-//   file      "CFMEANING", the format (one byte: 6, or 8 when it has the record P or is a section), then the records. Formats 4 and 5
+//   file      "CFMEANING", the format (one byte: 6, or 9 when it has the record P or is a section), then the records. Formats 4 and 5
 //             are read too: their facts have the first place each was read alone and each source is one text, as they do not say where a
 //             dataset's rows start; and the sources of format 4 name nothing they were read by. Not read any more, so that their sources
-//             are to be read again: formats 1 to 3, which held the relations of the rule reader of releases before 5.0, and format 7, by
-//             which releases 10 and 11 wrote branches whose sections held their names themselves
+//             are to be read again: formats 1 to 3, which held the relations of the rule reader of releases before 5.0, and formats 7 and
+//             8, by which releases 10 to 12 wrote branches whose sections held their names themselves or were read whole
 //   record    kind (one byte), the payload's length (a varint), the payload, CRC-32 of the three (4 bytes, low byte first)
 //   'H'       pack(Head): 0 (the ratio a file was held to by releases before 4.6, which could be asked for a size), what
 //             was read (text bytes, parts, facts the reader gave, facts let go), how many names, facts (each
@@ -52,7 +52,7 @@ import "std:sign" as sign;
 import "program.conforma";
 
 const MAGIC: String = "CFMEANING";
-const FORMAT = 8;
+const FORMAT = 9;
 const PLAIN = 6;                // the format a file without P is written in: releases from 8.0 on read it
 const FIRST_FORMAT = 4;         // the oldest format this build reads: its sources name nothing they were read by
 const MAX_GRAIN = 12;          // the coarsest offsets a file holds: the 4 KiB window a sentence starts in (before 4.6)
@@ -834,9 +834,7 @@ def read_up_to(f: File, count: Int) -> Result<Bytes, String> with io {
     if (len(some) == 0) {
       break;
     }
-    for b in some {
-      out.append(b);
-    }
+    out = match (len(out) == 0) { true => some, false => list.concat(out, some), };
   }
   return Ok(out);
 }
@@ -880,25 +878,31 @@ def scan_records(data: Bytes, every: Bool) -> Result<List<Record>, String> {
   var c = Cursor(data, len(head) + 1);
   var out: List<Record> = [];
   while (c.at < len(data)) {
-    let start = c.at;
-    let kind = text(slice(data, c.at, c.at + 1));
-    c.at += 1;
-    let n = try c.varint();
-    if (n > len(data) - c.at || len(data) - c.at - n < 4) {
-      return Err("record " + kind + " at byte " + str(start) + " runs past the end of the file");
-    }
-    let payload = slice(data, c.at, c.at + n);
-    c.at += n;
-    if (every || kind == "E" || kind == "K") {
-      let crc = hash.crc32_more(0, slice(data, start, c.at));
-      if (crc != u32_at(data, c.at)) {
-        return Err("record " + kind + " at byte " + str(start) + " is damaged: its CRC-32 does not match");
-      }
-    }
-    c.at += 4;
-    out.append(Record(kind, start, payload));
+    let next = try c.record(every);
+    out.append(next);
   }
   return Ok(out);
+}
+
+// The next record; `every`: scan_records.
+def Cursor.record(inout c: Cursor, every: Bool) -> Result<Record, String> {
+  let start = c.at;
+  let kind = text(slice(c.data, c.at, c.at + 1));
+  c.at += 1;
+  let n = try c.varint();
+  if (n > len(c.data) - c.at || len(c.data) - c.at - n < 4) {
+    return Err("record " + kind + " at byte " + str(start) + " runs past the end of the file");
+  }
+  let payload = slice(c.data, c.at, c.at + n);
+  c.at += n;
+  if (every || kind == "E" || kind == "K") {
+    let crc = hash.crc32_more(0, slice(c.data, start, c.at));
+    if (crc != u32_at(c.data, c.at)) {
+      return Err("record " + kind + " at byte " + str(start) + " is damaged: its CRC-32 does not match");
+    }
+  }
+  c.at += 4;
+  return Ok(Record(kind, start, payload));
 }
 
 def inflated(r: Record) -> Result<Bytes, String> {
@@ -1006,8 +1010,8 @@ def checked(data: Bytes) -> Result<Checked, String> {
       return Err("record " + str(i + 1) + " is " + rs[i].kind + ", not " + kinds[i]);
     }
   }
-  if (format == 7) {
-    return Err("format 7 keeps names and wordings in every section of a branch, as releases 10 and 11 did: read its sources again");
+  if (format == 7 || format == 8) {
+    return Err("format " + str(format) + " is of a branch whose sections are kept as releases 10 to 12 kept them: read its sources again");
   }
   let digest = rs[e].payload;
   if (hash.sha256(slice(data, 0, rs[e].start)) != digest) {
@@ -1575,6 +1579,46 @@ def Rows.put(inout r: Rows, f: FileFact) {
 // The memory it takes, in bytes.
 def Rows.size(r: Rows) -> Int {
   return 25 * len(r.subjects) + 24 * len(r.others);
+}
+
+// The facts at some places, in their order there.
+def Rows.only(r: Rows, places: List<Int>) -> Rows {
+  if (len(places) == len(r.subjects)) {
+    return r;
+  }
+  var out = Rows.none();
+  for i in places {
+    out.subjects.append(r.subjects[i]);
+    out.kinds.append(r.kinds[i]);
+    out.other(r, i);
+    out.flags.append(r.flags[i]);
+    out.sources.append(r.sources[i]);
+    out.ats.append(r.ats[i]);
+  }
+  return out;
+}
+
+// The object of a fact of `from` as the one of the next here.
+def Rows.other(inout r: Rows, from: Rows, i: Int) {
+  let o = int(from.objects[i]);
+  if (o >= 0) {
+    r.objects.append(from.objects[i]);
+  } else {
+    r.others.append(from.others[-1 - o]);
+    r.objects.append(i32(-len(r.others)));
+  }
+}
+
+// More facts after these.
+def Rows.add(inout r: Rows, more: Rows) {
+  for i in 0 .. len(more.subjects) {
+    r.subjects.append(more.subjects[i]);
+    r.kinds.append(more.kinds[i]);
+    r.other(more, i);
+    r.flags.append(more.flags[i]);
+    r.sources.append(more.sources[i]);
+    r.ats.append(more.ats[i]);
+  }
 }
 
 def Rows.at(r: Rows, i: Int) -> FileFact {
