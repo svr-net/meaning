@@ -118,11 +118,17 @@ kept def ending(role: String) -> String {
   return slice(its, 1, len(its));
 }
 
+// What the grammar links a word of its own to: what a table tells it as (">of-helpers"), and what it is made of ("-th").
+kept def links_of(word: String) -> List<List<String>> {
+  return match all ("w:" + word) -[]-> () in fixed Meaning;
+}
+
 // What a word is told as by a table: "be" for "is" by "of-helpers". None for one that is not in it.
-kept def told_as(word: String, table: String) -> Option<String> {
-  let to = match all ("w:" + word) -[">" + table]-> () in fixed Meaning;
-  if (len(to) > 0) {
-    return Some(written(to[0][2]));
+def told_as(word: String, table: String) -> Option<String> {
+  for l in links_of(word) {
+    if (l[1] == ">" + table) {
+      return Some(written(l[2]));
+    }
   }
   return match (is_in(word, table)) { true => Some(word), false => None, };
 }
@@ -154,8 +160,8 @@ kept def all_makings(of: String) -> List<Making> {
 }
 
 // The word that a word is made of in a way no rule says, and by which suffix: "long" of "length", by "-th".
-kept def made_otherwise(word: String) -> Option<Making> {
-  for l in match all ("w:" + word) -[]-> () in fixed Meaning {
+def made_otherwise(word: String) -> Option<Making> {
+  for l in links_of(word) {
     if (starts_with(l[1], "-")) {
       return Some(Making(word, written(l[2]), l[1], "a"));
     }
