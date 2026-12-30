@@ -124,7 +124,7 @@ actor Keeper [pinned: true] {
 
   on Write() with io {
     if (failed == "") {
-      match (store.commit(inout program, growing.kept, previous)) {
+      match (committed(store, inout program, inout growing, previous)) {
         Ok(file) => {
           previous = file_digest(file);
         }
@@ -140,7 +140,7 @@ actor Keeper [pinned: true] {
     if (failed != "") {
       return Err(failed);
     }
-    let file = try store.commit(inout program, growing.kept, previous);
+    let file = try committed(store, inout program, inout growing, previous);
     let said = "wrote " + store.path() + ": " + holds_text(program, growing.kept, len(file));
     program = Program.empty();
     return Ok(said);
@@ -151,6 +151,12 @@ actor Keeper [pinned: true] {
 def added(inout p: Program, inout a: Adding, inout g: Growing, places: Places, facts: List<Bytes>, o: Options) -> Result<Unit, String> with io {
   let full = try a.add(inout p, places, facts, o);
   return g.add(full);
+}
+
+// A version written, once the store keeps every index it names.
+def committed(s: Store, inout p: Program, inout g: Growing, previous: Bytes) -> Result<Bytes, String> with io {
+  let sections = try g.settled();
+  return s.commit(inout p, sections, previous);
 }
 
 // What a branch holds, its sections and its program together.

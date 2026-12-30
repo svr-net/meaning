@@ -157,7 +157,7 @@ def holds_text(p: Program, sections: List<Section>, own: Int) -> String {
 
 // A program and the sections before it added up.
 def with_sections(p: Program, sections: List<Section>, own: Int) -> Section {
-  var all = Section([], 0, p.text_bytes, p.parts, p.read, len(p.names), len(p.facts), p.repeats, len(p.sources), own);
+  var all = Section([], 0, p.text_bytes, p.parts, p.read, len(p.kinds), len(p.names), len(p.facts), p.repeats, len(p.sources), own);
   for one in sections {
     all = all.plus(one);
   }
@@ -169,7 +169,7 @@ def sections_str(sections: List<Section>) -> String {
   var count = 0;
   for one in sections {
     size += one.size;
-    count += max(1, one.over);
+    count += one.over;
   }
   return match (count == 1) { true => "1 section of ", false => str(count) + " sections of ", } + str(size) + " bytes";
 }

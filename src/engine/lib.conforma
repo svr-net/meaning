@@ -232,10 +232,11 @@ def end_reading() -> Result<String, String> with io, actor_io {
       try p.growing.end(inout prog, at, src, from);
       forget_held();
       let read = held_in(p.growing, prog).read - p.read_before;
-      let sections = p.growing.kept;
-      let file = try store_of(p.branch).commit(inout prog, sections, p.previous);
+      let store = store_of(p.branch);
+      let previous = p.previous;
+      let file = try committed(store, inout prog, inout p.growing, previous);
       return Ok("read " + str(src.bytes) + " bytes, " + str(read) + " facts read, sha1 " + hex(src.sha1) + "; wrote " +
-                holds_text(prog, sections, len(file)));
+                holds_text(prog, p.growing.kept, len(file)));
     }
     None => {
       return Err("the text is not cut to its end (reading_last)");
@@ -344,7 +345,7 @@ def told_sources(branch: String) -> Result<String, String> with io {
   return Ok(text(try said()));
 }
 
-def told_facts(branch: String, most: Int) -> Result<String, String> with io {
+def told_facts(branch: String, most: Int) -> Result<String, String> with io, actor_io {
   let to = try create(SAID);
   try (try files_of(branch)).tell_facts(to, false, most);
   try close(to);
@@ -363,15 +364,15 @@ export def sources(branch: String) -> String with io {
   return ok_or_fail(told_sources(branch));
 }
 
-export def facts(branch: String, limit: Int) -> String with io {
+export def facts(branch: String, limit: Int) -> String with io, actor_io {
   return ok_or_fail(told_facts(branch, limit));
 }
 
-def told_names(branch: String, most: Int) -> Result<String, String> with io {
+def told_names(branch: String, most: Int) -> Result<String, String> with io, actor_io {
   return (try files_of(branch)).entities(most);
 }
 
-export def entities(branch: String, most: Int) -> String with io {
+export def entities(branch: String, most: Int) -> String with io, actor_io {
   return ok_or_fail(told_names(branch, most));
 }
 

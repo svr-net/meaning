@@ -2,10 +2,11 @@
 // records of a saved space - a kind, a length, the payload and a CRC-32 of the three - after a header of a magic word and
 // the format's number. No JSON and no text: names are the only strings, and they are the things' names.
 //
-//   file      "CFMEANING", the format (one byte: 6, or 7 when it has the record P), then the records. Formats 4 and 5 are read
-//             too: their facts have the first place each was read alone and each source is one text, as they do not say where a
-//             dataset's rows start; and the sources of format 4 name nothing they were read by. Formats 1 to 3 held the relations of the rule reader of releases
-//             before 5.0, which this one does not have: their sources are to be read again
+//   file      "CFMEANING", the format (one byte: 6, or 8 when it has the record P or is a section), then the records. Formats 4 and 5
+//             are read too: their facts have the first place each was read alone and each source is one text, as they do not say where a
+//             dataset's rows start; and the sources of format 4 name nothing they were read by. Not read any more, so that their sources
+//             are to be read again: formats 1 to 3, which held the relations of the rule reader of releases before 5.0, and format 7, by
+//             which releases 10 and 11 wrote branches whose sections held their names themselves
 //   record    kind (one byte), the payload's length (a varint), the payload, CRC-32 of the three (4 bytes, low byte first)
 //   'H'       pack(Head): 0 (the ratio a file was held to by releases before 4.6, which could be asked for a size), what
 //             was read (text bytes, parts, facts the reader gave, facts let go), how many names, facts (each
@@ -26,12 +27,14 @@
 //             subjects and the offsets are byte planes (format 1: varints, as `pack` writes a list of Int): the count, the
 //             width w (the bytes of the column's largest number), then w planes of one byte per number, the lowest byte
 //             first, so that DEFLATE sees each byte place of the numbers apart
-//   'P'       (only when the branch has sections) deflate(pack(List<Section>)): the files that hold what was read before what this
-//             one holds, in the order they were read, each a program file of its own named by its SHA-256 (sections.conforma)
+//   'P'       (only when the branch has sections) deflate(pack(List<Section>)): the indexes that list the files which hold what was
+//             read before what this one holds, in the order they were read, each by its SHA-256 (sections.conforma)
 //   'G'       (only in files of releases before 6.0) the space the facts expand into, stored with them. Nothing in it is a
 //             fact and no question uses it: a reader passes over it, and the next version of the branch is written without it
 //   'E'       the SHA-256 of every byte before this record: the version's digest
 //   'K'       (when the version is signed) the signer's Ed25519 public key (32 bytes) and its signature of the digest (64)
+//
+// A section is a file of records too, but of other columns, and no names (facts.conforma).
 //
 // A program is written whole, beside its file and renamed over it, so a reader sees one version or the next. It holds every
 // fact its program holds: no limit is put on its size, so that what is kept is all the text said, and the file is as small
@@ -49,7 +52,7 @@ import "std:sign" as sign;
 import "program.conforma";
 
 const MAGIC: String = "CFMEANING";
-const FORMAT = 7;
+const FORMAT = 8;
 const PLAIN = 6;                // the format a file without P is written in: releases from 8.0 on read it
 const FIRST_FORMAT = 4;         // the oldest format this build reads: its sources name nothing they were read by
 const MAX_GRAIN = 12;          // the coarsest offsets a file holds: the 4 KiB window a sentence starts in (before 4.6)
@@ -67,7 +70,7 @@ struct Head {
   grain: Int,
 }
 
-// A section of a branch: a file of its own, by its SHA-256, and what it holds (sections.conforma); or an index of several, and what
+// A section of a branch: a file of its own, by its SHA-256, and what it holds (sections.conforma); or an index of one or more, and what
 // they hold together.
 struct Section {
   digest: Bytes,
@@ -75,17 +78,18 @@ struct Section {
   text_bytes: Int,
   parts: Int,
   read: Int,
+  kinds: Int,
   names: Int,
   facts: Int,
   again: Int,        // the places where one more text says one of them
   sources: Int,
-  size: Int,         // the bytes of the file
+  size: Int,         // the bytes of the file, and of those it lists
 }
 
 // What two of them hold together.
 def Section.plus(a: Section, b: Section) -> Section {
-  return Section(a.digest, a.over, a.text_bytes + b.text_bytes, a.parts + b.parts, a.read + b.read, a.names + b.names, a.facts + b.facts,
-                 a.again + b.again, a.sources + b.sources, a.size + b.size);
+  return Section(a.digest, a.over, a.text_bytes + b.text_bytes, a.parts + b.parts, a.read + b.read, a.kinds + b.kinds, a.names + b.names,
+                 a.facts + b.facts, a.again + b.again, a.sources + b.sources, a.size + b.size);
 }
 
 struct NameCols {
@@ -299,13 +303,35 @@ def pack_facts(fc: FactCols) -> Bytes {
   put_raw(inout out, fc.flags);
   put_ints(inout out, fc.srcs);
   put_planes(inout out, fc.ats);
+  put_others(inout out, fc);
+  return out;
+}
+
+// Of the columns those of the values and the dates.
+def put_others(inout out: Bytes, fc: FactCols) {
   put_floats(inout out, fc.vals);
   put_raw(inout out, fc.units);
   put_raw(inout out, fc.attrs);
   put_ints(inout out, fc.years);
   put_raw(inout out, fc.months);
   put_raw(inout out, fc.days);
-  return out;
+}
+
+// An object that is no name put in its columns.
+def FactCols.other(inout fc: FactCols, o: Obj) {
+  match (o) {
+    Val(bits, unit, attr) => {
+      fc.vals.append(float_from_bits(bits));
+      fc.units.append(unit);
+      fc.attrs.append(attr);
+    }
+    When(y, m, d) => {
+      fc.years.append(int(y));
+      fc.months.append(m);
+      fc.days.append(d);
+    }
+    Ent(_) => {}
+  }
 }
 
 // One DEFLATE stream of `data`, made a mebibyte at a time (each piece with the one before as its window), so that what
@@ -377,50 +403,45 @@ struct Ordered {
 }
 
 def Program.ordered(p: Program) -> Ordered {
-  // the names the file holds, in the order of their bytes: a name's number in the file is its place there
   var named: List<NameAt> = [];
   for i in 0 .. len(p.names) {
     named.append(NameAt(p.names[i], i));
   }
   list.sort_by(inout named, name_at_less);
-  var renum = none_yet(len(p.names));
-  for k in 0 .. len(named) {
-    renum[named[k].i] = k;
-  }
+  let names = list.collect(named, fn(n: NameAt) => n.i);
+  let kinds = list.sorted_by(p.used(), fn(a: Int, b: Int) => kind_less(p.kinds[a], p.kinds[b]));
+  var rows = p.rows_by(names, kinds);
+  list.sort_by(inout rows, row_less);
+  return Ordered(list.collect(names, fn(i: Int) => p.names[i]), list.collect(kinds, fn(k: Int) => p.kinds[k]), rows);
+}
 
-  // the kinds the facts are of, in the order of their path and words: a kind's number in the file is its place there
-  var used: List<Bool> = [];
-  for k in p.kinds {
-    used.append(false);
-  }
+// The kinds that facts are of.
+def Program.used(p: Program) -> List<Int> {
+  var used = list.collect(p.kinds, fn(k: Kind) => false);
   for g in keys(p.facts) {
     used[g.rel] = true;
   }
-  var kinds: List<Kind> = [];
-  for k in 0 .. len(p.kinds) {
-    if (used[k]) {
-      kinds.append(p.kinds[k]);
-    }
-  }
-  list.sort_by(inout kinds, kind_less);
-  var file_kind: Map<Kind, Int> = map();
-  for k in 0 .. len(kinds) {
-    file_kind[kinds[k]] = k;
-  }
-  var krenum: List<Int> = [];
-  for k in 0 .. len(p.kinds) {
-    krenum.append(match (used[k]) { true => file_kind[p.kinds[k]], false => -1, });
-  }
+  return list.keep(list.range(0, len(p.kinds)), fn(k: Int) => used[k]);
+}
 
-  // the facts, ordered by kind, object and subject
+// The rows of a program's facts, with the names and the kinds in the order given: a name's number in the file is its place there, and so is a
+// kind's.
+def Program.rows_by(p: Program, names: List<Int>, kinds: List<Int>) -> List<Row> {
+  var renum = none_yet(len(p.names));
+  for k in 0 .. len(names) {
+    renum[names[k]] = k;
+  }
+  var krenum = none_yet(len(p.kinds));
+  for k in 0 .. len(kinds) {
+    krenum[kinds[k]] = k;
+  }
   var rows: List<Row> = [];
   for g in keys(p.facts) {
     for w in p.places(g) {
       rows.append(row_of(g, w, renum, krenum));
     }
   }
-  list.sort_by(inout rows, row_less);
-  return Ordered(list.collect(named, fn(n: NameAt) => n.n), kinds, rows);
+  return rows;
 }
 
 // The program as reading its file would give it: its names, kinds and facts in the file's order, so that what is told in the
@@ -462,6 +483,22 @@ def encode_body(p: Program, sections: List<Section>) -> Bytes {
   }
   let names = len(o.names);
 
+  var out: Bytes = bytes(MAGIC);
+  out.append(match (len(sections) > 0) { true => u8(FORMAT), false => u8(PLAIN), });
+  put_record(inout out, "H", pack(Head(0, p.text_bytes, p.parts, p.read, p.let_go, names, p.held(), len(p.sources), p.previous,
+                                       grain)));
+  put_record(inout out, "S", squeezed(pack(source_rows(p))));
+  put_record(inout out, "N", squeezed(pack_names(nc)));
+  put_record(inout out, "R", squeezed(pack(o.kinds)));
+  put_record(inout out, "F", squeezed(pack_facts(fact_cols(o.rows, grain))));
+  if (len(sections) > 0) {
+    put_record(inout out, "P", squeezed(pack(sections)));
+  }
+  return out;
+}
+
+// Facts in their order as columns.
+def fact_cols(rows: List<Row>, grain: Int) -> FactCols {
   var fc = FactCols(runs: [], kinds: [], objs: [], subs: [], flags: [], srcs: [], ats: [], vals: [], units: [], attrs: [], years: [],
                     months: [], days: []);
   var run_rel = -1;
@@ -469,7 +506,7 @@ def encode_body(p: Program, sections: List<Section>) -> Bytes {
   var prev_obj = -1;
   var prev_same = Row(-1, -1, 0, 0, -1, 0, Ent(-1), 0, 0);
   var prev_src = 0;
-  for r in o.rows {
+  for r in rows {
     if (r.rel != run_rel) {
       if (run_n > 0) {
         fc.runs.append(run_rel);
@@ -486,15 +523,8 @@ def encode_body(p: Program, sections: List<Section>) -> Bytes {
         fc.objs.append(match (prev_obj < 0) { true => o, false => o - prev_obj, });
         prev_obj = o;
       }
-      Val(bits, unit, attr) => {
-        fc.vals.append(float_from_bits(bits));
-        fc.units.append(unit);
-        fc.attrs.append(attr);
-      }
-      When(y, m, d) => {
-        fc.years.append(int(y));
-        fc.months.append(m);
-        fc.days.append(d);
+      _ => {
+        fc.other(r.o);
       }
     }
     let same = prev_same.rel == r.rel && prev_same.okind == r.okind && prev_same.okey == r.okey && prev_same.okey2 == r.okey2;
@@ -509,19 +539,7 @@ def encode_body(p: Program, sections: List<Section>) -> Bytes {
     fc.runs.append(run_rel);
     fc.runs.append(run_n);
   }
-
-  var out: Bytes = bytes(MAGIC);
-  out.append(match (len(sections) > 0) { true => u8(FORMAT), false => u8(PLAIN), });
-  put_record(inout out, "H", pack(Head(0, p.text_bytes, p.parts, p.read, p.let_go, names, p.held(), len(p.sources), p.previous,
-                                       grain)));
-  put_record(inout out, "S", squeezed(pack(source_rows(p))));
-  put_record(inout out, "N", squeezed(pack_names(nc)));
-  put_record(inout out, "R", squeezed(pack(o.kinds)));
-  put_record(inout out, "F", squeezed(pack_facts(fc)));
-  if (len(sections) > 0) {
-    put_record(inout out, "P", squeezed(pack(sections)));
-  }
-  return out;
+  return fc;
 }
 
 // A source as the file holds it.
@@ -749,14 +767,21 @@ def read_fact_cols(data: Bytes, format: Int) -> Result<FactCols, String> {
   let flags = try c.raw();
   let srcs = try c.ints();
   let ats = try c.numbers(planes);
-  let vals = try c.floats();
-  let units = try c.raw();
-  let attrs = try c.raw();
-  let years = try c.ints();
-  let months = try c.raw();
-  let days = try c.raw();
+  let its = try c.others();
   try c.ended("the facts' record");
-  return Ok(FactCols(runs, kinds, objs, subs, flags, srcs, ats, vals, units, attrs, years, months, days));
+  return Ok(FactCols(runs, kinds, objs, subs, flags, srcs, ats, its.vals, its.units, its.attrs, its.years, its.months, its.days));
+}
+
+// The columns put_others writes.
+def Cursor.others(inout c: Cursor) -> Result<FactCols, String> {
+  var out = FactCols.none();
+  out.vals = try c.floats();
+  out.units = try c.raw();
+  out.attrs = try c.raw();
+  out.years = try c.ints();
+  out.months = try c.raw();
+  out.days = try c.raw();
+  return Ok(out);
 }
 
 struct Record {
@@ -834,12 +859,6 @@ def sources_at(path: String) -> Result<List<Source>, String> with io {
   }
   let rows: List<SourceRow> = try unpack(try inflated(rs[0]));
   return Ok(list.collect(rows, fn(r: SourceRow) => Source(r.sha1, r.bytes, r.words)));
-}
-
-// Its kinds of link.
-def kinds_at(path: String) -> Result<List<Kind>, String> with io {
-  let rs = try records_at(path, ["R"]);
-  return match (len(rs) == 0) { true => Err(path + ": not a meaning program"), false => unpack(try inflated(rs[0])), };
 }
 
 // The records of a file; with `every` false, the CRC-32 of the records only the digest record E and the signature K are
@@ -987,6 +1006,9 @@ def checked(data: Bytes) -> Result<Checked, String> {
       return Err("record " + str(i + 1) + " is " + rs[i].kind + ", not " + kinds[i]);
     }
   }
+  if (format == 7) {
+    return Err("format 7 keeps names and wordings in every section of a branch, as releases 10 and 11 did: read its sources again");
+  }
   let digest = rs[e].payload;
   if (hash.sha256(slice(data, 0, rs[e].start)) != digest) {
     try records(data);
@@ -1017,7 +1039,20 @@ def decode_into(data: Bytes, inout p: Program) -> Result<Decoded, String> {
   let k = try checked(data);
   var c = try columns(k.rs, k.format);
   try c.with_facts(k.rs[4], k.format);
-  p = c.begun();
+  p = try c.program();
+  return Ok(Decoded(k.sections, c.head, k.digest, k.signer));
+}
+
+// Everything the columns hold as a program.
+def Columns.program(c: Columns) -> Result<Program, String> {
+  var p = c.begun();
+  var to = c.numbers_in(inout p);
+  try c.facts(inout p, inout to);
+  return Ok(p);
+}
+
+// The names, the kinds and the sources of the columns put in an empty program, and which numbers they have there.
+def Columns.numbers_in(c: Columns, inout p: Program) -> Numbers {
   // A file written before names were one in any case may hold two spellings of one name: they become one (`remap`, from a
   // name's number in the file to its number in the program), and so may two of its facts.
   var to = Numbers([], [], []);
@@ -1032,8 +1067,7 @@ def decode_into(data: Bytes, inout p: Program) -> Result<Decoded, String> {
   p.sources = c.sources;
   p.starts = c.starts;
   to.sources = list.range(0, len(c.sources));
-  try c.facts(inout p, inout to);
-  return Ok(Decoded(k.sections, c.head, k.digest, k.signer));
+  return to;
 }
 
 // A program file set up for the questions asked of it: its names, found by a word's key, and its facts, unpacked once a question
@@ -1091,7 +1125,7 @@ def Lookup.size(l: Lookup) -> Int {
   let c = l.columns;
   let names = list.fold(c.names, 0, fn(sum: Int, n: Named) => sum + 40 + match (len(n.name) > 15) { true => len(n.name) + 16, false => 0, });
   let starts = list.fold(c.starts, 0, fn(sum: Int, its: List<Int>) => sum + len(its));
-  let facts = 25 * len(l.rows.subjects) + 24 * len(l.rows.others) + list.fold(l.facts, 0, fn(sum: Int, r: Record) => sum + len(r.payload));
+  let facts = l.rows.size() + list.fold(l.facts, 0, fn(sum: Int, r: Record) => sum + len(r.payload));
   return names + 8 * (len(l.keys) + starts) + facts;
 }
 
@@ -1142,10 +1176,10 @@ def Lookup.about(inout l: Lookup, about: List<String>, way: Int, also: List<Stri
     l.columns.cols = FactCols.none();
   }
   l.facts = [];
-  var to = Numbers(none_yet(len(l.columns.names)), none_yet(len(l.columns.kinds)), none_yet(len(l.columns.sources)));
+  var to = Numbers.none(l.columns);
   var last = Last.none(true);
   let wanted = l.ends_of(ends);
-  for i in l.rows.naming(names, way, list.collect(l.columns.kinds, fn(k: Kind) => k.lies())) {
+  for i in l.rows.naming(names, way) {
     if (len(ends) == 0 || l.rows.has_end(i, wanted)) {
       let f = l.rows.at(i);
       try l.columns.put(inout p, inout to, inout last, f);
@@ -1213,14 +1247,49 @@ struct Numbers {
   sources: List<Int>,
 }
 
+def Numbers.none(c: Columns) -> Numbers {
+  return Numbers(none_yet(len(c.names)), none_yet(len(c.kinds)), none_yet(len(c.sources)));
+}
+
 def columns(rs: List<Record>, format: Int) -> Result<Columns, String> {
   let head: Head = try unpack(rs[0].payload);
-  let rows = try sources_of(try inflated(rs[1]), format);
+  var c = try columns_of(head, try sources_of(try inflated(rs[1]), format));
   let nc = try read_name_cols(try inflated(rs[2]));
   let file_kinds: List<Kind> = try unpack(try inflated(rs[3]));
   if (len(head.previous) != 32) {
     return Err("the head's previous digest is not 32 bytes");
   }
+  if (len(nc.shared) != len(nc.rest) || len(nc.shared) != len(nc.kinds) || len(nc.shared) != head.names) {
+    return Err("the names' columns do not hold " + str(head.names) + " names");
+  }
+  var before: Bytes = [];
+  var names: List<Named> = [];
+  for k in 0 .. len(nc.shared) {
+    if (nc.shared[k] < 0 || nc.shared[k] > len(before) || nc.kinds[k] > 1) {
+      return Err("name " + str(k) + " is not written as a name");
+    }
+    var b = slice(before, 0, nc.shared[k]);
+    for x in bytes(nc.rest[k]) {
+      b.append(x);
+    }
+    let n = Named(text(b), nc.kinds[k] == 1);
+    if (k > 0 && !name_less(names[k - 1], n)) {
+      return Err("name " + str(k) + " is out of order or written twice");
+    }
+    names.append(n);
+    before = b;
+  }
+  for k in 1 .. len(file_kinds) {
+    if (!kind_less(file_kinds[k - 1], file_kinds[k])) {
+      return Err("kind " + str(k) + " is out of order or written twice");
+    }
+  }
+  c.names = names;
+  c.kinds = file_kinds;
+  return Ok(c);
+}
+
+def columns_of(head: Head, rows: List<SourceRow>) -> Result<Columns, String> {
   if (head.grain < 0 || head.grain > MAX_GRAIN) {
     return Err("the head's grain " + str(head.grain) + " is not one a file holds (0 to " + str(MAX_GRAIN) + ")");
   }
@@ -1248,32 +1317,7 @@ def columns(rs: List<Record>, format: Int) -> Result<Columns, String> {
   if (len(sources) != head.sources) {
     return Err("the head counts " + str(head.sources) + " sources; the file holds " + str(len(sources)));
   }
-  if (len(nc.shared) != len(nc.rest) || len(nc.shared) != len(nc.kinds) || len(nc.shared) != head.names) {
-    return Err("the names' columns do not hold " + str(head.names) + " names");
-  }
-  var before: Bytes = [];
-  var names: List<Named> = [];
-  for k in 0 .. len(nc.shared) {
-    if (nc.shared[k] < 0 || nc.shared[k] > len(before) || nc.kinds[k] > 1) {
-      return Err("name " + str(k) + " is not written as a name");
-    }
-    var b = slice(before, 0, nc.shared[k]);
-    for x in bytes(nc.rest[k]) {
-      b.append(x);
-    }
-    let n = Named(text(b), nc.kinds[k] == 1);
-    if (k > 0 && !name_less(names[k - 1], n)) {
-      return Err("name " + str(k) + " is out of order or written twice");
-    }
-    names.append(n);
-    before = b;
-  }
-  for k in 1 .. len(file_kinds) {
-    if (!kind_less(file_kinds[k - 1], file_kinds[k])) {
-      return Err("kind " + str(k) + " is out of order or written twice");
-    }
-  }
-  return Ok(Columns(head, sources, starts, names, file_kinds, FactCols.none()));
+  return Ok(Columns(head, sources, starts, [], [], FactCols.none()));
 }
 
 // The facts' columns unpacked too, from their record.
@@ -1281,8 +1325,7 @@ def Columns.with_facts(inout c: Columns, facts: Record, format: Int) -> Result<U
   let fc = try read_fact_cols(try inflated(facts), format);
   let total = c.head.facts;
   if (len(fc.kinds) != total || len(fc.subs) != total || len(fc.flags) != total || len(fc.srcs) != total || len(fc.ats) != total ||
-      len(fc.runs) % 2 != 0 || len(fc.units) != len(fc.vals) || len(fc.attrs) != len(fc.vals) || len(fc.months) != len(fc.years) ||
-      len(fc.days) != len(fc.years)) {
+      len(fc.runs) % 2 != 0 || !fc.others_fit()) {
     return Err("the facts' columns do not hold " + str(total) + " facts");
   }
   c.cols = fc;
@@ -1330,13 +1373,35 @@ def Walk.start() -> Walk {
   return Walk(0, 0, -1, 0, 0, 0, 0, 0, -1, Ent(-1), -1);
 }
 
+// Whether each value has its unit and what it measures, and each year its month and day.
+def FactCols.others_fit(fc: FactCols) -> Bool {
+  return len(fc.units) == len(fc.vals) && len(fc.attrs) == len(fc.vals) && len(fc.months) == len(fc.years) && len(fc.days) == len(fc.years);
+}
+
+// The next value (1) or date (2) of the columns.
+def FactCols.other_at(fc: FactCols, inout w: Walk, okind: Int) -> Result<Obj, String> {
+  if (okind == 1 && w.value < len(fc.vals)) {
+    w.value += 1;
+    return Ok(Val(float_bits(fc.vals[w.value - 1]), fc.units[w.value - 1], fc.attrs[w.value - 1]));
+  }
+  if (okind == 2 && w.date < len(fc.years)) {
+    w.date += 1;
+    return Ok(When(i32(fc.years[w.date - 1]), fc.months[w.date - 1], fc.days[w.date - 1]));
+  }
+  return Err(match (okind) { 1 => "the values' column ends early", 2 => "the dates' column ends early", _ => "a fact has an object of no kind", });
+}
+
+def FactCols.ended(fc: FactCols, w: Walk) -> Bool {
+  return w.value == len(fc.vals) && w.date == len(fc.years);
+}
+
 // The next fact of the columns; None after the last.
 def Columns.next(c: Columns, inout w: Walk) -> Result<Option<FileFact>, String> {
   let i = w.fact;
   let total = c.head.facts;
   if (w.left == 0) {
     if (w.run * 2 == len(c.cols.runs)) {
-      if (i != total || w.name != len(c.cols.objs) || w.value != len(c.cols.vals) || w.date != len(c.cols.years)) {
+      if (i != total || w.name != len(c.cols.objs) || !c.cols.ended(w)) {
         return Err("the facts' columns hold more than the head counts");
       }
       return Ok(None);
@@ -1360,32 +1425,18 @@ def Columns.next(c: Columns, inout w: Walk) -> Result<Option<FileFact>, String> 
       }
       let id = match (w.last_name < 0) { true => c.cols.objs[w.name], false => w.last_name + c.cols.objs[w.name], };
       w.name += 1;
-      if (id < 0 || id >= len(c.names)) {
+      if (id < 0 || id >= c.head.names) {
         return Err("fact " + str(i) + " names an object that is not among the names");
       }
       w.last_name = id;
       o = Ent(id);
     }
-    1 => {
-      if (w.value >= len(c.cols.vals)) {
-        return Err("the values' column ends early");
-      }
-      o = Val(float_bits(c.cols.vals[w.value]), c.cols.units[w.value], c.cols.attrs[w.value]);
-      w.value += 1;
-    }
-    2 => {
-      if (w.date >= len(c.cols.years)) {
-        return Err("the dates' column ends early");
-      }
-      o = When(i32(c.cols.years[w.date]), c.cols.months[w.date], c.cols.days[w.date]);
-      w.date += 1;
-    }
     _ => {
-      return Err("fact " + str(i) + " has an object of no kind");
+      o = try c.cols.other_at(inout w, int(c.cols.kinds[i]));
     }
   }
   let s = match (o == w.last) { true => w.last_s + c.cols.subs[i], false => c.cols.subs[i], };
-  if (s < 0 || s >= len(c.names) || c.cols.flags[i] > 3) {
+  if (s < 0 || s >= c.head.names || c.cols.flags[i] > 3) {
     return Err("fact " + str(i) + " names a subject that is not among the names");
   }
   w.source += c.cols.srcs[i];
@@ -1477,7 +1528,7 @@ struct Rows {
   kinds: List<I32>,
   objects: List<I32>,    // a name; or -1 for others[0], -2 for the next, and so on
   others: List<Obj>,     // the values and the dates
-  flags: Bytes,
+  flags: Bytes,          // 1 denied, 2 hedged; and, times 4, what its kind says of the two names (Kind.lies)
   sources: List<I32>,
   ats: List<Int>,
 }
@@ -1487,25 +1538,13 @@ def Rows.none() -> Rows {
 }
 
 def Columns.rows(c: Columns) -> Result<Rows, String> {
+  let lies = list.collect(c.kinds, fn(k: Kind) => k.lies());
   var out = Rows.none();
   var w = Walk.start();
   while (true) {
     match (try c.next(inout w)) {
       Some(f) => {
-        out.subjects.append(i32(f.s));
-        out.kinds.append(i32(f.rel));
-        match (f.o) {
-          Ent(o) => {
-            out.objects.append(i32(o));
-          }
-          _ => {
-            out.others.append(f.o);
-            out.objects.append(i32(-len(out.others)));
-          }
-        }
-        out.flags.append(u8(f.flags));
-        out.sources.append(i32(f.source));
-        out.ats.append(f.at);
+        out.put(FileFact(f.s, f.rel, f.o, f.flags | lies[f.rel] << 2, f.source, f.at));
       }
       None => {
         return Ok(out);
@@ -1515,6 +1554,29 @@ def Columns.rows(c: Columns) -> Result<Rows, String> {
   return Ok(out);
 }
 
+// One more fact; its flags as the rows have them.
+def Rows.put(inout r: Rows, f: FileFact) {
+  r.subjects.append(i32(f.s));
+  r.kinds.append(i32(f.rel));
+  match (f.o) {
+    Ent(o) => {
+      r.objects.append(i32(o));
+    }
+    _ => {
+      r.others.append(f.o);
+      r.objects.append(i32(-len(r.others)));
+    }
+  }
+  r.flags.append(u8(f.flags));
+  r.sources.append(i32(f.source));
+  r.ats.append(f.at);
+}
+
+// The memory it takes, in bytes.
+def Rows.size(r: Rows) -> Int {
+  return 25 * len(r.subjects) + 24 * len(r.others);
+}
+
 def Rows.at(r: Rows, i: Int) -> FileFact {
   let o = int(r.objects[i]);
   return FileFact(int(r.subjects[i]), int(r.kinds[i]), match (o >= 0) { true => Ent(o), false => r.others[-1 - o], }, int(r.flags[i]),
@@ -1522,15 +1584,15 @@ def Rows.at(r: Rows, i: Int) -> FileFact {
 }
 
 // The numbers of the facts that name one of some names (of each name of the file, whether it is one) or, with `way` UP or DOWN, that say
-// what one of them lies in or what lies in it; `lies`: Kind.lies of each kind of the file.
-def Rows.naming(r: Rows, names: List<Bool>, way: Int, lies: List<Int>) -> List<Int> {
+// what one of them lies in or what lies in it.
+def Rows.naming(r: Rows, names: List<Bool>, way: Int) -> List<Int> {
   var out: List<Int> = [];
   for i in 0 .. len(r.subjects) {
     let o = int(r.objects[i]);
     let its = names[int(r.subjects[i])];
     let of_it = o >= 0 && names[o];
     if (its || of_it) {
-      let lie = lies[int(r.kinds[i])];
+      let lie = int(r.flags[i] >> 2);
       if (way == 0 || (its && lie == way) || (of_it && lie != 0 && lie != way)) {
         out.append(i);
       }

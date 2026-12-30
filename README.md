@@ -25,9 +25,9 @@ binary, in the bytes the space keeps; no text of a grammar or a list is kept, an
 word, link, suffix or name, and where that is kept. `tests/index_test.mjs` reads the files with code of its own and fails when the index
 lacks anything that is in them; every release has to pass it.
 
-Release 11.0.0, program format 7, built with Conforma 6.0.0. Releases up to 10.7.0 were built from text files of the grammar, its words and
-the lists, and their index held 20 of those 111,268 parts; branches they wrote are read as before. Every release passes the quality gate of
-`tests/quality` (below), and carries its report.
+Release 12.0.0, program format 8, built with Conforma 6.1.0. A branch in one file that a release from 5.0 on wrote is read as before; one
+with sections, which releases 10 and 11 wrote of large texts, is refused, and its sources are to be read again. Every release passes the
+quality gate of `tests/quality` (below), and carries its report.
 
 ## How it works
 
@@ -186,14 +186,15 @@ the lists, and their index held 20 of those 111,268 parts; branches they wrote a
 | `N` | the names in byte order, front-coded, each marked kind or individual |
 | `R` | the kinds of fact, each once (the grammar's path and words), in byte order |
 | `F` | the facts, each once for every text that says it, as columns: runs of one kind, objects and subjects as differences, flags (denied, hedged), source and offset, values and dates; the objects, subjects and offsets as byte planes (each byte place of the numbers apart, for DEFLATE) |
-| `P` | (a branch with sections) the files that hold what was read before: the SHA-256 of each section, or of an index of sections, its size and its counts |
+| `P` | (a branch with sections) the indexes that list the files which hold what was read before: the SHA-256 of each, its size and its counts |
 | `E` | the SHA-256 of every byte before it |
 | `K` | (signed versions) the signer's Ed25519 public key and its signature of the digest |
 
 A file that fails a check (a CRC, the digest, the signature, the order of names, a fact written twice, a count) is refused
 whole. A file written before 6.0.0 may hold the space its facts expand into (a `G` record before `E`): it is passed over, and
-gone when the branch is next written. A file with a `P` record is of format 7, any other of format 6, which releases from 8.0.0 on read
-too. Files of formats 4 (before 5.2.0) and 5 (before 8.0.0) are read: they hold the first place of each fact alone
+gone when the branch is next written. A file with a `P` record is of format 8, any other of format 6, which releases from 8.0.0 on read
+too. A branch with sections that a release before this format wrote (format 7) is refused, with the advice to read its sources again: its
+sections held their names themselves. Files of formats 4 (before 5.2.0) and 5 (before 8.0.0) are read: they hold the first place of each fact alone
 and not where the rows of a dataset start, so that all rows count as one text until the source is read again; and the sources of
 format 4 name no grammar. Files of formats 1 to 3 hold the relations of a rule reader this release does not have, and are refused with the
 advice to read their sources again. The SHA-256 is checked once over the whole file; a record's CRC is checked only when it fails. A branch's file is written beside it, forced to the device and renamed over it, so a reader sees one version or the
@@ -204,17 +205,25 @@ next; each version names the digest of the one it replaced.
 A text can be larger than any memory, so a branch is not one file that is read and written whole. What was read first lies in
 sections, what was read last in the branch's own file:
 
-- **A section** is a program file like any other, `sections/<first two digits>/<SHA-256>.section`. It holds 524,288 facts or a little more (as
+- **A section** is a file of facts, `sections/<first two digits>/<SHA-256>.section`. It holds 524,288 facts or a little more (as
   many as a question's space holds whole), ends where a text ends, and is never written again. A single text that says more than twice as many,
-  such as a book of 40 MB or a corpus in one plain file, is cut between two of its sentences.
+  such as a book of 40 MB or a corpus in one plain file, is cut between two of its sentences. It has the records `H`, `S` and `F`,
+  and no name and no wording: its facts say the numbers of theirs (`src/engine/facts.conforma`). They stand in the order of the text, which
+  names again and again what it is about. So each name and wording is written as how many places back it stood last, one byte, and by its number
+  only where the section has it for the first time.
+- **An index** holds the names and wordings of up to 16 sections, each once, however many of them say it, and which of them do
+  (`src/engine/texts.conforma`). They lie in order, a name with its last word first, so that "oil price" and "house price" lie beside
+  "price": a name is found with all its kinds by reading one page of 1,024 texts or two, and so is the name a number stands for. A section gets
+  an index of its own when it is written; 16 of those are made one, a page of each at a time, and take their place.
 - **Reading more** adds to the branch's own file, and once that is full it becomes the next section. Nothing written before is read or
   written again, so a branch grows by what is added, however large it is.
 - **A question** needs only the facts that name what it asks about, and then, step by step, those that say what that lies in or what lies in
-  it, until none says more. An index for each 16 sections says which sections name a thing, and whether they say what it lies in or what lies
-  in it, so that a walk up or down opens only the sections where it goes on. An index of 16 indexes takes their place, and so on. The facts
+  it, until none says more. The index says too of each name which sections say what it lies in or what lies
+  in it, so that a walk up or down opens only the sections where it goes on. Of 256 indexes a further index says in which of them a name is,
+  16 of those are made one, and so on, so that a branch names few files however large it is. The facts
   found are joined to one program, each with the text it is of, and the question is asked of that as of any other.
-- **Every section has an actor**, and so has every index. It is there as soon as it is asked: it reads and unpacks its file for the first
-  question and answers the next from memory, which stays true, as a section is never written again. A question asks all the sections it
+- **Every section has an actor**, and so has every index. It is there as soon as it is asked: it reads and unpacks its file, or of an index
+  the pages it needs, for the first question and answers the next from memory, which stays true, as a section is never written again. A question asks all the sections it
   needs at once, so they are read on all threads, and takes the answers in the order of the sections, so that what it finds does not depend
   on which was first. At most four full sections are being read at once, and at most 128 MiB of them stay unpacked: each says with its
   answer what it holds, and those that answered longest ago are let go when there is no more room.

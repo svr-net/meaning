@@ -56,11 +56,6 @@ def noun_class(w: String) -> Bool {
   return list.any(classes(w), fn(c: String) => starts_with(c, ".n-") || list.contains([".n", ".s", ".t", ".i", ".p"], c));
 }
 
-// Whether it is listed as a verb.
-def verb_class(w: String) -> Bool {
-  return list.any(classes(w), fn(c: String) => starts_with(c, ".v") || starts_with(c, ".q") || starts_with(c, ".w"));
-}
-
 // Whether it is listed at all.
 def listed(w: String) -> Bool {
   return len(classes(w)) > 0;

@@ -15,7 +15,7 @@ import "english.conforma";
 import "language.conforma";
 
 // The engine's release (.github/release.sh reads it here).
-const RELEASE: String = "11.0.0";
+const RELEASE: String = "12.0.0";
 
 // A name of the program: a thing the text names, and whether it names a kind of thing (a dog) or one individual (Rex). Bill
 // the person and a bill are two names.
@@ -578,7 +578,7 @@ def Program.end_str(p: Program, o: Obj) -> String {
     }
     Val(bits, unit, attr) => {
       let v = float_from_bits(bits);
-      return match (v == floor(v) && abs(v) < 1e15) { true => str(int(v)), false => shortest(v), };
+      return match (abs(v) < 1e15 && v == floor(v)) { true => str(int(v)), false => shortest(v), };
     }
     When(y, m, d) => {
       var out = match (y < 0) { true => str(-y) + " BC", false => str(y), };

@@ -1,0 +1,625 @@
+// Texts kept in a file, each once and in order, with which of many things have it: the words of some books, the names on some lists.
+// Such a file is written once and only read after. The order is that of the texts in small letters and then of their bytes, so that a
+// text is found in any case and all that start alike lie together. The texts of a thing are numbered in that order: a thing need
+// keep no more of a text than its number, and the file says which text that is.
+//
+// Texts lie in pages of TEXTS_PAGE. A text is found by the table, which says how each page starts and is read once, and by one page or two;
+// so is the text a number stands for, as the table says too how many texts of each thing come before each page. Files are merged
+// into one a page of each at a time, so that one of any size is made in the memory of a few pages and of the table.
+//
+//   file    "CFTEXTS", a format byte (1), the things' records, each with its CRC-32 after it, the pages, the table, the foot
+//   page    how many texts, then, each after its length, deflate(for each text the bytes it shares with the one before), deflate(the bytes
+//           each adds and a line end), deflate(for each text how many things have it; for each of those pairs its mark, a byte); then of
+//           each pair the thing, in as many bits as the things need, the lowest of a byte first. Then CRC-32
+//   table   deflate(for each page: its first text after its length; the bytes of the page; for each thing how many of its texts it has).
+//           Then CRC-32
+//   foot    how many things, bytes in each record, texts, pairs, pages, where the table starts (8 bytes each, the lowest first) and
+//           their CRC-32
+// Numbers without a width are varints: seven bits a byte, the lowest first, and one more that says whether another follows.
+
+import "std:deflate";
+import "std:files";
+import "std:hash";
+import "std:list";
+import "std:text";
+
+const TEXTS_WORD: String = "CFTEXTS";
+const TEXTS_PAGE = 1024;
+const TEXTS_FOOT = 52;
+
+// A text of one line, the things that have it, in their order, and a mark for each of them.
+struct TextEntry {
+  text: String,
+  things: List<Int>,
+  marks: Bytes,
+}
+
+// That a thing has a text: which of its texts it is, and how the pair is marked.
+struct TextOf {
+  text: String,
+  thing: Int,
+  number: Int,
+  mark: Int,
+}
+
+def text_before(a: String, b: String) -> Bool {
+  let x = lower(a);
+  let y = lower(b);
+  return x < y || (x == y && a < b);
+}
+
+def put_number(inout out: Bytes, n: Int) {
+  var x = n;
+  while (x >= 128) {
+    out.append(u8(x & 127 | 128));
+    x = x >> 7;
+  }
+  out.append(u8(x));
+}
+
+def put_all(inout out: Bytes, more: Bytes) {
+  for b in more {
+    out.append(b);
+  }
+}
+
+def put_wide(inout out: Bytes, n: Int, count: Int) {
+  for i in 0 .. count {
+    out.append(u8(n >> 8 * i & 255));
+  }
+}
+
+// Bytes read one after another; a number past their end is 0, and `at` tells.
+struct Taken {
+  data: Bytes,
+  at: Int,
+}
+
+def Taken.number(inout t: Taken) -> Int {
+  var out = 0;
+  var shift = 0;
+  while (t.at < len(t.data) && shift < 63) {
+    let b = int(t.data[t.at]);
+    t.at += 1;
+    out = out | (b & 127) << shift;
+    if (b < 128) {
+      return out;
+    }
+    shift += 7;
+  }
+  return 0;
+}
+
+def Taken.wide(inout t: Taken, count: Int) -> Int {
+  var out = 0;
+  for i in 0 .. count {
+    if (t.at < len(t.data)) {
+      out = out | int(t.data[t.at]) << 8 * i;
+    }
+    t.at += 1;
+  }
+  return out;
+}
+
+def Taken.bytes(inout t: Taken) -> Bytes {
+  let count = t.number();
+  let from = min(t.at, len(t.data));
+  t.at = from + min(count, len(t.data) - from);
+  return slice(t.data, from, t.at);
+}
+
+def with_crc(data: Bytes) -> Bytes {
+  var out = data;
+  put_wide(inout out, int(crc32(data)), 4);
+  return out;
+}
+
+// The bytes before the CRC-32 they end with, which has to be theirs.
+def without_crc(data: Bytes, what: String) -> Result<Bytes, String> {
+  let body = slice(data, 0, max(0, len(data) - 4));
+  return match (len(data) >= 4 && with_crc(body) == data) { true => Ok(body), false => Err(what + " is damaged"), };
+}
+
+def bits_of(things: Int) -> Int {
+  var bits = 0;
+  while (1 << bits < things) {
+    bits += 1;
+  }
+  return bits;
+}
+
+// ---------------------------------------------------------------- writing
+// A file being written, its texts given in order; the table waits in memory.
+struct TextsWriter {
+  path: String,
+  things: Int,
+  width: Int,
+  at: Int,          // the bytes written
+  texts: Int,
+  pairs: Int,
+  pages: Int,
+  table: Bytes,
+  count: Int,       // the page being filled: its texts, and the columns of it
+  first: String,
+  last: String,
+  shared: Bytes,
+  letters: Bytes,
+  counts: Bytes,
+  marks: Bytes,
+  having: List<Int>,
+}
+
+// The records of the things come first, each of the same length.
+def start_texts(path: String, records: List<Bytes>) -> Result<TextsWriter, String> with io {
+  var out = bytes(TEXTS_WORD);
+  out.append(1);
+  for r in records {
+    if (len(r) != len(records[0])) {
+      return Err("the things' records are not of one length");
+    }
+    put_all(inout out, with_crc(r));
+  }
+  let f = try create(path);
+  try write(f, out);
+  try close(f);
+  return Ok(TextsWriter(path, len(records), match (len(records) > 0) { true => len(records[0]), false => 0, }, len(out), 0, 0, 0, [], 0, "", "",
+                        [], [], [], [], []));
+}
+
+def TextsWriter.add(inout w: TextsWriter, e: TextEntry) -> Result<Unit, String> with io {
+  if (w.texts > 0 && !text_before(w.last, e.text)) {
+    return Err("texts are kept in order and once: \"" + e.text + "\" after \"" + w.last + "\"");
+  }
+  let its = bytes(e.text);
+  var shared = 0;
+  if (w.count == 0) {
+    w.first = e.text;
+  } else {
+    let before = bytes(w.last);
+    while (shared < len(its) && shared < len(before) && its[shared] == before[shared]) {
+      shared += 1;
+    }
+  }
+  put_number(inout w.shared, shared);
+  for i in shared .. len(its) {
+    if (its[i] == 10) {
+      return Err("a text kept in order is one line");
+    }
+    w.letters.append(its[i]);
+  }
+  w.letters.append(10);
+  put_number(inout w.counts, len(e.things));
+  for i in 0 .. len(e.things) {
+    if (e.things[i] < 0 || e.things[i] >= w.things || (i > 0 && e.things[i] <= e.things[i - 1])) {
+      return Err("a text's things are those listed, in their order");
+    }
+    w.having.append(e.things[i]);
+    w.marks.append(e.marks[i]);
+  }
+  w.last = e.text;
+  w.count += 1;
+  w.texts += 1;
+  if (w.count == TEXTS_PAGE) {
+    return w.end_page();
+  }
+  return Ok();
+}
+
+def TextsWriter.end_page(inout w: TextsWriter) -> Result<Unit, String> with io {
+  if (w.count == 0) {
+    return Ok();
+  }
+  var page: Bytes = [];
+  put_number(inout page, w.count);
+  for column in [w.shared, w.letters, concat(w.counts, w.marks)] {
+    let packed = deflate(column);
+    put_number(inout page, len(packed));
+    put_all(inout page, packed);
+  }
+  let bits = bits_of(w.things);
+  var held = 0;
+  var filled = 0;
+  var each = collect(range(0, w.things), fn(i: Int) => 0);
+  for thing in w.having {
+    each[thing] += 1;
+    held = held | thing << filled;
+    filled += bits;
+    while (filled >= 8) {
+      page.append(u8(held & 255));
+      held = held >> 8;
+      filled -= 8;
+    }
+  }
+  if (filled > 0) {
+    page.append(u8(held));
+  }
+  let data = with_crc(page);
+  try add_to_file(w.path, data);
+  let first = bytes(w.first);
+  put_number(inout w.table, len(first));
+  put_all(inout w.table, first);
+  put_number(inout w.table, len(data));
+  for n in each {
+    put_number(inout w.table, n);
+  }
+  w.at += len(data);
+  w.pairs += len(w.having);
+  w.pages += 1;
+  w.count = 0;
+  w.shared = [];
+  w.letters = [];
+  w.counts = [];
+  w.marks = [];
+  w.having = [];
+  return Ok();
+}
+
+// The end of the texts: the file is whole, and on the device.
+def TextsWriter.finish(inout w: TextsWriter) -> Result<Unit, String> with io {
+  try w.end_page();
+  let f = try open_append(w.path);
+  try write(f, with_crc(deflate(w.table)));
+  var foot: Bytes = [];
+  let counts: List<Int> = [w.things, w.width, w.texts, w.pairs, w.pages, w.at];
+  for n in counts {
+    put_wide(inout foot, n, 8);
+  }
+  try write(f, with_crc(foot));
+  try sync(f);
+  return close(f);
+}
+
+// ---------------------------------------------------------------- reading
+// A page unpacked: its texts one after another, and where each ends; where each one's things start among all of its pairs.
+struct TextPage {
+  letters: Bytes,
+  ends: List<I32>,
+  starts: List<I32>,
+  things: List<I32>,
+  marks: Bytes,
+}
+
+def TextPage.text(p: TextPage, i: Int) -> String {
+  return text(slice(p.letters, match (i > 0) { true => int(p.ends[i - 1]), false => 0, }, int(p.ends[i])));
+}
+
+// A file of texts with its table, and the pages it was asked for, kept until they are let go.
+struct Texts {
+  path: String,
+  records: List<Bytes>,  // of the things
+  things: Int,
+  texts: Int,
+  pairs: Int,
+  each: List<Int>,       // of each thing how many texts it has
+  first: List<String>,   // of each page its first text, in small letters
+  ats: List<Int>,        // where each page starts, and the last ends
+  before: List<I32>,     // for each page and each thing: the texts it has in the pages before
+  pages: Map<Int, TextPage>,
+}
+
+// The numbers of a file's foot, which say too where the pages start.
+struct TextsFoot {
+  things: Int,
+  width: Int,
+  texts: Int,
+  pairs: Int,
+  pages: Int,
+  table: Int,    // where it starts
+  start: Int,    // where the first page does
+  end: Int,      // where the table ends
+}
+
+def foot_of_texts(path: String) -> Result<TextsFoot, String> with io {
+  let size = try file_size(path);
+  let head = len(TEXTS_WORD) + 1;
+  var word = bytes(TEXTS_WORD);
+  word.append(1);
+  if (size < head + TEXTS_FOOT || try read_part(path, 0, head) != word) {
+    return Err(path + ": not a file of texts");
+  }
+  var foot = Taken(try without_crc(try read_part(path, size - TEXTS_FOOT, TEXTS_FOOT), path + ": its foot"), 0);
+  var its: List<Int> = [];
+  for i in 0 .. 6 {
+    let next = foot.wide(8);
+    its.append(next);
+  }
+  let start = head + its[0] * (its[1] + 4);
+  if (start > its[5] || its[5] > size - TEXTS_FOOT) {
+    return Err(path + ": its foot is damaged");
+  }
+  return Ok(TextsFoot(its[0], its[1], its[2], its[3], its[4], its[5], start, size - TEXTS_FOOT));
+}
+
+// The records of the things a file lists.
+def records_of_texts(path: String) -> Result<List<Bytes>, String> with io {
+  let foot = try foot_of_texts(path);
+  let wide = foot.width + 4;
+  let data = try read_part(path, foot.start - foot.things * wide, foot.things * wide);
+  var out: List<Bytes> = [];
+  for i in 0 .. foot.things {
+    out.append(try without_crc(slice(data, i * wide, (i + 1) * wide), path + ": the record of thing " + str(i)));
+  }
+  return Ok(out);
+}
+
+def open_texts(path: String) -> Result<Texts, String> with io {
+  let foot = try foot_of_texts(path);
+  let table = try without_crc(try read_part(path, foot.table, foot.end - foot.table), path + ": its table");
+  var t = Taken(try inflate(table, 1100 * len(table) + 4096), 0);
+  var out = Texts(path, try records_of_texts(path), foot.things, foot.texts, foot.pairs, [], [], [], [], map());
+  var seen = collect(range(0, out.things), fn(i: Int) => 0);
+  var at = foot.start;
+  for page in 0 .. foot.pages {
+    let first = t.bytes();
+    out.first.append(lower(text(first)));
+    out.ats.append(at);
+    let size = t.number();
+    at += size;
+    for thing in 0 .. out.things {
+      out.before.append(i32(seen[thing]));
+      let more = t.number();
+      seen[thing] += more;
+    }
+  }
+  out.ats.append(at);
+  out.each = seen;
+  if (at != foot.table || t.at != len(t.data)) {
+    return Err(path + ": its table is damaged");
+  }
+  return Ok(out);
+}
+
+// The memory it takes, in bytes.
+def Texts.size(x: Texts) -> Int {
+  let pages = fold(values(x.pages), 0, fn(sum: Int, p: TextPage) => sum + 200 + len(p.letters) + 8 * len(p.ends) + 5 * len(p.things));
+  return 60 * len(x.first) + 4 * len(x.before) + pages;
+}
+
+// Some pages, kept from then on: those not there yet are unpacked on all threads.
+def Texts.want(inout x: Texts, pages: List<Int>) -> Result<Unit, String> with io {
+  var new: List<Int> = [];
+  for n in pages {
+    if (!has(x.pages, n)) {
+      new.append(n);
+    }
+  }
+  if (len(new) == 0) {
+    return Ok();
+  }
+  var data: List<Bytes> = [];
+  for n in new {
+    data.append(try read_part(x.path, x.ats[n], x.ats[n + 1] - x.ats[n]));
+  }
+  let things = x.things;
+  let path = x.path;
+  let its = par_collect(range(0, len(new)), fn(i: Int) => page_of(data[i], things, path + ": page " + str(new[i])));
+  for i in 0 .. len(new) {
+    x.pages[new[i]] = try its[i];
+  }
+  return Ok();
+}
+
+def page_of(packed: Bytes, things: Int, name: String) -> Result<TextPage, String> {
+  var data = Taken(try without_crc(packed, name), 0);
+  let count = data.number();
+  var columns: List<Bytes> = [];
+  for i in 0 .. 3 {
+    let one = data.bytes();
+    columns.append(try inflate(one, 1100 * len(one) + 4096));
+  }
+  var shared = Taken(columns[0], 0);
+  let letters = columns[1];
+  var pairs = Taken(columns[2], 0);
+  var out = TextPage([], [], [0], [], []);
+  var from = 0;
+  var at = 0;
+  for i in 0 .. count {
+    let end = len(out.letters);
+    let same = shared.number();
+    if (same > end - from) {
+      return Err(name + " is damaged");
+    }
+    for k in from .. from + same {
+      out.letters.append(out.letters[k]);
+    }
+    while (at < len(letters) && letters[at] != 10) {
+      out.letters.append(letters[at]);
+      at += 1;
+    }
+    at += 1;
+    from = end;
+    out.ends.append(i32(len(out.letters)));
+    let having = pairs.number();
+    out.starts.append(out.starts[i] + i32(having));
+  }
+  let all = int(out.starts[count]);
+  let bits = bits_of(things);
+  if (at != len(letters) || pairs.at + all != len(pairs.data) || len(data.data) - data.at != (all * bits + 7) / 8) {
+    return Err(name + " is damaged");
+  }
+  out.marks = slice(pairs.data, pairs.at, len(pairs.data));
+  var held = 0;
+  var filled = 0;
+  for i in 0 .. all {
+    while (filled < bits) {
+      held = held | int(data.data[data.at]) << filled;
+      data.at += 1;
+      filled += 8;
+    }
+    let thing = held & (1 << bits) - 1;
+    if (thing >= things) {
+      return Err(name + " is damaged");
+    }
+    out.things.append(i32(thing));
+    held = held >> bits;
+    filled -= bits;
+  }
+  return Ok(out);
+}
+
+// The first of `count` numbers from 0 on for which `past` holds, or `count`: it holds for all after one it holds for.
+def first_past(count: Int, past: Fn(Int) -> Bool) -> Int {
+  var lo = 0;
+  var hi = count;
+  while (lo < hi) {
+    let mid = (lo + hi) / 2;
+    if (past(mid)) {
+      hi = mid;
+    } else {
+      lo = mid + 1;
+    }
+  }
+  return lo;
+}
+
+// The first page whose first text does not lie before some letters, in small letters.
+def Texts.page_from(x: Texts, letters: String) -> Int {
+  return first_past(len(x.first), fn(i: Int) => x.first[i] >= letters);
+}
+
+// Every text that lies from `from` on and before `to`, both in small letters, once for each thing that has it.
+def Texts.between(inout x: Texts, from: String, to: String) -> Result<List<TextOf>, String> with io {
+  var out: List<TextOf> = [];
+  let its = range(max(0, x.page_from(from) - 1), x.page_from(to));
+  try x.want(its);
+  for n in its {
+    let p = x.pages[n];
+    let start = first_past(len(p.ends), fn(i: Int) => lower(p.text(i)) >= from);
+    var numbers = collect(range(0, x.things), fn(thing: Int) => int(x.before[n * x.things + thing]));
+    for k in 0 .. int(p.starts[start]) {
+      numbers[int(p.things[k])] += 1;
+    }
+    for i in start .. len(p.ends) {
+      let its = p.text(i);
+      if (lower(its) >= to) {
+        break;
+      }
+      for k in int(p.starts[i]) .. int(p.starts[i + 1]) {
+        let thing = int(p.things[k]);
+        out.append(TextOf(its, thing, numbers[thing], int(p.marks[k])));
+        numbers[thing] += 1;
+      }
+    }
+  }
+  return Ok(out);
+}
+
+// The texts of a thing that some numbers stand for, the numbers in order.
+def Texts.said(inout x: Texts, thing: Int, numbers: List<Int>) -> Result<List<String>, String> with io {
+  let before = collect(range(0, len(x.first)), fn(n: Int) => int(x.before[n * x.things + thing]));
+  var its: List<Int> = [];
+  for number in numbers {
+    let n = first_past(len(before), fn(i: Int) => before[i] > number) - 1;
+    if (n >= 0 && (len(its) == 0 || its[len(its) - 1] != n)) {
+      its.append(n);
+    }
+  }
+  try x.want(its);
+  var out: List<String> = [];
+  for n in its {
+    let p = x.pages[n];
+    var number = before[n];
+    for i in 0 .. len(p.ends) {
+      for k in int(p.starts[i]) .. int(p.starts[i + 1]) {
+        if (int(p.things[k]) == thing) {
+          if (len(out) < len(numbers) && numbers[len(out)] == number) {
+            out.append(p.text(i));
+          }
+          number += 1;
+        }
+      }
+    }
+  }
+  if (len(out) < len(numbers)) {
+    return Err(x.path + ": there is no text " + str(numbers[len(out)]) + " of thing " + str(thing));
+  }
+  return Ok(out);
+}
+
+// ---------------------------------------------------------------- from text to text
+// A walk along the texts of a file, a page of it at a time: the text it stands at, number `at` of its page (-1: past the last), and, where files
+// are merged, what the numbers of the things of this one are more in the new file.
+struct TextsWalk {
+  its: Texts,
+  next: Int,
+  page: TextPage,
+  at: Int,
+  more: Int,
+  text: String,
+  low: String,
+}
+
+def Texts.walk(x: Texts, more: Int) -> Result<TextsWalk, String> with io {
+  var w = TextsWalk(x, 0, TextPage([], [], [0], [], []), 0, more, "", "");
+  try w.go_on();
+  return Ok(w);
+}
+
+def TextsWalk.go_on(inout m: TextsWalk) -> Result<Unit, String> with io {
+  m.at += 1;
+  if (m.at >= len(m.page.ends)) {
+    if (m.next == len(m.its.first)) {
+      m.at = -1;   // the end
+      return Ok();
+    }
+    let data = try read_part(m.its.path, m.its.ats[m.next], m.its.ats[m.next + 1] - m.its.ats[m.next]);
+    m.page = try page_of(data, m.its.things, m.its.path + ": page " + str(m.next));
+    m.next += 1;
+    m.at = 0;
+  }
+  m.text = m.page.text(m.at);
+  m.low = lower(m.text);
+  return Ok();
+}
+
+// Several files as one, in a new file at `to`: the things of the first, then those of the second, and so on.
+def merge_texts(from: List<String>, to: String) -> Result<Unit, String> with io {
+  var parts: List<TextsWalk> = [];
+  var records: List<Bytes> = [];
+  for path in from {
+    let x = try open_texts(path);
+    parts.append(try x.walk(len(records)));
+    records = concat(records, x.records);
+  }
+  var w = try start_texts(to, records);
+  while (true) {
+    var least = -1;
+    for i in 0 .. len(parts) {
+      if (parts[i].at >= 0 && (least < 0 || parts[i].low < parts[least].low || (parts[i].low == parts[least].low && parts[i].text < parts[least].text))) {
+        least = i;
+      }
+    }
+    if (least < 0) {
+      return w.finish();
+    }
+    var e = TextEntry(parts[least].text, [], []);
+    for i in least .. len(parts) {
+      if (parts[i].at >= 0 && parts[i].text == e.text) {
+        let at = parts[i].at;
+        for k in int(parts[i].page.starts[at]) .. int(parts[i].page.starts[at + 1]) {
+          e.things.append(int(parts[i].page.things[k]) + parts[i].more);
+          e.marks.append(parts[i].page.marks[k]);
+        }
+        try parts[i].go_on();
+      }
+    }
+    try w.add(e);
+  }
+  return Ok();
+}
+
+// What a file says of one of its things alone, in a new file at `to`.
+def part_of_texts(path: String, thing: Int, to: String) -> Result<Unit, String> with io {
+  let x = try open_texts(path);
+  var w = try start_texts(to, [x.records[thing]]);
+  var m = try x.walk(0);
+  while (m.at >= 0) {
+    for k in int(m.page.starts[m.at]) .. int(m.page.starts[m.at + 1]) {
+      if (int(m.page.things[k]) == thing) {
+        try w.add(TextEntry(m.text, [0], [m.page.marks[k]]));
+      }
+    }
+    try m.go_on();
+  }
+  return w.finish();
+}

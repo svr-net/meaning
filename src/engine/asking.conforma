@@ -10,8 +10,10 @@ import "std:set";
 import "std:text";
 import "program.conforma";
 import "file.conforma";
+import "facts.conforma";
 import "store.conforma";
 import "sections.conforma";
+import "texts.conforma";
 import "ingest.conforma";
 import "english.conforma";
 import "expand.conforma";
@@ -91,30 +93,39 @@ struct Files {
 }
 
 def Files.count(f: Files) -> Int {
-  var n = 1;
-  for row in f.sections {
-    n += max(1, row.over);
-  }
-  return n;
+  return fold(f.sections, 1, fn(n: Int, row: Section) => n + row.over);
 }
 
-def Files.data(f: Files, i: Int) -> Result<Bytes, String> with io {
+def Files.program(f: Files, i: Int) -> Result<Program, String> with io, actor_io {
   if (i == f.count() - 1) {
-    return Ok(f.own);
+    return Ok((try decode(f.own)).program);
   }
-  return read_file(section_path(f.repo, try nth_section(f.repo, f.sections, i)));
-}
-
-def Files.program(f: Files, i: Int) -> Result<Program, String> with io {
-  let l = try decode(try f.data(i));
-  return Ok(l.program);
+  let its = try nth_section(f.repo, f.sections, i);
+  var its_facts = try section_read(try read_file(section_path(f.repo, its.one)));
+  let lines = try said_by(its.index, its.thing, range(0, its.one.kinds + its.one.names));
+  its_facts.columns.kinds = collect(slice(lines, 0, its.one.kinds), kind_in);
+  its_facts.columns.names = collect(slice(lines, its.one.kinds, len(lines)), named_in);
+  return its_facts.program();
 }
 
 def Files.sources(f: Files, i: Int) -> Result<List<Source>, String> with io {
   if (i == f.count() - 1) {
-    return Ok((try f.program(i)).sources);
+    return Ok((try decode(f.own)).program.sources);
   }
-  return sources_at(section_path(f.repo, try nth_section(f.repo, f.sections, i)));
+  return sources_at(section_path(f.repo, (try nth_section(f.repo, f.sections, i)).one));
+}
+
+// The files of all rows of the branch, each once: the wide indexes, the indexes and the sections.
+def Files.rows(f: Files) -> Result<List<Section>, String> with io {
+  var out = f.sections;
+  var at = 0;
+  while (at < len(out)) {
+    if (out[at].over > 0) {
+      out = concat(out, try out[at].listed(f.repo));
+    }
+    at += 1;
+  }
+  return Ok(out);
 }
 
 def files_at(path: String) -> Result<Files, String> with io {
@@ -137,18 +148,15 @@ def files_in(repo: String, own: Bytes, path: String) -> Result<Files, String> {
 def Files.verify(f: Files, to: File) -> Result<List<Bytes>, String> with io {
   let l = try decode(f.own);
   try write(to, "ok: " + str(len(f.own)) + " bytes, " + str(len(l.program.facts)) + " facts, digest " + hex(l.digest) + "\n");
-  for one in f.sections {
+  var words = read_by(l.program);
+  for one in try f.rows() {
     if (one.over > 0) {
       try sure_index(f.repo, one);
-      try write(to, "ok: index " + hex(one.digest) + " of " + str(one.over) + " sections\n");
-    }
-  }
-  var words = read_by(l.program);
-  for row in f.sections {
-    for one in try row.listed(f.repo) {
-      let p = try sure_section(f.repo, one);
-      try write(to, "ok: section " + hex(one.digest) + ": " + str(one.size) + " bytes, " + str(len(p.facts)) + " facts\n");
-      words = set_of(concat(words, read_by(p))).values();
+      try write(to, "ok: index " + hex(one.digest) + " of " + str(one.over) + match (one.over == 1) { true => " section\n", false => " sections\n", });
+    } else {
+      let its = try sure_section(f.repo, one);
+      try write(to, "ok: section " + hex(one.digest) + ": " + str(one.size) + " bytes, " + str(one.facts) + " facts\n");
+      words = set_of(concat(words, keep(collect(its, fn(s: Source) => s.words), fn(w: Bytes) => len(w) > 0))).values();
     }
   }
   return Ok(words);
@@ -168,7 +176,7 @@ def Files.tell_sources(f: Files, to: File) -> Result<Unit, String> with io {
 }
 
 // The first `most` facts of the branch, file by file.
-def Files.tell_facts(f: Files, to: File, fields: Bool, most: Int) -> Result<Unit, String> with io {
+def Files.tell_facts(f: Files, to: File, fields: Bool, most: Int) -> Result<Unit, String> with io, actor_io {
   var said = 0;
   for i in 0 .. f.count() {
     if (said < most) {
@@ -189,7 +197,7 @@ const COUNTED = 1000;
 
 // The names the most facts name, the most first: of a branch with sections, the names among the COUNTED most named of one of its
 // files, each counted in all of them.
-def Files.entities(f: Files, most: Int) -> Result<String, String> with io {
+def Files.entities(f: Files, most: Int) -> Result<String, String> with io, actor_io {
   if (len(f.sections) == 0) {
     return Ok(counts_text((try f.program(0)).most_named(most)));
   }
@@ -234,7 +242,9 @@ def Gathered.none() -> Gathered {
 // Every section has an actor of its own, whose key is the file's path, and so has every index. It is there as soon as it is asked: it reads
 // its file for the first question, and answers the ones after from what it holds, which stays true, as such a file is never written
 // again. So a question asks the files it needs at once and takes the answers in the order of the files: they are read and unpacked on all
-// threads while it puts together what has come, and what it gathers is the same whichever was ready first.
+// threads while it puts together what has come, and what it gathers is the same whichever was ready first. An index says which numbers the names
+// asked for have in each of its sections, a section which facts name those, and the index again what the other names and the
+// wordings of those facts are; of an index only the pages are unpacked that say it.
 //
 // What they hold is kept within bounds. A question waits for files of AT_ONCE bytes at most, so that no more are being unpacked. Each says
 // with its answer what it holds (OpenFiles), and when that is more than ROOM in all, those that answered longest ago are let go, before
@@ -246,22 +256,78 @@ const ROOM = 128 << 20;      // some three of them unpacked
 
 // One section.
 actor SectionFile {
-  state held: List<Lookup> = [];
+  state held: List<SectionRead> = [];
 
   // The file says it all again.
   on passivate {
     held = [];
   }
 
-  // The facts of the file that a question asks for (Lookup.about), packed.
-  on About(names: List<String>, way: Int, also: List<String>, ends: List<OpenEnd>) -> Result<Bytes, String> with io, actor_io {
+  // The facts that have one of some names or, with `ends`, one of these ends (SectionAsked), as a program, packed.
+  on About(its: SectionAsked, way: Int) -> Result<Bytes, String> with io, actor_io {
     if (len(held) == 0) {
-      held = [try lookup_of(try read_file(self.key))];
+      held = [try section_read(try read_file(self.key))];
     }
-    let its = held[0].about(names, way, also, ends);
-    OpenFiles("main") ! Holds(self.key, held[0].size());
-    return Ok(pack(try its));
+    OpenFiles("main") ! Holds(self.key, held[0].rows.size());
+    return Ok(pack(try told(held[0].columns, held[0].rows.asked(its, way), its)));
   }
+}
+
+// The facts that a question asks a section for.
+def Rows.asked(r: Rows, its: SectionAsked, way: Int) -> List<FileFact> {
+  var some: List<Int> = [];
+  if (len(its.ends) > 0) {
+    var ends: Map<Int, Bool> = map();
+    for e in its.ends {
+      ends[e] = true;
+    }
+    some = keep(range(0, len(r.subjects)), fn(i: Int) => r.has_end(i, ends));
+  } else {
+    var names = collect(range(0, its.one.names), fn(i: Int) => false);
+    for n in its.names {
+      names[n] = true;
+    }
+    some = r.naming(names, way);
+  }
+  return collect(some, fn(i: Int) => r.at(i));
+}
+
+// Some facts of a section as a program, in which the names and wordings they need are what its index says they are.
+def told(c: Columns, facts: List<FileFact>, its: SectionAsked) -> Result<Program, String> with actor_io {
+  var ids: Map<Int, Bool> = map();
+  for f in facts {
+    ids[f.rel] = true;
+    ids[its.one.kinds + f.s] = true;
+    match (f.o) {
+      Ent(o) => {
+        ids[its.one.kinds + o] = true;
+      }
+      _ => {}
+    }
+  }
+  let numbers = sorted(keys(ids));
+  let lines = try said_by(its.index, its.thing, numbers);
+  let kinds = lower_bound(numbers, its.one.kinds);
+  var some = c;
+  some.kinds = collect(slice(lines, 0, kinds), kind_in);
+  some.names = collect(slice(lines, kinds, len(lines)), named_in);
+  let name = fn(n: Int) => lower_bound(numbers, its.one.kinds + n) - kinds;
+  var p = some.begun();
+  var to = Numbers.none(some);
+  var last = Last.none(true);
+  for f in facts {
+    try some.put(inout p, inout to, inout last, FileFact(name(f.s), lower_bound(numbers, f.rel), match (f.o) { Ent(o) => Ent(name(o)), _ => f.o, },
+                                                        f.flags, f.source, f.at));
+  }
+  return Ok(p);
+}
+
+// The texts of a section with these numbers there, ascending, by the index at `path`.
+def said_by(path: String, thing: Int, numbers: List<Int>) -> Result<List<String>, String> with actor_io {
+  if (len(numbers) == 0) {
+    return Ok([]);
+  }
+  return unpack(try await IndexFile(path) ? Said(thing, numbers));
 }
 
 // The same of the own file of the branch asked last, known by its digest, as it is written anew with each version.
@@ -296,14 +362,109 @@ actor OwnFile [pinned: true] {
   }
 }
 
-// What an index says of some keys (index_says), packed.
+// What a question asks a section: the facts that have one of some names, by their numbers there, or that have one of some ends (end_key).
+struct SectionAsked {
+  one: Section,
+  index: String,     // the index that lists it, and which of its sections it is
+  thing: Int,
+  names: List<Int>,
+  ends: List<Int>,
+}
+
+// The sections to ask, and which of some other names are kinds' names in any.
+struct IndexSays {
+  sections: List<SectionAsked>,
+  kinds: List<Bool>,
+}
+
+// One index of sections.
 actor IndexFile {
-  on Having(asked: List<Int>, mark: Int, most: Int, also: List<Int>) -> Result<Bytes, String> with io {
-    return Ok(pack(try index_says(self.key, asked, mark, most, also)));
+  state held: List<Texts> = [];
+
+  on passivate {
+    held = [];
+  }
+
+  // Which of its sections have some names (Texts.asked), packed.
+  on Having(names: List<String>, way: Int, also: List<String>, ends: List<OpenEnd>) -> Result<Bytes, String> with io, actor_io {
+    if (len(held) == 0) {
+      held = [try open_texts(self.key)];
+    }
+    let its = held[0].asked(names, way, also, ends);
+    OpenFiles("main") ! Holds(self.key, held[0].size());
+    return Ok(pack(try its));
+  }
+
+  // The texts of one of its sections with these numbers, packed.
+  on Said(thing: Int, numbers: List<Int>) -> Result<Bytes, String> with io, actor_io {
+    if (len(held) == 0) {
+      held = [try open_texts(self.key)];
+    }
+    let its = held[0].said(thing, numbers);
+    OpenFiles("main") ! Holds(self.key, held[0].size());
+    return Ok(pack(try its));
   }
 }
 
-// The sections unpacked, those that answered last at the end, each with the bytes it holds.
+// The sections that have one of some names, or a kind that is one of them by its own words; with `way` UP or DOWN only where one of their
+// texts says what it lies in, or what lies in it. With `ends`, those that have one of these instead. A name is meant in any case, as names
+// that differ in that alone are one.
+def Texts.asked(inout x: Texts, names: List<String>, way: Int, also: List<String>, ends: List<OpenEnd>) -> Result<IndexSays, String> with io {
+  var out = IndexSays([], []);
+  var going = collect(x.records, fn(r: Bytes) => false);
+  for i in 0 .. x.things {
+    out.sections.append(SectionAsked(section_of(x.records[i]), x.path, i, [], []));
+  }
+  for name in match (len(ends) > 0) { true => [], false => names, } {
+    let line = turned(lower(name));
+    let its = try x.between(line, line + "!");
+    for t in its {
+      let kind = ends_with(t.text, "\t");
+      let itself = len(t.text) == len(line) + int(kind);
+      if (itself || kind) {
+        out.sections[t.thing].names.append(t.number - out.sections[t.thing].one.kinds);
+        let mark = match (itself) { true => t.mark, false => DOWN, };
+        going[t.thing] = going[t.thing] || (mark & way) == way;
+      }
+    }
+  }
+  var kinds: Map<String, List<TextOf>> = map();
+  for e in ends {
+    if (!has(kinds, e.words)) {
+      let line = "k" + e.words + "\t";
+      let its = try x.between(lower(line), "k" + lower(e.words) + "\n");
+      kinds[e.words] = keep(its, fn(t: TextOf) => starts_with(t.text, line));
+    }
+    let line = turned(lower(e.name));
+    let its = try x.between(line, line + " ");
+    for t in its {
+      if (len(t.text) == len(line) + int(ends_with(t.text, "\t"))) {
+        for k in kinds[e.words] {
+          if (k.thing == t.thing) {
+            out.sections[t.thing].ends.append(end_key(t.number - out.sections[t.thing].one.kinds, k.number, e.who));
+            going[t.thing] = true;
+          }
+        }
+      }
+    }
+  }
+  out.sections = keep(out.sections, fn(a: SectionAsked) => going[a.thing]);
+  for name in also {
+    let line = lower(Named(name, true).line());
+    let its = try x.between(line, line + "!");
+    out.kinds.append(any(its, fn(t: TextOf) => len(t.text) == len(line)));
+  }
+  return Ok(out);
+}
+
+// What a wide index says of some keys (index_says), packed.
+actor WideIndex {
+  on Having(asked: List<Int>, mark: Int, most: Int) -> Result<Bytes, String> with io {
+    return Ok(pack(try index_says(self.key, asked, mark, most)));
+  }
+}
+
+// The sections and indexes unpacked, those that answered last at the end, each with the bytes it holds.
 actor OpenFiles [pinned: true] {
   state held: Map<String, Int> = map();
   state size: Int = 0;
@@ -316,7 +477,7 @@ actor OpenFiles [pinned: true] {
       let oldest = keys(held)[0];
       size -= held[oldest];
       erase(held, oldest);
-      passivate(SectionFile(oldest));
+      let_file_go(oldest);
     }
   }
 
@@ -326,11 +487,19 @@ actor OpenFiles [pinned: true] {
 
   on Forget() -> Bool with actor_io {
     for key in keys(held) {
-      passivate(SectionFile(key));
+      let_file_go(key);
     }
     held = map();
     size = 0;
     return await OwnFile("main") ? Forget();
+  }
+}
+
+def let_file_go(path: String) with actor_io {
+  if (ends_with(path, ".index")) {
+    passivate(IndexFile(path));
+  } else {
+    passivate(SectionFile(path));
   }
 }
 
@@ -365,7 +534,7 @@ def Files.gather_said(f: Files, inout g: Gathered, word: String) -> Result<Unit,
   var figure = stretch(word);
   for back in 1 .. min(f.count(), LOOKED) + 1 {
     let at = f.count() - back;
-    let kinds = match (back == 1) { true => (try f.program(at)).kinds, false => try kinds_at(section_path(f.repo, try nth_section(f.repo, f.sections, at))), };
+    let kinds = match (back == 1) { true => (try f.program(at)).kinds, false => try f.kinds(at), };
     let said = collect(kinds, fn(k: Kind) => k.doing().stem);
     let here = keep(stems, fn(stem: String) => contains(said, stem));
     if (len(here) == 0 && is_none(figure)) {
@@ -384,9 +553,15 @@ def Files.gather_said(f: Files, inout g: Gathered, word: String) -> Result<Unit,
   return Ok();
 }
 
+// The kinds of a section's facts.
+def Files.kinds(f: Files, at: Int) -> Result<List<Kind>, String> with io, actor_io {
+  let its = try nth_section(f.repo, f.sections, at);
+  return Ok(collect(try said_by(its.index, its.thing, range(0, its.one.kinds)), kind_in));
+}
+
 def Files.bring(f: Files, inout g: Gathered, names: List<String>, way: Int, also: List<String>, ends: List<OpenEnd>) -> Result<Unit, String>
     with io, actor_io {
-  let its = try f.naming(names, way, also);
+  let its = try f.naming(names, way, also, ends);
   let files = its.sections;
   for i in 0 .. len(also) {
     if (its.kinds[i]) {
@@ -403,17 +578,17 @@ def Files.bring(f: Files, inout g: Gathered, names: List<String>, way: Int, also
       g.left += len(files) + 1 - at;
       break;
     }
-    while (len(asked) <= at || (len(asked) < len(files) && waiting + files[len(asked)].size <= AT_ONCE)) {
+    while (len(asked) <= at || (len(asked) < len(files) && waiting + files[len(asked)].one.size <= AT_ONCE)) {
       if (len(asked) == len(files)) {
         asked.append(OwnFile("main") ? About(names, way, also, ends));
       } else {
         let one = files[len(asked)];
-        waiting += one.size;
-        asked.append(SectionFile(section_path(f.repo, one)) ? About(names, way, also, ends));
+        waiting += one.one.size;
+        asked.append(SectionFile(section_path(f.repo, one.one)) ? About(one, way));
       }
     }
     let more: Program = try unpack(try await asked[at]);
-    waiting -= match (at < len(files)) { true => files[at].size, false => 0, };
+    waiting -= match (at < len(files)) { true => files[at].one.size, false => 0, };
     let _ = await OpenFiles("main") ? Size();   // answered once there is room again: without threads, nobody lets go of a file before
     g.program.merge(more);
     for n in more.names {
@@ -427,29 +602,36 @@ def Files.bring(f: Files, inout g: Gathered, names: List<String>, way: Int, also
   return Ok();
 }
 
-// The sections of the branch that may name one of some names, in the order they were read, and which of some others are kinds' names in any
-// of them. A section that no index lists yet says itself what it has.
-def Files.naming(f: Files, names: List<String>, way: Int, also: List<String>) -> Result<IndexSays, String> with io, actor_io {
-  var asked: List<Future<Result<Bytes, String>>> = [];
-  for row in f.sections {
-    if (row.over > 0) {
-      asked.append(IndexFile(section_path(f.repo, row)) ? Having(collect(names, name_key), way, LOOKED, collect(also, name_key)));
+// The sections of the branch that name one of some names, in the order they were read, or that have one of some ends; and which of some others are
+// kinds' names in any of them. All its indexes are asked at once, of a wide one those that it says have one of the names.
+def Files.naming(f: Files, names: List<String>, way: Int, also: List<String>, ends: List<OpenEnd>) -> Result<IndexSays, String> with io, actor_io {
+  var rows = f.sections;
+  while (any(rows, fn(row: Section) => row.over > INDEXED)) {
+    var next: List<Section> = [];
+    let wide = collect(keep(rows, fn(row: Section) => row.over > INDEXED),
+                       fn(row: Section) => WideIndex(section_path(f.repo, row)) ? Having(collect(concat(names, also), name_key), 0, LOOKED));
+    var at = 0;
+    for row in rows {
+      if (row.over > INDEXED) {
+        let its: List<Section> = try unpack(try await wide[at]);
+        next = concat(next, its);
+        at += 1;
+      } else {
+        next.append(row);
+      }
     }
+    rows = next;
   }
+  let asked = collect(rows, fn(row: Section) => IndexFile(section_path(f.repo, row)) ? Having(names, way, also, ends));
   var out = IndexSays([], collect(also, fn(name: String) => false));
-  var at = 0;
-  for row in f.sections {
-    if (row.over == 0) {
-      out.sections.append(row);
-      continue;
-    }
-    let its: IndexSays = try unpack(try await asked[at]);
-    at += 1;
+  for one in asked {
+    let its: IndexSays = try unpack(try await one);
     out.sections = concat(out.sections, its.sections);
     for i in 0 .. len(also) {
       out.kinds[i] = out.kinds[i] || its.kinds[i];
     }
   }
+  out.sections = slice(out.sections, 0, min(len(out.sections), LOOKED));
   return Ok(out);
 }
 

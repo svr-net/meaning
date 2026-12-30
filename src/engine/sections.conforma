@@ -1,7 +1,8 @@
 // A branch that holds more than memory should: what was read first is in sections, and what was read last in the branch's own file. A
-// section is a program file like it (file.conforma), kept once under its SHA-256, <repo>/sections/<its first two digits>/<SHA-256>.section,
-// and never written again: reading more only adds files, and a new version of a branch writes its own file alone, which holds less than
-// two sections' worth of facts and names the sections before it. Two branches that hold the same sections share the files.
+// section is a file of facts (file.conforma), kept once under its SHA-256, <repo>/sections/<its first two digits>/<SHA-256>.section, and
+// never written again; the names and wordings of its facts are in the index that lists it (below), once for all the sections there. Reading
+// more only adds files, and a new version of a branch writes its own file alone, which holds less than two sections' worth of facts and names
+// the indexes before it. Two branches that hold the same sections share the files.
 //
 // A question needs of each section only the facts that name what it asks about, and those that say what that lies in or what lies in it,
 // step by step: those of all sections, and of the branch's own file, make the program it is asked of (Files.gather, asking.conforma),
@@ -17,7 +18,9 @@ import "std:map";
 import "std:text";
 import "program.conforma";
 import "file.conforma";
+import "facts.conforma";
 import "store.conforma";
+import "texts.conforma";
 import "ingest.conforma";
 import "english.conforma";
 import "query.conforma";
@@ -31,59 +34,133 @@ def section_path(repo: String, one: Section) -> String {
   return sections_of(repo, one.over > 0).path(one.digest);
 }
 
-// A section's program, its file checked against its name and against what the branch says of it.
-def sure_section(repo: String, one: Section) -> Result<Program, String> with io {
-  let path = section_path(repo, one);
-  let p = (try decode_at(try sections_of(repo, false).get(one.digest), path)).program;
-  if (len(p.facts) != one.facts || p.repeats != one.again || len(p.names) != one.names || p.text_bytes != one.text_bytes) {
-    return Err(path + ": not what the branch says it holds");
-  }
-  return Ok(p);
+// ---------------------------------------------------------------- the indexes
+// A branch's file names its sections by indexes. An index of INDEXED sections or fewer is a file of texts (texts.conforma): the wordings, the
+// names and the sources of its sections, each once, with which of them have it. So a section holds none of them, but the numbers they have
+// among its own there, and what INDEXED sections say again of one name is kept as one. A name is written with its last word first, so
+// that all that say they are of one kind lie together ("price", "oil price"); it is marked with whether one of the section's texts says that it lies in
+// something (UP) or something in it (DOWN), so that a question goes only to the sections where the way it walks goes on.
+//
+// A section is listed alone first; INDEXED indexes of one section become one, and take their place. Of WIDE of those there is an index (std:index)
+// that says by a part of a hash of a name in which of them it is, and INDEXED of one size are again made one: so a branch's file names few
+// files, however many sections there are.
+const INDEXED = 16;
+const WIDE = 256;
+const MARK_BITS = 2;
+
+def most_listed(over: Int) -> Int {
+  return match (over == INDEXED) { true => WIDE, false => INDEXED, };
 }
 
-// An index file, checked against its name: what is in it of its sections is found out of them, so that is all there is to check.
-def sure_index(repo: String, one: Section) -> Result<Unit, String> with io {
-  let path = section_path(repo, one);
-  let x = try open_index(path);
-  if (try file_sha256(path) != one.digest || x.things != one.over) {
-    return Err(path + ": not the index its name says");
-  }
-  return Ok();
+// The texts of an index: a wording ("k", its words, its path), a name ("n", its words from the last to the first; a kind's ends with a tab), a
+// source ("s", a part of a hash of it).
+def Kind.line(k: Kind) -> String {
+  return "k" + k.words + "\t" + k.path;
 }
 
-// The sections of a row of a branch: itself, or those the index lists.
+def turned(name: String) -> String {
+  return "n" + join(reversed(split(name, " ")), " ");
+}
+
+def Named.line(n: Named) -> String {
+  return turned(n.name) + match (n.kind) { true => "\t", false => "", };
+}
+
+def source_key(s: Source) -> Int {
+  return hash_key(concat(concat(s.sha1, s.words), bytes(str(s.bytes))));
+}
+
+def source_line(s: Source) -> String {
+  return "s" + str(source_key(s));
+}
+
+def source_in(line: String) -> Int {
+  return unwrap(parse_int(slice(line, 1, len(line))));
+}
+
+def kind_in(line: String) -> Kind {
+  let its = split(slice(line, 1, len(line)), "\t");
+  return Kind(its[1], its[0]);
+}
+
+def named_in(line: String) -> Named {
+  let kind = ends_with(line, "\t");
+  let its = slice(line, 1, len(line) - int(kind));
+  return Named(join(reversed(split(its, " ")), " "), kind);
+}
+
+def Section.record(one: Section) -> Bytes {
+  var out = one.digest;
+  let counts: List<Int> = [one.over, one.text_bytes, one.parts, one.read, one.kinds, one.names, one.facts, one.again, one.sources, one.size];
+  for n in counts {
+    put_wide(inout out, n, 8);
+  }
+  return out;
+}
+
+def section_of(record: Bytes) -> Section {
+  var t = Taken(record, 32);
+  var n: List<Int> = [];
+  for k in 0 .. 10 {
+    let next = t.wide(8);
+    n.append(next);
+  }
+  return Section(slice(record, 0, 32), n[0], n[1], n[2], n[3], n[4], n[5], n[6], n[7], n[8], n[9]);
+}
+
+// What the index of a row lists: sections, or in a wide one indexes.
 def Section.listed(row: Section, repo: String) -> Result<List<Section>, String> with io {
-  if (row.over == 0) {
-    return Ok([row]);
+  return listed_at(section_path(repo, row), row.over);
+}
+
+def listed_at(path: String, over: Int) -> Result<List<Section>, String> with io {
+  if (over <= INDEXED) {
+    return Ok(collect(try records_of_texts(path), section_of));
   }
-  let x = try open_index(section_path(repo, row));
+  let x = try open_index(path);
   var out: List<Section> = [];
-  var at = 0;
-  while (at < x.things) {
-    let some = try x.records(at, min(256, x.things - at));
-    for i in 0 .. len(some) / x.width {
-      out.append(section_of(slice(some, i * x.width, (i + 1) * x.width)));
-    }
-    at += 256;
+  for i in 0 .. x.things {
+    out.append(section_of(try x.records(i, 1)));
   }
   return Ok(out);
 }
 
-// The files that some rows of a branch name: those of the sections, and of the indexes that list them.
+// A section, and where it is listed: the index, and which of its sections it is.
+struct SectionAt {
+  one: Section,
+  index: String,
+  thing: Int,
+}
+
+// The section of a branch by its number among all of them.
+def nth_section(repo: String, rows: List<Section>, number: Int) -> Result<SectionAt, String> with io {
+  var at = 0;
+  for row in rows {
+    if (number < at + row.over) {
+      let its = try row.listed(repo);
+      return match (row.over <= INDEXED) {
+        true => Ok(SectionAt(its[number - at], section_path(repo, row), number - at)),
+        false => nth_section(repo, its, number - at),
+      };
+    }
+    at += row.over;
+  }
+  return Err("the branch has " + str(at) + " sections");
+}
+
+// The files that some rows of a branch name: those of the indexes, and of the sections they list.
 def paths_of(repo: String, rows: List<Section>) -> Result<List<String>, String> with io {
   var out: List<String> = [];
   for row in rows {
+    out.append(section_path(repo, row));
     if (row.over > 0) {
-      out.append(section_path(repo, row));
-    }
-    for one in try row.listed(repo) {
-      out.append(section_path(repo, one));
+      out = concat(out, try paths_of(repo, try row.listed(repo)));
     }
   }
   return Ok(out);
 }
 
-// The sections the program file at `path` names, some by an index.
+// The sections the program file at `path` names, by their indexes.
 def sections_at(path: String) -> Result<List<Section>, String> with io {
   let rs = try records_at(path, ["P", "E"]);
   if (len(rs) == 0) {
@@ -92,11 +169,41 @@ def sections_at(path: String) -> Result<List<Section>, String> with io {
   return match (rs[0].kind == "P") { true => unpack(try inflated(rs[0])), false => Ok([]), };
 }
 
-// A program kept as a section; `ended` of its sources are read to their end there, the last may go on in the next.
-def keep_section(repo: String, p: Program, ended: Int) -> Result<Section, String> with io {
-  let data = encode(p);
-  return Ok(Section(try sections_of(repo, false).put(data), 0, p.text_bytes, p.parts, p.read, len(p.names), len(p.facts), p.repeats,
-                    ended, len(data)));
+// A section's file checked against its name and against what its index says of it: its sources.
+def sure_section(repo: String, one: Section) -> Result<List<Source>, String> with io {
+  let path = section_path(repo, one);
+  match (section_read(try sections_of(repo, false).get(one.digest))) {
+    Ok(r) => {
+      if (r.head.facts != one.facts + one.again || r.head.names != one.names || r.head.kinds != one.kinds || r.head.text_bytes != one.text_bytes) {
+        return Err(path + ": not what its index says it holds");
+      }
+      return Ok(r.columns.sources);
+    }
+    Err(e) => {
+      return Err(path + ": " + e);
+    }
+  }
+}
+
+// An index file checked against its name and, one of texts, against what it says of its sections.
+def sure_index(repo: String, one: Section) -> Result<Unit, String> with io {
+  let path = section_path(repo, one);
+  if (try file_sha256(path) != one.digest) {
+    return Err(path + ": not the index its name says");
+  }
+  let its = try one.listed(repo);
+  if (fold(its, 0, fn(sum: Int, row: Section) => sum + max(1, row.over)) != one.over) {
+    return Err(path + ": not what the branch says it lists");
+  }
+  if (one.over <= INDEXED) {
+    let x = try open_texts(path);
+    for i in 0 .. len(its) {
+      if (x.each[i] < its[i].kinds + its[i].names) {
+        return Err(path + ": not the texts of its sections");
+      }
+    }
+  }
+  return Ok();
 }
 
 // The words that read the last source of a branch that names some: of the sources its own file has or, when those name none, of its last
@@ -109,51 +216,15 @@ def last_words(repo: String, own: List<Source>, sections: List<Section>) -> Resu
   if (len(sections) == 0) {
     return Ok(None);
   }
-  let count = fold(sections, 0, fn(n: Int, one: Section) => n + max(1, one.over));
-  return last_words(repo, try sources_at(section_path(repo, try nth_section(repo, sections, count - 1))), []);
+  let count = fold(sections, 0, fn(n: Int, one: Section) => n + one.over);
+  let last = try nth_section(repo, sections, count - 1);
+  return last_words(repo, try sources_at(section_path(repo, last.one)), []);
 }
 
-def load_program(repo: String, one: Section) -> Result<Program, String> with io {
-  let l = try load_file(section_path(repo, one));
-  return Ok(l.program);
-}
+// ---------------------------------------------------------------- writing them
 
-// ---------------------------------------------------------------- which sections name what
-// INDEXED sections are listed by an index (std:index), a file kept under its SHA-256 as they are, and INDEXED such indexes by one
-// that takes their place, and so on: a branch's file names few files however many sections there are, and a name is looked up in each
-// of those by a few reads. An index has a key for each name of its sections, marked with whether one of their texts says that it lies
-// in something (UP) or something in it (DOWN), so that a question goes only to the sections where the way it walks goes on, and with whether
-// it is the name of a kind there (KIND); one for each kind that a name says it is ("price" of "oil price"); and one for each source. A key
-// is a part of a hash, so the names of a section say for certain whether it holds one.
-const INDEXED = 16;
-const KIND = 4;
-const MARK_BITS = 3;
-
-def source_key(s: Source) -> Int {
-  return hash_key(concat(concat(s.sha1, s.words), bytes(str(s.bytes))));
-}
-
-def Section.record(one: Section) -> Bytes {
-  var out = one.digest;
-  let counts: List<Int> = [one.text_bytes, one.parts, one.read, one.names, one.facts, one.again, one.sources, one.size];
-  for n in counts {
-    for i in 0 .. 8 {
-      out.append(u8((n >> (8 * i)) & 0xff));
-    }
-  }
-  return out;
-}
-
-def section_of(record: Bytes) -> Section {
-  var n: List<Int> = [];
-  for k in 0 .. 8 {
-    n.append(fold(range(0, 8), 0, fn(sum: Int, i: Int) => sum | (int(record[32 + 8 * k + i]) << (8 * i))));
-  }
-  return Section(slice(record, 0, 32), 0, n[0], n[1], n[2], n[3], n[4], n[5], n[6], n[7]);
-}
-
-// What the keys of a section's program are marked with.
-def Program.keys_of(p: Program) -> Map<Int, Int> {
+// What each name of a program is marked with in an index.
+def Program.marks(p: Program) -> List<Int> {
   let lies = collect(p.kinds, fn(k: Kind) => k.lies());
   var marks: List<Int> = collect(p.names, fn(n: Named) => 0);
   for g in keys(p.facts) {
@@ -168,90 +239,95 @@ def Program.keys_of(p: Program) -> Map<Int, Int> {
       _ => {}
     }
   }
-  var out: Map<Int, Int> = map();
-  for i in 0 .. len(p.names) {
-    let n = p.names[i];
-    let key = name_key(n.name);
-    out[key] = get_or(out, key, 0) | marks[i] | match (n.kind) { true => KIND, false => 0, };
-    if (n.kind) {
-      for wider in wider_names(n.name) {
-        let above = name_key(wider);
-        out[above] = get_or(out, above, 0) | DOWN;
-      }
-    }
+  return marks;
+}
+
+// A text of an index, and which of the program's kinds, names or sources it is of.
+struct Line {
+  low: String,
+  text: String,
+  id: Int,
+}
+
+def in_lines(ids: List<Int>, line: Fn(Int) -> String) -> List<Line> {
+  var out: List<Line> = [];
+  for id in ids {
+    let its = line(id);
+    out.append(Line(lower(its), its, id));
   }
-  for s in p.sources {
-    let key = source_key(s);
-    out[key] = get_or(out, key, 0);
-  }
+  sort_by(inout out, fn(a: Line, b: Line) => a.low < b.low || (a.low == b.low && a.text < b.text));
   return out;
 }
 
-// Files of the store as one row of the branch: an index of them all, or of all they list.
-def index_over(repo: String, some: List<Section>) -> Result<Section, String> with io {
-  let to = repo + "/sections/" + hex(some[0].digest) + ".making";
-  var from: List<String> = [];
-  for i in 0 .. len(some) {
-    if (some[i].over > 0) {
-      from.append(section_path(repo, some[i]));
-      continue;
-    }
-    let p = try load_program(repo, some[i]);
-    let marked = p.keys_of();
-    let path = to + str(i);
-    try write_index(path, [some[i].record()], collect(keys(marked), fn(k: Int) => IndexEntry(k, 0, marked[k])), MARK_BITS);
-    from.append(path);
+// A program kept as a section, which is given back, and an index of it alone written to `path`; `ended` of its sources are read to their
+// end there, the last may go on in the next.
+def keep_section(repo: String, p: Program, ended: Int, path: String) -> Result<Section, String> with io {
+  let kinds = in_lines(p.used(), fn(k: Int) => p.kinds[k].line());
+  let names = in_lines(range(0, len(p.names)), fn(n: Int) => p.names[n].line());
+  let data = encode_section(p, collect(names, fn(l: Line) => l.id), collect(kinds, fn(l: Line) => l.id));
+  let one = Section(try sections_of(repo, false).put(data), 0, p.text_bytes, p.parts, p.read, len(kinds), len(names), len(p.facts), p.repeats,
+                    ended, len(data));
+  let marks = p.marks();
+  let sources = dedup(sorted(collect(p.sources, source_line)));
+  var w = try start_texts(path, [one.record()]);
+  for l in kinds {
+    try w.add(TextEntry(l.text, [0], [0]));
   }
-  try merge_indexes(from, to);
-  for path in from {
-    if (starts_with(path, to)) {
-      try remove_file(path);
-    }
+  for l in names {
+    try w.add(TextEntry(l.text, [0], [u8(marks[l.id])]));
   }
-  var all = Section(try sections_of(repo, true).put_file(to), 0, 0, 0, 0, 0, 0, 0, 0, 0);
-  for one in some {
+  for line in sources {
+    try w.add(TextEntry(line, [0], [0]));
+  }
+  try w.finish();
+  return Ok(one);
+}
+
+// The index at `path` as a row of a branch, which lists these.
+def row_of_index(path: String, its: List<Section>) -> Result<Section, String> with io {
+  var all = Section(try file_sha256(path), 0, 0, 0, 0, 0, 0, 0, 0, 0, try file_size(path));
+  for one in its {
     all.over += max(1, one.over);
     all = all.plus(one);
   }
   return Ok(all);
 }
 
-// The rows of a branch with every INDEXED of one size listed by an index of them, which stands where the first of them stood.
-def indexed(repo: String, rows: List<Section>) -> Result<List<Section>, String> with io {
-  var out = rows;
-  var over = 0;
-  while (true) {
-    let its = keep(range(0, len(out)), fn(i: Int) => out[i].over == over);
-    if (len(its) < INDEXED) {
-      if (!any(out, fn(one: Section) => one.over > over)) {
-        return Ok(out);
+// What a name ends with, from each word after the first on.
+def ends_of(name: String) -> List<String> {
+  let words = split(name, " ");
+  return collect(range(1, len(words)), fn(i: Int) => join(slice(words, i, len(words)), " "));
+}
+
+// The entries a wide index has for one it lists: a key for each name, one for each kind a name says it is ("price" of "oil price"), and one for each
+// source.
+def keys_of(path: String) -> Result<List<IndexEntry>, String> with io {
+  let x = try open_texts(path);
+  var w = try x.walk(0);
+  var marked: Map<Int, Int> = map();
+  while (w.at >= 0) {
+    if (starts_with(w.text, "n")) {
+      let n = named_in(w.text);
+      let key = name_key(n.name);
+      for k in int(w.page.starts[w.at]) .. int(w.page.starts[w.at + 1]) {
+        marked[key] = get_or(marked, key, 0) | int(w.page.marks[k]);
       }
-      over = max(1, over) * INDEXED;
-      continue;
-    }
-    let some = slice(its, 0, INDEXED);
-    let one = try index_over(repo, collect(some, fn(i: Int) => out[i]));
-    var next: List<Section> = [];
-    for i in 0 .. len(out) {
-      if (i == some[0]) {
-        next.append(one);
-      } else if (!contains(some, i)) {
-        next.append(out[i]);
+      if (n.kind) {
+        for wider in ends_of(n.name) {
+          let above = name_key(wider);
+          marked[above] = get_or(marked, above, 0) | DOWN;
+        }
       }
+    } else if (starts_with(w.text, "s")) {
+      marked[source_in(w.text)] = 0;
     }
-    out = next;
+    try w.go_on();
   }
-  return Ok(out);
+  return Ok(collect(keys(marked), fn(k: Int) => IndexEntry(k, 0, marked[k])));
 }
 
-// What an index says of some keys: the sections it lists that hold one marked with all of `mark`, `most` of them at most, in their order
-// there; and of some other keys, which of them are kinds' names in any.
-struct IndexSays {
-  sections: List<Section>,
-  kinds: List<Bool>,
-}
-
-def index_says(path: String, asked: List<Int>, mark: Int, most: Int, also: List<Int>) -> Result<IndexSays, String> with io {
+// The indexes that a wide one says have one of some keys, marked with `mark`: at most `most`.
+def index_says(path: String, asked: List<Int>, mark: Int, most: Int) -> Result<List<Section>, String> with io {
   let x = try open_index(path);
   var things: Map<Int, Bool> = map();
   for key in asked {
@@ -261,70 +337,128 @@ def index_says(path: String, asked: List<Int>, mark: Int, most: Int, also: List<
       }
     }
   }
-  var its = keys(things);
-  sort(inout its);
-  var out = IndexSays([], []);
-  for thing in slice(its, 0, min(len(its), most)) {
-    out.sections.append(section_of(try x.records(thing, 1)));
-  }
-  for key in also {
-    let any_kind = any(try x.having(key, most), fn(e: IndexEntry) => (e.mark & KIND) != 0);
-    out.kinds.append(any_kind);
+  var out: List<Section> = [];
+  for thing in slice(sorted(keys(things)), 0, min(len(things), most)) {
+    out.append(section_of(try x.records(thing, 1)));
   }
   return Ok(out);
-}
-
-// The section of a branch by its number among all of them.
-def nth_section(repo: String, rows: List<Section>, number: Int) -> Result<Section, String> with io {
-  var at = 0;
-  for row in rows {
-    let its = max(1, row.over);
-    if (number < at + its) {
-      return match (row.over > 0) {
-        true => Ok(section_of(try (try open_index(section_path(repo, row))).records(number - at, 1))),
-        false => Ok(row),
-      };
-    }
-    at += its;
-  }
-  return Err("the branch has " + str(at) + " sections");
 }
 
 // ---------------------------------------------------------------- while a source is read
 
 // The sections of a branch being read into. Those that hold a part of the source being read wait for its end in files beside the
-// branch's, <branch>.<number>.part, as only then its SHA-1 is known, and whether the branch had it before.
+// branch's, <branch>.<number>.part, as only then its SHA-1 is known, and whether the branch had it before. So does an index made here, until
+// a version of the branch names it: the store is not to keep those that one of more sections takes the place of before that.
 struct Growing {
   branch: String,            // <repo>/<branch>
   repo: String,
   kept: List<Section>,
   waiting: Int,
-  known: Option<Map<Source, Bool>>,   // the sources of the sections no index lists, once asked for
+  made: Map<String, String>,       // where each index that waits is, by its SHA-256
+  known: Map<String, List<Int>>,   // of the indexes asked for a source, by their SHA-256, the keys of all their sources, ascending
 }
 
 def Growing.of(s: Store, kept: List<Section>) -> Growing {
-  return Growing(s.repo + "/" + s.branch, s.repo, kept, 0, None);
+  return Growing(s.repo + "/" + s.branch, s.repo, kept, 0, map(), map());
 }
 
 def Growing.path(g: Growing, i: Int) -> String {
   return g.branch + "." + str(i) + ".part";
 }
 
+// Where the index of a row is.
+def Growing.index(g: Growing, row: Section) -> String {
+  return get_or(g.made, hex(row.digest), section_path(g.repo, row));
+}
+
+// Where an index is made.
+def Growing.making(g: Growing) -> String {
+  return g.branch + ".index.part";
+}
+
+// The index made there, which lists these, waits as a row of the branch.
+def Growing.waits(inout g: Growing, listed: List<Section>) -> Result<Section, String> with io {
+  let row = try row_of_index(g.making(), listed);
+  let to = g.branch + "." + hex(row.digest) + ".part";
+  try rename_file(g.making(), to);
+  g.made[hex(row.digest)] = to;
+  return Ok(row);
+}
+
 // A program kept as the branch's next section (keep_section).
 def Growing.keep(inout g: Growing, p: Program, ended: Int) -> Result<Unit, String> with io {
-  g.kept.append(try keep_section(g.repo, p, ended));
-  g.kept = try indexed(g.repo, g.kept);
-  match (g.known) {
-    Some(all) => {
-      var known = all;
-      for src in p.sources {
-        known[src] = true;
+  try make_dir(g.repo);
+  let one = try keep_section(g.repo, p, ended, g.making());
+  let row = try g.waits([one]);
+  g.kept.append(row);
+  return g.fold();
+}
+
+// As many of one size as one index lists become that one, which stands where the first of them stood.
+def Growing.fold(inout g: Growing) -> Result<Unit, String> with io {
+  var over = 1;
+  while (true) {
+    let rows = g.kept;
+    let its = keep(range(0, len(rows)), fn(i: Int) => rows[i].over == over);
+    if (len(its) < most_listed(over)) {
+      if (!any(rows, fn(row: Section) => row.over > over)) {
+        return Ok();
       }
-      g.known = Some(known);
+      over = over * most_listed(over);
+      continue;
     }
-    None => {}
+    let some = slice(its, 0, most_listed(over));
+    let listed = collect(some, fn(i: Int) => rows[i]);
+    let one = try g.index_over(listed);
+    g.kept = concat(concat(slice(rows, 0, some[0]), [one]),
+                    collect(keep(range(some[0], len(rows)), fn(i: Int) => !contains(some, i)), fn(i: Int) => rows[i]));
+    for row in listed {
+      let name = hex(row.digest);
+      if (has(g.made, name)) {
+        try remove_file(g.made[name]);
+        erase(g.made, name);
+      }
+      erase(g.known, name);
+    }
   }
   return Ok();
+}
+
+// One index in place of several of one size.
+def Growing.index_over(inout g: Growing, some: List<Section>) -> Result<Section, String> with io {
+  let from = collect(some, fn(row: Section) => g.index(row));
+  let path = g.making();
+  if (some[0].over == INDEXED) {
+    var each: List<String> = [];
+    for i in 0 .. len(some) {
+      each.append(path + str(i));
+      try write_index(each[i], [some[i].record()], try keys_of(from[i]), MARK_BITS);
+    }
+    try merge_indexes(each, path);
+    for one in each {
+      try remove_file(one);
+    }
+    return g.waits(some);
+  }
+  var listed: List<Section> = [];
+  for row in some {
+    listed = concat(listed, try listed_at(g.index(row), row.over));
+  }
+  if (some[0].over < INDEXED) {
+    try merge_texts(from, path);
+  } else {
+    try merge_indexes(from, path);
+  }
+  return g.waits(listed);
+}
+
+// The indexes that wait, put in the store: a version of the branch is to name them. The rows it names.
+def Growing.settled(inout g: Growing) -> Result<List<Section>, String> with io {
+  for name in keys(g.made) {
+    let _ = try sections_of(g.repo, true).put_file(g.made[name]);
+  }
+  g.made = map();
+  return Ok(g.kept);
 }
 
 // The programs that filled up, kept.
@@ -375,24 +509,29 @@ def Growing.end(inout g: Growing, inout p: Program, at: Int, src: Source, from: 
 
 // Whether one of the sections kept holds a source.
 def Growing.holds(inout g: Growing, src: Source) -> Result<Bool, String> with io {
-  if (is_none(g.known)) {
-    var known: Map<Source, Bool> = map();
-    for one in g.kept {
-      if (one.over == 0) {
-        for its in try sources_at(section_path(g.repo, one)) {
-          known[its] = true;
-        }
-      }
+  var rows = g.kept;
+  var at = 0;
+  while (at < len(rows)) {
+    let row = rows[at];
+    at += 1;
+    if (row.over > INDEXED) {
+      rows = concat(rows, try index_says(g.index(row), [source_key(src)], 0, WIDE));
+      continue;
     }
-    g.known = Some(known);
-  }
-  if (has(unwrap(g.known), src)) {
-    return Ok(true);
-  }
-  for row in g.kept {
-    if (row.over > 0) {
-      for one in (try index_says(section_path(g.repo, row), [source_key(src)], 0, INDEXED, [])).sections {
-        if (contains(try sources_at(section_path(g.repo, one)), src)) {
+    let name = hex(row.digest);
+    let path = g.index(row);
+    if (!has(g.known, name)) {
+      var x = try open_texts(path);
+      let its = try x.between("s", "t");
+      g.known[name] = sorted(collect(its, fn(t: TextOf) => source_in(t.text)));
+    }
+    let known = g.known[name];
+    let i = lower_bound(known, source_key(src));
+    if (i < len(known) && known[i] == source_key(src)) {
+      var x = try open_texts(path);
+      let its = try x.between(source_line(src), source_line(src) + "!");
+      for t in its {
+        if (contains(try sources_at(section_path(g.repo, section_of(x.records[t.thing]))), src)) {
           return Ok(true);
         }
       }
@@ -401,41 +540,50 @@ def Growing.holds(inout g: Growing, src: Source) -> Result<Bool, String> with io
   return Ok(false);
 }
 
-// Two branches' rows as one's: an index of the second that lists a section the first has too gives way to the sections it lists.
-def joined(repo: String, mine: List<Section>, theirs: List<Section>) -> Result<List<Section>, String> with io {
-  var had: Map<String, Bool> = map();
-  for path in try paths_of(repo, mine) {
-    had[path] = true;
+// A row of another branch added after those kept: of one that lists sections the branch has, the others alone.
+def Growing.take(inout g: Growing, row: Section, had: Map<String, Bool>) -> Result<Unit, String> with io {
+  let path = section_path(g.repo, row);
+  if (has(had, path)) {
+    return Ok();
   }
-  var out = mine;
-  for row in theirs {
-    let its = keep(try paths_of(repo, [row]), fn(path: String) => has(had, path));
-    if (len(its) == 0) {
-      out.append(row);
-    } else if (row.over > 0 && !contains(its, section_path(repo, row))) {
-      for one in try row.listed(repo) {
-        if (!has(had, section_path(repo, one))) {
-          out.append(one);
-        }
-      }
+  let its = try row.listed(g.repo);
+  if (!any(try paths_of(g.repo, its), fn(p: String) => has(had, p))) {
+    g.kept.append(row);
+    return Ok();
+  }
+  for i in 0 .. len(its) {
+    if (row.over > INDEXED) {
+      try g.take(its[i], had);
+    } else if (!has(had, section_path(g.repo, its[i]))) {
+      try part_of_texts(path, i, g.making());
+      let one = try g.waits([its[i]]);
+      g.kept.append(one);
     }
   }
-  return Ok(out);
+  return Ok();
 }
 
 // Another branch's sections and program added: its sections after those kept, but for the ones both have. A source is of one of the
 // two alone, so what a program holds of one that the other's sections hold goes. A program that is a section's size by then is kept
 // as one.
 def Growing.merge(inout g: Growing, inout p: Program, other: Program, sections: List<Section>) -> Result<Unit, String> with io {
-  var its = Growing(g.branch, g.repo, sections, 0, None);
+  var its = Growing(g.branch, g.repo, sections, 0, map(), map());
   let mine = try g.held_of(p);
   let theirs = try its.held_of(p);
   p = p.without(fn(s: Int) => theirs[s] && !mine[s]);
   let here = try g.held_of(other);
   p.merge(other.without(fn(s: Int) => here[s]));
-  g.kept = try joined(g.repo, g.kept, sections);
-  g.kept = try indexed(g.repo, g.kept);
-  g.known = None;
+  var had: Map<String, Bool> = map();
+  for row in g.kept {
+    had[section_path(g.repo, row)] = true;
+    for path in try paths_of(g.repo, try row.listed(g.repo)) {
+      had[path] = true;
+    }
+  }
+  for row in sections {
+    try g.take(row, had);
+  }
+  try g.fold();
   if (p.held() >= SECTION) {
     try g.keep(p, len(p.sources));
     p = Program.empty();
@@ -459,7 +607,8 @@ def merged_into(s: Store, other: Loaded) -> Result<String, String> with io {
   let had = try s.load_into(inout p);
   var growing = Growing.of(s, had.sections);
   try growing.merge(inout p, other.program, other.sections);
-  let file = try s.commit(inout p, growing.kept, had.previous);
+  let kept = try growing.settled();
+  let file = try s.commit(inout p, kept, had.previous);
   return Ok("wrote " + s.path() + ": " + holds_text(p, growing.kept, len(file)));
 }
 

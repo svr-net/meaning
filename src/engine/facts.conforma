@@ -1,0 +1,266 @@
+// The file of a section (sections.conforma): facts alone, by the numbers their names and kinds have in the index that lists it. It is a
+// file as file.conforma describes, of the records H, S and F:
+//
+//   'H'   pack(SectionHead)
+//   'S'   the sources, as in any other file
+//   'F'   deflate of the facts in the order the text says them, a fact for each text that says it, one column after another:
+//         how many facts each source has;
+//         of each fact its flags, a byte: 1 denied, 2 hedged, 4 and 8 what its kind says of the two names (Kind.lies), 16 the object is a
+//         value, 32 a date, 64 it is said further on than the fact before;
+//         for each of those how much further on, or where in its source the first is (the offset of the sentence, >> grain);
+//         the kinds, then the names, the subject of each fact and its object where that is a name (Refs);
+//         the values, their units and what they measure; the dates, as years, months and days.
+//         Numbers lie in byte planes (put_planes)
+//
+// What a text is about it names again and again, and says in the same words. So a name or a kind is written as how many places
+// back it stood last, a byte that is mostly small, and by its number only where the section names it for the first time.
+
+import "std:list";
+import "program.conforma";
+import "file.conforma";
+
+struct SectionHead {
+  text_bytes: Int,
+  parts: Int,
+  read: Int,
+  kinds: Int,
+  names: Int,
+  facts: Int,
+  sources: Int,
+  grain: Int,
+}
+
+const VALUE = 16;
+const DATE = 32;
+const FURTHER = 64;
+
+// ---------------------------------------------------------------- numbers that come again
+const AGAIN = 255;
+
+// A row of numbers, a byte for each: how many places back the same number stood last, when that is fewer than AGAIN; 0 when it stands
+// here first, and `firsts` has it next; or AGAIN, and `agains` says next the how manieth of `firsts` it is.
+struct Refs {
+  codes: Bytes,
+  firsts: List<Int>,
+  agains: List<Int>,
+}
+
+// Such a row being written: where each number stood last, and which of `firsts` it is.
+struct RefsTo {
+  its: Refs,
+  last: List<Int>,
+  place: List<Int>,
+}
+
+def RefsTo.of(count: Int) -> RefsTo {
+  return RefsTo(Refs([], [], []), none_yet(count), none_yet(count));
+}
+
+def RefsTo.put(inout r: RefsTo, n: Int) {
+  let at = len(r.its.codes);
+  if (r.last[n] < 0) {
+    r.its.codes.append(0);
+    r.place[n] = len(r.its.firsts);
+    r.its.firsts.append(n);
+  } else if (at - r.last[n] < AGAIN) {
+    r.its.codes.append(u8(at - r.last[n]));
+  } else {
+    r.its.codes.append(u8(AGAIN));
+    r.its.agains.append(r.place[n]);
+  }
+  r.last[n] = at;
+}
+
+// And being read: the numbers so far, and how many of `firsts` and `agains` are passed.
+struct RefsFrom {
+  its: Refs,
+  count: Int,       // each number is below it
+  had: List<I32>,
+  first: Int,
+  again: Int,
+}
+
+def RefsFrom.next(inout r: RefsFrom) -> Result<Int, String> {
+  let at = len(r.had);
+  if (at >= len(r.its.codes)) {
+    return Err("a column of names or kinds ends early");
+  }
+  let code = int(r.its.codes[at]);
+  var n = -1;
+  if (code == 0 && r.first < len(r.its.firsts)) {
+    n = r.its.firsts[r.first];
+    r.first += 1;
+  } else if (code == AGAIN && r.again < len(r.its.agains) && r.its.agains[r.again] < r.first) {
+    n = r.its.firsts[r.its.agains[r.again]];
+    r.again += 1;
+  } else if (code > 0 && code < AGAIN && code <= at) {
+    n = int(r.had[at - code]);
+  }
+  if (n < 0 || n >= r.count) {
+    return Err("place " + str(at) + " of a column has no name or kind of the section");
+  }
+  r.had.append(i32(n));
+  return Ok(n);
+}
+
+def RefsFrom.ended(r: RefsFrom) -> Bool {
+  return len(r.had) == len(r.its.codes) && r.first == len(r.its.firsts) && r.again == len(r.its.agains);
+}
+
+def put_refs(inout out: Bytes, r: Refs) {
+  put_raw(inout out, r.codes);
+  put_planes(inout out, r.firsts);
+  put_planes(inout out, r.agains);
+}
+
+def Cursor.refs(inout c: Cursor, count: Int) -> Result<RefsFrom, String> {
+  let codes = try c.raw();
+  let firsts = try c.planes();
+  let agains = try c.planes();
+  return Ok(RefsFrom(Refs(codes, firsts, agains), count, [], 0, 0));
+}
+
+// ---------------------------------------------------------------- writing
+
+// In the order of the text; of one sentence by the subject, so that a name stands soon after itself.
+def before_in_text(a: Row, b: Row) -> Bool {
+  if (a.src != b.src) {
+    return a.src < b.src;
+  }
+  if (a.at != b.at) {
+    return a.at < b.at;
+  }
+  return a.s < b.s || (a.s == b.s && row_less(a, b));
+}
+
+// The file of a program as a section; its names and its kinds have the numbers of their places in the lists given.
+def encode_section(p: Program, names: List<Int>, kinds: List<Int>) -> Bytes {
+  var rows = p.rows_by(names, kinds);
+  sort_by(inout rows, before_in_text);
+  let lies = collect(kinds, fn(k: Int) => p.kinds[k].lies());
+  var many = collect(p.sources, fn(s: Source) => 0);
+  var flags: Bytes = [];
+  var steps: List<Int> = [];
+  var of_kinds = RefsTo.of(len(kinds));
+  var of_names = RefsTo.of(len(names));
+  var others = FactCols.none();
+  var source = -1;
+  var at = 0;
+  for r in rows {
+    if (r.src != source) {
+      source = r.src;
+      at = -1;
+    }
+    many[source] += 1;
+    let here = r.at >> p.grain;
+    let further = here != at;
+    if (further) {
+      steps.append(match (at < 0) { true => here, false => here - at, });
+      at = here;
+    }
+    flags.append(u8(r.flags | lies[r.rel] << 2 | r.okind << 4 | match (further) { true => FURTHER, false => 0, }));
+    of_kinds.put(r.rel);
+    of_names.put(r.s);
+    match (r.o) {
+      Ent(o) => {
+        of_names.put(o);
+      }
+      _ => {
+        others.other(r.o);
+      }
+    }
+  }
+  var facts: Bytes = [];
+  put_ints(inout facts, many);
+  put_raw(inout facts, flags);
+  put_planes(inout facts, steps);
+  put_refs(inout facts, of_kinds.its);
+  put_refs(inout facts, of_names.its);
+  put_others(inout facts, others);
+  var out: Bytes = bytes(MAGIC);
+  out.append(u8(FORMAT));
+  put_record(inout out, "H", pack(SectionHead(p.text_bytes, p.parts, p.read, len(kinds), len(names), len(rows), len(p.sources), p.grain)));
+  put_record(inout out, "S", squeezed(pack(source_rows(p))));
+  put_record(inout out, "F", squeezed(facts));
+  return out;
+}
+
+// ---------------------------------------------------------------- reading
+
+// A section read: its names and kinds are to be had from its index, and are not in `columns` until they are put there.
+struct SectionRead {
+  head: SectionHead,
+  columns: Columns,
+  rows: Rows,
+}
+
+def section_read(data: Bytes) -> Result<SectionRead, String> {
+  let rs = try scan_records(data, true);
+  if (int(data[len(bytes(MAGIC))]) != FORMAT || len(rs) != 3 || rs[0].kind != "H" || rs[1].kind != "S" || rs[2].kind != "F") {
+    return Err("not a section of format " + str(FORMAT));
+  }
+  let h: SectionHead = try unpack(rs[0].payload);
+  let c = try columns_of(Head(0, h.text_bytes, h.parts, h.read, 0, h.names, h.facts, h.sources, Program.empty().previous, h.grain),
+                         try sources_of(try inflated(rs[1]), FORMAT));
+  return Ok(SectionRead(h, c, try rows_said(h, try inflated(rs[2]))));
+}
+
+// The facts of the record F.
+def rows_said(h: SectionHead, data: Bytes) -> Result<Rows, String> {
+  var c = Cursor(data, 0);
+  let many = try c.ints();
+  let flags = try c.raw();
+  let steps = try c.planes();
+  var kinds = try c.refs(h.kinds);
+  var names = try c.refs(h.names);
+  let others = try c.others();
+  try c.ended("the facts' record");
+  if (len(many) != h.sources || len(flags) != h.facts || any(many, fn(n: Int) => n < 0 || n > h.facts) ||
+      fold(many, 0, fn(sum: Int, n: Int) => sum + n) != h.facts || !others.others_fit()) {
+    return Err("the facts' columns do not hold " + str(h.facts) + " facts of " + str(h.sources) + " sources");
+  }
+  let most = 9223372036854775807 >> h.grain;
+  var out = Rows.none();
+  var walk = Walk.start();   // of the values and the dates
+  var step = 0;
+  var i = 0;
+  for source in 0 .. h.sources {
+    var at = 0;
+    for k in 0 .. many[source] {
+      let flag = int(flags[i]);
+      if (k == 0 || flag & FURTHER != 0) {
+        if (flag & FURTHER == 0 || step >= len(steps) || steps[step] > most - at) {
+          return Err("fact " + str(i) + " is said nowhere");
+        }
+        at += steps[step];
+        step += 1;
+      }
+      let kind = try kinds.next();
+      let s = try names.next();
+      var o = Ent(-1);
+      if (flag & (VALUE | DATE) == 0) {
+        let name = try names.next();
+        o = Ent(name);
+      } else {
+        o = try others.other_at(inout walk, flag >> 4 & 3);
+      }
+      out.put(FileFact(s, kind, o, flag & 15, source, at << h.grain));
+      i += 1;
+    }
+  }
+  if (step != len(steps) || !kinds.ended() || !names.ended() || !others.ended(walk)) {
+    return Err("the facts' columns hold more than the head counts");
+  }
+  return Ok(out);
+}
+
+// Everything a section says as a program, once its names and kinds are in the columns.
+def SectionRead.program(r: SectionRead) -> Result<Program, String> {
+  var p = r.columns.begun();
+  var to = r.columns.numbers_in(inout p);
+  var last = Last.none(true);
+  for i in 0 .. len(r.rows.subjects) {
+    try r.columns.put(inout p, inout to, inout last, r.rows.at(i));
+  }
+  return Ok(p);
+}

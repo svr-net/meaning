@@ -14,7 +14,7 @@ const has = (what, text, part) => check(what, text.includes(part), JSON.stringif
 let threw = '';
 
 const meaning = await loadMeaning({ base: dir, persist: null });
-has('version', (await meaning.version()), 'meaning 11.0.0, program format 7, reading by the English link grammar');
+has('version', (await meaning.version()), 'meaning 12.0.0, program format 8, reading by the English link grammar');
 const world = readFileSync('tests/texts/world.txt');
 const sha = createHash('sha1').update(world).digest('hex');
 // in pieces of 100 bytes, as a stream would come
