@@ -5,6 +5,59 @@ report. These are kept as they were written with each release: the texts, sizes 
 
 ## Time, memory and size
 
+Release 11.0.0, measured on 30 December 2026 in turn with 10.7.0, on one machine with 4 processors and nothing else running. The same
+measurement an hour before gave times up to 15% off these. In short: the facts read are the same; reading takes from 5% less to 16% more time;
+a command that answers one question takes 0.1 to 0.3 s more; memory grows by up to 140 MiB. That is what it costs that all of the language is
+now asked of the index, and none of it stands in the code or in tables made beforehand.
+
+**The index.** Everything in the files is looked up again by its name (`meaning index`), and all of it is found: 111,357 entries with the
+page's example text, 611,419 with a 10.7 MB text, 2,902,779 with a 62.3 MB text in sections. 10.7.0 finds 20 of the language's 111,268.
+
+**Reading**, `ingest --rows` of FineWeb-Edu:
+
+| Text | 10.7.0 | 11.0.0 | Peak memory, 10.7.0 | 11.0.0 | Bytes of the files | Facts |
+|---|---:|---:|---:|---:|---:|---:|
+| 2,021,245 bytes | 9.9 and 9.7 s | 10.6 and 10.4 s | 367 and 432 MiB | 430 and 429 MiB | 620,491 | 53,515, the same |
+| 3,068,571 bytes: 6 documents of 449 to 641 KB | 24.4 s | 23.1 s | 574 MiB | 656 MiB | 848,678 | 79,537, the same |
+| 10,700,241 bytes | 55.6 s | 64.4 s | 704 MiB | 719 MiB | 3,083,142 | 283,622, the same |
+| 62,337,678 bytes: 3 sections and the branch's own file | 392.7 s | 409.9 s | 899 MiB | 1,038 MiB | 17,752,218 | 1,627,840, the same |
+
+**One question, one command**, to the 10.7 MB text (131,309 names), two runs each:
+
+| Question | 10.7.0 | 11.0.0 |
+|---|---:|---:|
+| `ask`, `find`, `path`, `impact` | 0.7 to 1.0 s | 0.8 to 1.2 s |
+| `findings` | 0.9 and 1.1 s | 1.1 and 1.1 s |
+| `like` | 4.7 to 5.4 s | 5.2 to 5.6 s |
+| `space`, of everything | 4.9 and 4.9 s | 6.2 and 6.3 s |
+
+**Many questions**, `meaning serve` with the 10.7 MB text, 1,199 of them, asked 25 s after it began. The names were drawn at random:
+
+| Question | The same answer | Middle, 10.7.0 | 11.0.0 | Longest, 10.7.0 | 11.0.0 |
+|---|---:|---:|---:|---:|---:|
+| `ask` | 200 of 200 | 1.1 ms | 1.2 ms | 6 ms | 16 ms |
+| `impact` | 200 of 200 | 0.8 ms | 1.2 ms | 8 ms | 16 ms |
+| `find x ? ?` | 200 of 200 | 0.5 ms | 0.6 ms | 77 ms | 70 ms |
+| `find ? ? x` | 199 of 200 | 0.5 ms | 0.6 ms | 97 ms | 76 ms |
+| `path` | 199 of 199 | 0.9 ms | 1.1 ms | 3 ms | 4 ms |
+| `like` | 186 of 200 | 7.5 ms | 8.9 ms | 134 ms | 160 ms |
+
+- **Answers that differ:** in 14 of the 200 `like` other names are shown of those that are equally near, as some names lie elsewhere in
+  their sphere; one `find` lists six facts more, which 10.7.0 left out against its own rule. A fact that joins a name to itself, as "a cook book pays for
+  a cook book", is told by `ask` and `find`; 10.7.0 has it in its file and no question reaches it. The 62.3 MB have 11 such facts.
+- **Just after the start:** the first answer takes 5.1 to 6.2 s in both, as it waits for the text to be in the space. While the links between near
+  neighbours are being made a question waits some 20 ms more. `serve` holds at most 375 to 404 MiB (10.7.0: 449 to 474).
+- **In sections:** to the 62.3 MB a question takes 0.2 to 2.1 s (10.7.0: 0.2 to 2.2 s) and `serve` holds at most 686 MiB (553); all answers but one
+  line of a `like` are the same.
+- **The page**, in Chromium with the 10.7 MB text: it is ready in 0.8 to 0.9 s (0.6), the first text added takes 0.35 s (0.2) and those after it
+  0.1 s (0.1); asked at once after loading, `like` takes 1.2 to 1.6 s (1.2 to 1.3) and `ask` 0.5 s (0.35); 1 s after it `ask` takes 0.05 s (0.05).
+  It reads 1,000,000 bytes in 8.3 s under Node.js (8.0 and 8.2). All it downloads is 3.49 MB (3.47).
+- **Sizes:** the executable is 5,425,880 bytes; the grammar, 3,447,970, and the words, 2,241,283, are kept once for all texts.
+
+- **Speed:** 133 to 194 KB/s on the 4 processors, the long documents the slowest; 152 KB/s over the 62.3 MB. At that rate 50 GB would take 3.8
+  days on such a machine, and 50 TB ten years: a text of that size is read in parts by many machines, and their branches joined by `merge`,
+  which takes over the sections as they are. Not run beyond 62.3 MB: not verified.
+
 Releases 10.0.0 to 10.7.0:
 
 10.7.0 reads as 10.0.0 does and writes the same file. What was new in 10.2.0 is measured below, in turn with 10.0.0, and after it what was
