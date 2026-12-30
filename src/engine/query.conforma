@@ -1126,7 +1126,7 @@ def Run.need_between(inout r: Run, p: Program, c: Compiled, asked: AskedKind, an
         let g = p.fact(i);
         let o = match (g.o) { Ent(n) => n, _ => -1, };
         // an end may be the fact's subject or its object, as its wording turns it: the space, which has it the right way round, says
-        return o != g.s && (len(a.names) == 0 || has(ends_a, g.s) || has(ends_a, o)) && (len(b.names) == 0 || has(ends_b, g.s) || has(ends_b, o)) &&
+        return (len(a.names) == 0 || has(ends_a, g.s) || has(ends_a, o)) && (len(b.names) == 0 || has(ends_b, g.s) || has(ends_b, o)) &&
                (!a.is_stretch() || a.holds(g.o)) && (!b.is_stretch() || b.holds(g.o));
       }));
     }

@@ -310,6 +310,7 @@ if ! sample "$f"; then echo "skip $f: no sample in this build (make fineweb-cach
   out=$("$M" --repo "$L" ingest --rows "$f"); lacks "larger: every fact read is kept" "$out" "let go"
   printf '%s\n' "$out" | tail -1 | cut -d: -f2-
   out=$("$M" --repo "$L" verify); has "larger: verify" "$out" "ok: "
+  out=$("$M" --repo "$L" index); has "larger: every part of the index is found" "$out" "every one is found through the index"
   "$M" --repo "$L" facts --fields > "$T/larger.facts"
   bytes=$("$M" --repo "$L" sources | cut -f3)
   if awk -F'\t' -v n="$bytes" 'NF == 7 { k++; sub(/.*:/, "", $7); if ($7 + 0 >= n + 0) far++ } END { exit !(k > 60000 && n > 3000000 && !far) }' "$T/larger.facts"; then

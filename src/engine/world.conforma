@@ -985,7 +985,7 @@ def Run.put_values(r: Run, p: Program, facts: List<Int>) with actor_io {
 }
 
 // Facts put in, given by their numbers in the program, with what each needs that is not there yet: its names as its texts use them,
-// its wording, and its figure or date. A fact of a name with itself is no edge.
+// its wording, and its figure or date.
 def Run.put(inout r: Run, p: Program, c: Compiled, facts: List<Int>) with actor_io {
   var fresh: List<Int> = [];
   var names: List<Int> = [];
@@ -1081,13 +1081,9 @@ def parted(facts: List<Int>) -> List<List<Int>> {
   return out;
 }
 
-// The edges that say a fact put in: each the entry it comes from, its wording's, and the entry it goes to. A fact from a name to itself has
-// none.
+// The edges that say a fact put in: each the entry it comes from, its wording's, and the entry it goes to.
 def Compiled.edges(c: Compiled, p: Program, g: Gate) -> List<List<String>> {
   var out: List<List<String>> = [];
-  if (g.o == Ent(g.s)) {
-    return out;
-  }
   let all = c.nodes.as_used(p, g);
   for used in all {
     out.append(edge(used, c.worded(p, g, used)));

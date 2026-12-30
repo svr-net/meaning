@@ -1865,6 +1865,22 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
         len(split(robins, "finch")[0]) < len(split(robins, "heron")[0]), robins);
   check("like: no more than asked for", len(split(try many.answer(compile_program(many), Like("robin", 1)), "both: ")) == 2, "");
 
+  // ---- a fact that joins a name to itself is a fact like any other
+  let selves = program_of([said("snake", "S O", "eat", "snake", 0), is_a("snake", "snake", 20), is_a("snake", "reptile", 40), said("mongoose", "S O", "eat", "snake", 60)], "itself");
+  let itself = compile_program(selves);
+  let all_found = split(trim(try selves.answer(itself, Parts)), "\n");
+  check("itself: found through the index", ends_with(all_found[len(all_found) - 1], "every one is found through the index"), join(all_found, "\n"));
+  for held in [true, false] {
+    var r = match (held) { true => expand(selves, itself), false => Run.part(selves, itself), };
+    let told = try r.answer(selves, itself, About("snake", 10));
+    check("itself: ask tells it once", len(split(told, "snake eat snake")) == 2 && len(split(told, "snake be snake")) == 2 && contains_text(told, "mongoose eat snake"), told);
+    let found = try r.find(selves, itself, "snake", "eat", "snake", 10);
+    check("itself: find finds it", contains_text(found, "snake eat snake") && !contains_text(found, "mongoose"), found);
+    let past = try r.find(selves, itself, "snake", "be", "reptile", 10);
+    check("itself: what it lies in is found past it", contains_text(past, "snake be reptile"), past);
+    emptied();
+  }
+
   // ---- everything is an entry of the index, and is found there by its name
   let sums = split(trim(try p.answer(compile_program(p), Parts)), "\n");
   check("index: every part of the language and of the program is found", len(sums) == 24 && ends_with(sums[23], "every one is found through the index"), join(sums, "\n"));

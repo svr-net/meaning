@@ -353,6 +353,13 @@ ok like: nothing said alike
 ok like: a name the program does not hold
 ok like: the most said of both comes first
 ok like: no more than asked for
+ok itself: found through the index
+ok itself: ask tells it once
+ok itself: find finds it
+ok itself: what it lies in is found past it
+ok itself: ask tells it once
+ok itself: find finds it
+ok itself: what it lies in is found past it
 ok index: every part of the language and of the program is found
 ok index: what it holds under "modal", and where that is kept
 ok index: what it holds under "-ness", and where that is kept
