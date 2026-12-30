@@ -305,7 +305,7 @@ def encode_section(p: Program, names: List<Int>, kinds: List<Int>) -> Bytes {
 
 // ---------------------------------------------------------------- reading
 
-// A section opened: its blocks are read when they are asked for, and those of what lies in what, which are asked for most, kept from then on.
+// A section opened: its blocks are read when they are asked for, and some of them kept from then on (OpenSection.keep_blocks).
 struct OpenSection {
   path: String,
   head: SectionHead,
@@ -314,7 +314,7 @@ struct OpenSection {
   ats: List<Int>,        // where in the file each block's record starts, and the last ends
   starts: List<I32>,     // the blocks each name stands in, ascending: those of the n-th are blocks[starts[n] .. starts[n + 1]]
   blocks: List<U16>,
-  lying: List<Rows>,     // once they were read, the facts of those blocks
+  kept: List<Rows>,      // the facts of each block that is kept, and none of any other
 }
 
 def open_section(path: String) -> Result<OpenSection, String> with io {
@@ -328,8 +328,9 @@ def open_section(path: String) -> Result<OpenSection, String> with io {
   if (h.lying < 0 || h.lying > h.facts || h.names < 0 || h.names > 2 * h.facts || h.kinds < 0 || h.kinds > h.facts) {
     return Err(path + ": its head is damaged");
   }
-  var out = OpenSection(path, h, columns, h.cuts(), [], [0], [], []);
-  let blocks = len(out.cuts) - 1;
+  let cuts = h.cuts();
+  let blocks = len(cuts) - 1;
+  var out = OpenSection(path, h, columns, cuts, [], [0], [], collect(range(0, blocks), fn(b: Int) => Rows.none()));
   var c = Cursor(rs[2].payload, 0);
   let sizes = try c.ints();
   let many = try c.column(h.names);
@@ -366,7 +367,7 @@ def open_section(path: String) -> Result<OpenSection, String> with io {
 // The memory it takes, in bytes.
 def OpenSection.size(x: OpenSection) -> Int {
   return 4 * len(x.starts) + 2 * len(x.blocks) + 16 * len(x.ats) + fold(x.columns.starts, 0, fn(sum: Int, its: List<Int>) => sum + 8 * len(its)) +
-         fold(x.lying, 0, fn(sum: Int, r: Rows) => sum + r.size());
+         fold(x.kept, 0, fn(sum: Int, r: Rows) => sum + r.size());
 }
 
 // How many of the blocks hold what lies in what: the first ones.
@@ -404,20 +405,21 @@ def OpenSection.names_of(x: OpenSection, blocks: List<Int>) -> List<List<I32>> {
   return out;
 }
 
-// The facts that are wanted: those that name one of some names (of each name of the section, whether it is one) and, when there are any
-// ends (end_key), that have one of these.
+// The facts that are wanted: those that name one of some names (of each name of the section, whether it is one), with `way` UP or DOWN only
+// if they say what it lies in or what lies in it, and, when there are any ends (end_key), that have one of these.
 struct Wanted {
   names: List<Bool>,
+  way: Int,
   ends: Map<Int, Bool>,
 }
 
 def Rows.wanted(r: Rows, w: Wanted) -> Rows {
-  let its = r.naming(w.names, 0);
+  let its = r.naming(w.names, w.way);
   return r.only(match (len(w.ends) > 0) { true => keep(its, fn(i: Int) => r.has_end(i, w.ends)), false => its, });
 }
 
-// The facts of some blocks, block after block: those wanted, or all.
-def OpenSection.facts(x: OpenSection, blocks: List<Int>, wanted: Option<Wanted>) -> Result<Rows, String> with io {
+// The facts of each of some blocks, read from the file: those wanted, or all.
+def OpenSection.read(x: OpenSection, blocks: List<Int>, wanted: Option<Wanted>) -> Result<List<Rows>, String> with io {
   let names = x.names_of(blocks);
   var data: List<Bytes> = [];
   for b in blocks {
@@ -429,11 +431,11 @@ def OpenSection.facts(x: OpenSection, blocks: List<Int>, wanted: Option<Wanted>)
     let its = try block_read(head, cuts[blocks[i] + 1] - cuts[blocks[i]], names[i], data[i]);
     return Ok(match (wanted) { Some(w) => its.wanted(w), None => its, });
   });
-  var out = Rows.none();
+  var out: List<Rows> = [];
   for i in 0 .. len(blocks) {
     match (parts[i]) {
       Ok(its) => {
-        out.add(its);
+        out.append(its);
       }
       Err(e) => {
         return Err(x.path + ": block " + str(blocks[i]) + ": " + e);
@@ -443,9 +445,44 @@ def OpenSection.facts(x: OpenSection, blocks: List<Int>, wanted: Option<Wanted>)
   return Ok(out);
 }
 
+def OpenSection.keeps(x: OpenSection, block: Int) -> Bool {
+  return len(x.kept[block].subjects) > 0;
+}
+
+// Reads those of some blocks that are not kept, and keeps them.
+def OpenSection.keep_blocks(inout x: OpenSection, blocks: List<Int>) -> Result<Unit, String> with io {
+  let new = keep(blocks, fn(b: Int) => !x.keeps(b));
+  let its = try x.read(new, None);
+  for i in 0 .. len(new) {
+    x.kept[new[i]] = its[i];
+  }
+  return Ok();
+}
+
+// The facts wanted of some blocks, block after block.
+def OpenSection.facts(x: OpenSection, blocks: List<Int>, wanted: Wanted) -> Result<Rows, String> with io {
+  let kept = par_collect(blocks, fn(b: Int) => x.kept[b].wanted(wanted));
+  let others = try x.read(keep(blocks, fn(b: Int) => !x.keeps(b)), Some(wanted));
+  var out = Rows.none();
+  var next = 0;
+  for i in 0 .. len(blocks) {
+    if (x.keeps(blocks[i])) {
+      out.add(kept[i]);
+    } else {
+      out.add(others[next]);
+      next += 1;
+    }
+  }
+  return Ok(out);
+}
+
 // All of them.
 def OpenSection.rows(x: OpenSection) -> Result<Rows, String> with io {
-  return x.facts(range(0, len(x.ats) - 1), None);
+  var out = Rows.none();
+  for its in try x.read(range(0, len(x.ats) - 1), None) {
+    out.add(its);
+  }
+  return Ok(out);
 }
 
 // The facts of a block, given the names it has.

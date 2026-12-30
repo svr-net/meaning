@@ -1077,7 +1077,7 @@ def check_sections(reads: LinkReader, o: Options) -> Result<Unit, String> with i
     let its = try nth_section(dir, f.sections, i);
     let path = section_path(dir, its.one);
     for turn in 0 .. 2 {
-      let _ = try await SectionFile(path) ? About(SectionAsked(its.one, its.index, its.thing, [0], []), 0);
+      let _ = try await SectionFile(path) ? About(SectionAsked(its.one, its.index, its.thing, [0], []), 0, false);
       OpenFiles("main") ! Holds(path, ROOM / 4 + 1);   // as if there were room for three
     }
   }
@@ -1280,17 +1280,39 @@ def check_section_file(reads: LinkReader, o: Options) -> Result<Unit, String> wi
   check("a section's file: no block holds more than " + str(BLOCK) + " facts", len(x.cuts) == 4 && x.lying_blocks() == 1 &&
         all(range(1, len(x.cuts)), fn(i: Int) => x.cuts[i] > x.cuts[i - 1] && x.cuts[i] - x.cuts[i - 1] <= BLOCK), str(x.cuts));
   // the blocks a name stands in are those that have a fact of it, and give its facts
-  let wanted = fn(n: Int) => Wanted(collect(range(0, x.head.names), fn(i: Int) => i == n), map());
+  let no_ends: Map<Int, Bool> = map();
+  let wanted = fn(n: Int, way: Int) => Wanted(collect(range(0, x.head.names), fn(i: Int) => i == n), way, no_ends);
+  let one = fn(r: Rows) => collect(range(0, len(r.subjects)), fn(i: Int) => r.at(i));
   var wrong = 0;
+  var asked: List<Int> = [];
   for name in ["Homer", "Region9", "Town3", "Town4999", "town"] {
     let n = fold(range(0, len(names)), -1, fn(found: Int, i: Int) => match (lower(x.columns.names[i].name) == lower(name)) { true => i, false => found, });
     let blocks = x.having([n]);
-    let its = try x.facts(blocks, Some(wanted(n)));
-    let one = fn(r: Rows) => collect(range(0, len(r.subjects)), fn(i: Int) => r.at(i));
-    wrong += int(n < 0 || len(blocks) == 0 || one(its) != one(rows.wanted(wanted(n))) ||
+    let its = try x.facts(blocks, wanted(n, 0));
+    asked.append(n);
+    wrong += int(n < 0 || len(blocks) == 0 || one(its) != one(rows.wanted(wanted(n, 0))) ||
                  any(blocks, fn(b: Int) => !any(range(x.cuts[b], x.cuts[b + 1]), fn(i: Int) => int(rows.subjects[i]) == n || int(rows.objects[i]) == n)));
   }
   check("a section's file: a name's facts are found by the blocks it stands in", wrong == 0, str(wrong));
+  // of a way up or down one block is kept, and with room for all of them every block that was read; what is kept is not read again
+  let itself = Section([], 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+  let bare = x.size();
+  for n in asked {
+    let _ = try x.asked(SectionAsked(itself, "", 0, [n], []), DOWN, false);
+  }
+  let some = x.size();
+  let kept = collect(range(0, len(x.kept)), fn(b: Int) => x.keeps(b));
+  for n in asked {
+    let _ = try x.asked(SectionAsked(itself, "", 0, [n], []), 0, true);
+  }
+  try remove_file(path);
+  wrong = 0;
+  for n in asked {
+    wrong += int(one(try x.facts(x.having([n]), wanted(n, 0))) != one(rows.wanted(wanted(n, 0))));
+  }
+  check("a section's file: a block that is kept is not read again", kept == [true, false, false] && bare < some && some < x.size() && wrong == 0 &&
+        x.size() - bare == rows.size(), str(kept) + " " + str(wrong));
+  try write_file(path, file);
   // whatever stands in it, it is read or refused, and what is read is made of what the section has
   let last = len(x.cuts) - 2;
   let own = x.names_of([last])[0];

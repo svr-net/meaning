@@ -246,8 +246,9 @@ def Gathered.none() -> Gathered {
 // asked for have in each of its sections, a section which facts name those, by the numbers of their names and wordings, and the index again
 // what all of these are, once for all of its sections.
 //
-// What they hold is kept within bounds. Of a section that is where each name stands and the blocks of what lies in what (facts.conforma): any
-// other block is unpacked for one question and let go; and of an index its table, which says where its pages are. A question waits for
+// What they hold is kept within bounds. Of a section that is where each name stands and the blocks of what lies in what (facts.conforma), and
+// any other block it unpacked when the whole branch has room (Files.fits), else it is unpacked for one question and let go; and of an index its
+// table, which says where its pages are. A question waits for
 // files of AT_ONCE bytes at most, so that no more are being unpacked. Each says with its answer what it holds (OpenFiles), and when that
 // is more than ROOM in all, those that answered longest ago are let go, before the question goes on; they are there again when they are
 // asked. As a file says so with every answer, one that is let go while a question waits for it, and so opens its file again, is counted
@@ -265,16 +266,14 @@ actor SectionFile {
     held = [];
   }
 
-  // The facts asked for.
-  on About(its: SectionAsked, way: Int) -> Result<SectionSays, String> with io, actor_io {
+  // The facts asked for; with `fits`, the blocks read for them are kept.
+  on About(its: SectionAsked, way: Int, fits: Bool) -> Result<SectionSays, String> with io, actor_io {
     if (len(held) == 0) {
       held = [try open_section(self.key)];
     }
-    if (way != 0 && len(held[0].lying) == 0) {
-      held[0].lying = [try held[0].facts(range(0, held[0].lying_blocks()), None)];
-    }
+    let says = held[0].asked(its, way, fits);
     OpenFiles("main") ! Holds(self.key, held[0].size());
-    return held[0].asked(its, way);
+    return says;
   }
 }
 
@@ -289,19 +288,24 @@ struct SectionSays {
 
 // The facts a question asks a section for: those that name one of some names or, with `way` UP or DOWN, that say what one of them lies in or
 // what lies in it; or, where it asks for some ends, those that have one.
-def OpenSection.asked(x: OpenSection, its: SectionAsked, way: Int) -> Result<SectionSays, String> with io {
+def OpenSection.asked(inout x: OpenSection, its: SectionAsked, way: Int, fits: Bool) -> Result<SectionSays, String> with io {
   var names = collect(range(0, x.head.names), fn(i: Int) => false);
   for n in its.names {
     names[n] = true;
-  }
-  if (way != 0) {
-    return Ok(x.says(x.lying[0].only(x.lying[0].naming(names, way))));
   }
   var ends: Map<Int, Bool> = map();
   for e in its.ends {
     ends[e] = true;
   }
-  return Ok(x.says(try x.facts(x.having(its.names), Some(Wanted(names, ends)))));
+  var blocks = x.having(its.names);
+  if (way != 0) {
+    let lying = x.lying_blocks();
+    blocks = keep(blocks, fn(b: Int) => b < lying);
+  }
+  if (way != 0 || fits) {
+    try x.keep_blocks(blocks);
+  }
+  return Ok(x.says(try x.facts(blocks, Wanted(names, way, ends))));
 }
 
 def OpenSection.says(x: OpenSection, facts: Rows) -> SectionSays {
@@ -614,6 +618,11 @@ def Files.kinds(f: Files, at: Int) -> Result<List<Kind>, String> with io, actor_
   return Ok(collect(try said_by(its.index, its.thing, range(0, its.one.kinds)), kind_in));
 }
 
+// Whether all of its sections have room, unpacked: a fact takes some 32 bytes, with where its names stand.
+def Files.fits(f: Files) -> Bool {
+  return 32 * fold(f.sections, 0, fn(n: Int, row: Section) => n + row.facts + row.again) <= ROOM;
+}
+
 // How many facts some sections give.
 def how_many(says: List<SectionSays>) -> Int {
   return fold(says, 0, fn(n: Int, one: SectionSays) => n + len(one.rows.subjects));
@@ -625,6 +634,7 @@ def Files.bring(f: Files, inout g: Gathered, names: List<String>, way: Int, also
     with io, actor_io {
   let its = try f.naming(names, way, also, ends);
   let files = its.sections;
+  let fits = f.fits();
   for i in 0 .. len(also) {
     if (its.kinds[i]) {
       g.program.name_id(Named(also[i], true));   // no fact need name it
@@ -657,7 +667,7 @@ def Files.bring(f: Files, inout g: Gathered, names: List<String>, way: Int, also
     while (len(asked) <= at || (len(asked) < len(files) && waiting + files[len(asked)].one.size <= AT_ONCE)) {
       let one = files[len(asked)];
       waiting += one.one.size;
-      asked.append(SectionFile(section_path(f.repo, one.one)) ? About(one, way));
+      asked.append(SectionFile(section_path(f.repo, one.one)) ? About(one, way, fits));
     }
     let its = try await asked[at];
     waiting -= files[at].one.size;

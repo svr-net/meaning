@@ -5,6 +5,87 @@ report. These are kept as they were written with each release: the texts, sizes 
 
 ## Time, memory and size
 
+Release 12.0.0, measured on 30 December 2026 in turn with 11.0.0, on one machine with 4 processors and nothing else running. In short: a large
+text takes a third less room in the store, and a question to it about half the time; reading takes from 3% to 33% less.
+
+**A large store.** The same 700,079,331 bytes of FineWeb-Edu, read in 35 sections:
+
+| | 11.0.0 | 12.0.0 |
+|---|---:|---:|
+| Bytes of the store | 222,778,585 | 145,999,485 |
+| Of the text | 1/3.1 | 1/4.8 |
+| Of it the facts | 196,382,952, with their names and wordings | 94,231,330 |
+| the names and wordings, and what finds them | 24,153,909 | 49,526,414 |
+| Nine questions to `serve`, one after another | 307 s | 148 s |
+| Each of them | 8 to 57 s | 6 to 32 s |
+| Peak memory of `serve` | 2,476 MiB | 2,504 MiB |
+
+The answers name the same facts; two or three of their counts differ by 1 or 2, as 11.0.0 did not find a name that another section writes with
+other capitals. A question to a store of this size is still slow, as it has to gather up to 524,288 facts.
+
+**1 GB.** Another 300,337,452 bytes were read into that store by the last build before the version was set to 12.0.0, which writes the same file
+of the 2.0 MB text as 12.0.0, to the byte. The rest was measured with 12.0.0. `verify` finds all of it in order:
+
+| | 12.0.0 |
+|---|---:|
+| Text | 1,000,416,783 bytes |
+| Bytes of the store | 206,635,877, 1/4.8 of the text |
+| Of it 50 sections | 134,630,907 |
+| their 5 indexes | 69,598,930 |
+| the words | 2,241,283 |
+| the branch's own file | 164,757 |
+| Facts; names, counted in each section | 25,802,447; 11,105,979 |
+| Peak memory of reading the 300 MB | 1,375 MiB |
+| The same nine questions to `serve` | 236 s, each 9 to 69 s |
+| Peak memory of `serve` | 3,272 MiB |
+
+So the store grows as the text does, and so does the time of a question. The time of reading is not given: it was read with pauses and beside
+other work. The first 700 MB were not read to the end of their file, so their facts say where in it they stand, but not its SHA-1, which is
+known only at the end. After `ingest`, 5,552,575 bytes more lay there, of indexes that a later one had replaced, until `tidy` removed them.
+
+**Reading**, `ingest --rows` of FineWeb-Edu:
+
+| Text | 11.0.0 | 12.0.0 | Peak memory, 11.0.0 | 12.0.0 | Bytes of the files, 11.0.0 | 12.0.0 | Facts |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 2,021,245 bytes | 13.5 and 11.4 s | 13.1 and 10.7 s | 429 and 430 MiB | 406 and 392 MiB | 620,491 | 620,622 | 53,525 |
+| 3,068,571 bytes: 6 documents of 449 to 641 KB | 30.2 s | 20.3 s | 603 MiB | 464 MiB | 848,678 | 848,411 | 79,006 |
+| 10,700,241 bytes | 60.7 and 63.0 s | 52.6 and 52.9 s | 763 and 769 MiB | 552 and 554 MiB | 3,083,142 | 3,083,320 | 283,632 |
+| 62,337,678 bytes: 3 sections and the branch's own file | 409.9 s, before | 384.7 s | 1,038 MiB | 818 MiB | 17,752,218 | 14,583,359 | 1,627,525 |
+
+A sentence of more than 126 tokens is cut in two now (it was 252), so the facts of such sentences differ: of the 53,515 facts of the first
+text 39 are gone and 49 are new, all of six sentences; the long documents give 531 fewer than the 79,537 before, some 0.7%.
+A branch in one file is written as before, so only a branch with sections is smaller.
+
+**One question, one command**, to the 62.3 MB, two runs each; `serve` answers the same in 0.1 to 2.1 s (11.0.0: 0.2 to 2.2 s) and holds at most 637 MiB (680):
+
+| Question | 11.0.0 | 12.0.0 | Peak memory, 11.0.0 | 12.0.0 |
+|---|---:|---:|---:|---:|
+| `ask photosynthesis` | 0.9 to 1.0 s | 0.4 s | 343 MiB | 219 MiB |
+| `ask water` | 1.4 to 1.6 s | 0.9 s | 351 MiB | 239 MiB |
+| `impact water` | 1.4 to 1.5 s | 1.0 s | 375 MiB | 267 MiB |
+| `path water cancer` | 0.9 s | 0.5 to 0.6 s | 333 MiB | 237 MiB |
+| `like photosynthesis` | 1.0 to 1.2 s | 0.6 s | 376 MiB | 239 MiB |
+| `like water` | 2.6 to 2.9 s | 2.2 s | 472 MiB | 385 MiB |
+
+**Many questions**, `meaning serve` with the 10.7 MB text, 1,199 of them, asked 25 s after it began. The names were drawn at random:
+
+| Question | The same answer | Middle, 11.0.0 | 12.0.0 | Longest, 11.0.0 | 12.0.0 |
+|---|---:|---:|---:|---:|---:|
+| `ask` | 200 of 200 | 1.2 ms | 1.3 ms | 27 ms | 17 ms |
+| `impact` | 200 of 200 | 1.2 ms | 1.3 ms | 17 ms | 14 ms |
+| `find x ? ?` | 200 of 200 | 0.6 ms | 0.6 ms | 77 ms | 71 ms |
+| `find ? ? x` | 200 of 200 | 0.6 ms | 0.6 ms | 78 ms | 72 ms |
+| `path` | 199 of 199 | 1.0 ms | 1.1 ms | 3 ms | 3 ms |
+| `like` | 200 of 200 | 8.7 ms | 8.8 ms | 173 ms | 150 ms |
+
+- **Speed:** 151 to 204 KB/s on the 4 processors; 162 KB/s over the 62.3 MB. At that rate 50 GB would take 3.6 days on such a machine, and
+  50 TB ten years: a text of that size is read in parts by many machines, and their branches joined by `merge`, which takes over the
+  sections as they are. Not run beyond 1 GB: not verified.
+- **Sizes:** the executable is 5,630,712 bytes; the grammar, 3,447,970, and the words, 2,241,283, are kept once for all texts.
+- **The page** was measured with 11.0.0 (below) and not again.
+- **Long headings:** a table of contents of 231 words, nearly all capitalized, is one sentence no linkage links whole:
+  reading it alone takes 8 s and 605 MiB (measured with 6.2.0).
+
 Release 11.0.0, measured on 30 December 2026 in turn with 10.7.0, on one machine with 4 processors and nothing else running. The same
 measurement an hour before gave times up to 15% off these. In short: the facts read are the same; reading takes from 5% less to 16% more time;
 a command that answers one question takes 0.1 to 0.3 s more; memory grows by up to 140 MiB. That is what it costs that all of the language is

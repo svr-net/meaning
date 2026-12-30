@@ -236,6 +236,7 @@ ok a section's file: what lies in what stands first, and both parts are in the o
 ok a section's file: its values and dates
 ok a section's file: no block holds more than 4096 facts
 ok a section's file: a name's facts are found by the blocks it stands in
+ok a section's file: a block that is kept is not read again
 ok a section's file: whatever is in its columns, it is read or refused
 ok a section's file: a block cut short is refused
 ok a section's file: a damaged one is refused
