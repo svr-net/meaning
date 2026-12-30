@@ -150,7 +150,8 @@ and carries its report.
    made of it, the word the text has for a verb, and which names are on a cycle are asked of the space too: the tables that say what of
    these to put there (`src/engine/compiled.conforma`) are let go once all of the program is in. Which texts use a name in their own way,
    and what each kind says is done, are asked of it as well: a name has an edge to each such use, whose number says which name and which
-   text it is, and a wording says itself, by its entry's name and tags. So beside the space are only the program's own records. A doing is one doing whichever way the text says it: "bacteria
+   text it is, and a wording says itself, by its entry's name and tags. So beside the space are only the program's own records and, while
+   a text is read, the numbers Conforma's reader gives the kinds of link and the rules it finds in the space, to link words by. A doing is one doing whichever way the text says it: "bacteria
    cause cholera", "bacteria can cause cholera" and "cholera is caused by bacteria" are one, for the links tell how a sentence
    was built, a modal how sure it is, and a passive with "by" is its verb with the two sides exchanged (`Kind.doing` in
    `src/engine/program.conforma`; the file keeps each fact as it was read). `ask` gives it on one line, with each wording and

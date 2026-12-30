@@ -128,6 +128,10 @@ def counted_text(rows: List<Counted>) -> String {
 // ---------------------------------------------------------------- one word
 
 const SHOWN = 8;   // the most links of an entry shown
+def shown_of<T>(its: List<T>) -> List<T> {
+  return slice(its, 0, min(SHOWN, len(its)));
+}
+
 const NUMBERED = ["d:", "t:", "o:"];   // the entries that are numbers, found by their whole names: "1867" is a year, "d:1867" a template
 
 // The entries a word, an ending, a suffix, a link, a list or a name has: each with what it is, where it is kept, what it lies in, its tags and
@@ -185,7 +189,7 @@ def Run.entry_text(r: Run, p: Program, entry: String, what: String, kept: String
     out += shown_as("as used", collect(slice(texts, 1, len(texts)), fn(n: Int) => p.node_str(r.nodes, n)));
   }
   let links = keep(match all (entry) -[]- () in Meaning, fn(l: List<String>) => l[1] != AS_USED);
-  for l in slice(links, 0, min(SHOWN, len(links))) {
+  for l in shown_of(links) {
     let says = match (says_fact(l)) { true => p.kinds[kind_at(l[1])].words, false => l[1], };
     out += "  link       " + match (l[3] == "->") { true => called(l[0]) + " -[" + says + "]-> " + called(l[2]), false => called(l[2]) + " -[" + says + "]-> " + called(l[0]), } + "\n";
   }
@@ -200,7 +204,7 @@ def shown_as(what: String, all: List<String>) -> String {
   let n = len(all);
   return match (n) {
     0 => "",
-    _ => "  " + padded(what, 11) + join(slice(all, 0, min(SHOWN, n)), ", ") + match (n > SHOWN) { true => " and " + str(n - SHOWN) + " more", false => "", } + "\n",
+    _ => "  " + padded(what, 11) + join(shown_of(all), ", ") + match (n > SHOWN) { true => " and " + str(n - SHOWN) + " more", false => "", } + "\n",
   };
 }
 
@@ -208,7 +212,7 @@ def shown_as(what: String, all: List<String>) -> String {
 def Run.values_text(inout r: Run, p: Program, c: Compiled, end: Asked) -> String with actor_io {
   let its = keep(range(0, len(p.facts)), fn(i: Int) => end.holds(p.fact(i).o));
   let values = set_of(collect(its, fn(i: Int) => value_entry(p.fact(i).o))).values();
-  let some = slice(values, 0, min(SHOWN, len(values)));
+  let some = shown_of(values);
   r.need_facts(p, c, fn(k: Picks) => keep(its, fn(i: Int) => contains(some, value_entry(p.fact(i).o))));
   var out = "";
   for value in some {

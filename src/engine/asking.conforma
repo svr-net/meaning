@@ -214,7 +214,7 @@ def Files.entities(f: Files, most: Int) -> Result<String, String> with io {
   return Ok(counts_text(first_of(values(counts), most)));
 }
 
-// The files looked up for one name, at most: the first of more.
+// The files looked up for one name or kind of link, at most: the first of more.
 const LOOKED = 4096;
 
 // What a question is asked of: the facts that name some names, as one program; which names those are, each with the way asked for; and
@@ -358,6 +358,32 @@ def Files.gather_ends(f: Files, inout g: Gathered, ends: List<OpenEnd>) -> Resul
   return f.bring(inout g, dedup(names), 0, [], ends);
 }
 
+// Some facts by each kind of link so called ("locate"), and with a figure or a date so written, of the last file that has one: the sections'
+// indexes list names alone.
+def Files.gather_said(f: Files, inout g: Gathered, word: String) -> Result<Unit, String> with io, actor_io {
+  var stems = stems_asked(word);
+  var figure = stretch(word);
+  for back in 1 .. min(f.count(), LOOKED) + 1 {
+    let at = f.count() - back;
+    let kinds = match (back == 1) { true => (try f.program(at)).kinds, false => try kinds_at(section_path(f.repo, try nth_section(f.repo, f.sections, at))), };
+    let said = collect(kinds, fn(k: Kind) => k.doing().stem);
+    let here = keep(stems, fn(stem: String) => contains(said, stem));
+    if (len(here) == 0 && is_none(figure)) {
+      continue;
+    }
+    let p = try f.program(at);
+    let some = fn(is_one: Fn(Gate) -> Bool) => shown_of(keep(keys(p.facts), is_one));
+    let with_it = match (figure) { Some(e) => some(fn(x: Gate) => e.holds(x.o)), None => [], };
+    if (len(with_it) > 0) {
+      figure = None;
+    }
+    let its = fold(here, with_it, fn(all: List<Gate>, stem: String) => concat(all, some(fn(x: Gate) => said[x.rel] == stem)));
+    try f.gather_ends(inout g, collect(its, fn(x: Gate) => OpenEnd(p.names[x.s].name, p.kinds[x.rel].words, true)));
+    stems = keep(stems, fn(stem: String) => !contains(here, stem));
+  }
+  return Ok();
+}
+
 def Files.bring(f: Files, inout g: Gathered, names: List<String>, way: Int, also: List<String>, ends: List<OpenEnd>) -> Result<Unit, String>
     with io, actor_io {
   let its = try f.naming(names, way, also);
@@ -491,7 +517,7 @@ def Files.answer(f: Files, q: Question) -> Result<String, String> with io, actor
       try f.named(inout g, [name], UP, ONCE);
     }
     Saying(subject, _, object, limit) => {
-      let ends = keep([trim(subject), trim(object)], fn(s: String) => s != "" && s != "?" && !is_figure(s));
+      let ends = keep([trim(subject), trim(object)], fn(s: String) => s != "" && s != "?" && is_none(stretch(s)));
       if (len(ends) == 0) {
         return f.one_by_one(q, limit);
       }
@@ -521,11 +547,7 @@ def Files.answer(f: Files, q: Question) -> Result<String, String> with io, actor
     }
     Entry(name) => {
       try f.gather(inout g, forms_asked(name), 0);
-      if (g.program.held() == 0) {   // no fact names it, but some may say it: "locate"
-        g.program = try f.program(f.count() - 1);
-        g.looked = 1;
-        g.left = f.count() - 1;
-      }
+      try f.gather_said(inout g, trim(name));
     }
     Parts => {
       return f.counted();
@@ -564,11 +586,6 @@ def Gathered.far(g: Gathered) -> String {
 // What a name may be written as in a program that holds it: itself, or the word for one of what it says many of.
 def forms_asked(name: String) -> List<String> {
   return concat([trim(name)], ones_of(trim(name)));
-}
-
-def is_figure(s: String) -> Bool {
-  let ends = split(s, "..");
-  return len(ends) <= 2 && is_some(parse_float(trim(ends[0]))) && is_some(parse_float(trim(ends[len(ends) - 1])));
 }
 
 // The facts of some names, and of what a text says is short for one, or it for; then, step by step, those that say what they lie in (UP), or

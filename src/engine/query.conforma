@@ -791,21 +791,18 @@ def Run.asked_end(run: Run, p: Program, s: String) -> Result<Asked, String> with
   if (len(ids) > 0) {
     return Ok(Asked(false, ids, 0.0, 0.0));
   }
-  let ends = split(t, "..");
-  if (len(ends) <= 2) {
-    match (parse_float(trim(ends[0]))) {
-      Some(a) => {
-        match (parse_float(trim(ends[len(ends) - 1]))) {
-          Some(b) => {
-            return Ok(Asked(false, [], min(a, b), max(a, b)));
-          }
-          None => {}
-        }
-      }
-      None => {}
-    }
+  return match (stretch(t)) { Some(its) => Ok(its), None => Err("no name " + t + " in the program"), };
+}
+
+// A number, a year, or a stretch of them.
+def stretch(s: String) -> Option<Asked> {
+  let ends = split(s, "..");
+  if (len(ends) > 2) {
+    return None;
   }
-  return Err("no name " + t + " in the program");
+  let a = parse_float(trim(ends[0]));
+  let b = parse_float(trim(ends[len(ends) - 1]));
+  return match (a) { Some(x) => match (b) { Some(y) => Some(Asked(false, [], min(x, y), max(x, y))), None => None, }, None => None, };
 }
 
 def Asked.is_stretch(e: Asked) -> Bool {

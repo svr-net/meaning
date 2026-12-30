@@ -200,7 +200,7 @@ else has "no option limits a file's size (--ratio)" "$(cat "$T/r.txt")" "no comm
 # branches that hold them, and the same facts and answers as in one file
 D="$T/sections"
 # one text, whose steps from kind to kind lie far apart
-awk 'BEGIN { srand(7); for (i = 0; i < 4000; i++) { k = i * 7919 % 4000 + 1;
+awk 'BEGIN { srand(7); printf "Town1 was founded in 1867. "; for (i = 0; i < 4000; i++) { k = i * 7919 % 4000 + 1;
   printf "Town%d is located in Region%d. A kind%d is a kind%d. ", i, i * 31 % 900, k, int(rand() * k);
   if (i % 9 == 0) printf "\n" } }' > "$T/spread.txt"
 "$M" --repo "$D" --branch every ingest "$T/spread.txt" > /dev/null
@@ -218,6 +218,13 @@ for q in "ask kind77" "ask kind3999" "ask Region5" "path Town1 $near" "path kind
   cut=$("$M" --repo "$D" "$@"); whole=$("$M" --repo "$D" --branch every "$@")
   if [ -n "$whole" ] && [ "$cut" = "$whole" ]; then ok "sections: $q answers as in one file"; else bad "sections: $q answers as in one file"; fi
 done
+# the index finds the same entries, whichever file has them: a name, a kind of link and a year that only the first section says, a word; and all
+entries() { grep -B1 -A1 '^  is ' | grep -v '^--'; }
+for q in kind77 founded 1867 located -ness; do
+  cut=$("$M" --repo "$D" index $q | entries); whole=$("$M" --repo "$D" --branch every index $q | entries)
+  if [ -n "$whole" ] && [ "$cut" = "$whole" ]; then ok "sections: the index has $q as in one file"; else bad "sections: the index has $q as in one file: $cut"; fi
+done
+out=$("$M" --repo "$D" index); has "sections: every part of the index is found, over all files" "$out" "every one is found through the index"
 out=$(printf 'ask\tkind77\nask\tRegion5\n' | "$M" --repo "$D" serve); has "sections: serve answers" "$out" "kind77 be "
 out=$("$M" --repo "$D" verify); has "sections: verify reads each" "$out" "ok: section "; has "sections: and the index" "$out" "ok: index "
 out=$("$M" --repo "$D" sources); has "sections: provenance" "$out" "$(sha1sum "$T/spread.txt" | cut -c1-40)"

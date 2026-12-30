@@ -836,6 +836,12 @@ def sources_at(path: String) -> Result<List<Source>, String> with io {
   return Ok(list.collect(rows, fn(r: SourceRow) => Source(r.sha1, r.bytes, r.words)));
 }
 
+// Its kinds of link.
+def kinds_at(path: String) -> Result<List<Kind>, String> with io {
+  let rs = try records_at(path, ["R"]);
+  return match (len(rs) == 0) { true => Err(path + ": not a meaning program"), false => unpack(try inflated(rs[0])), };
+}
+
 // The records of a file; with `every` false, the CRC-32 of the records only the digest record E and the signature K are
 // checked: what comes before E is checked by its SHA-256 (decode_into), and their CRC-32s are read when it does not match,
 // to name the record that was damaged.
