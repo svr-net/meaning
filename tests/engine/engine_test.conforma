@@ -695,6 +695,9 @@ def check_lists_and_pronouns(reads: LinkReader) -> Result<Unit, String> with act
   let before = try read_lines(reads, "Aspirin is a drug. It relieves pain. Copper and zinc are metals. They conduct heat. Some birds eat fish. They live in Iceland.");
   check("reader: a pronoun is the subject of the sentence before, each of a list, and some where that is some", contains(before, "aspirin | S O | relieve | pain") &&
         contains(before, "copper | S O | conduct | heat") && contains(before, "zinc | S O | conduct | heat") && contains(before, "bird | D S MV J | live in | Iceland*"), str(before));
+  // "and" is linked to "then" and "then" to that "and": a walk that went round doubled at every turn and took minutes
+  let round = try read_lines(reads, "When the discharge starts, short pulses will appear and persist for an hour, then disappear and return slowly as the voltage falls.");
+  check("reader: verbs joined in a round are walked once", contains(round, "short pulse | S I MV J | may will persist for | hour") && len(round) == 1, str(round));
   let whose = try read_lines(reads, "Parents love their children. France is a country. Its capital is Paris.");
   check("reader: whose, by who does what the verb says", contains(whose, "child | YS | 's | parent") && contains(whose, "capital | YS | 's | France*"), str(whose));
   let sorts = try read_lines(reads, "Anna met Peter in Rome. He sold the house. John Smith met Peter Brown. She sold the ring.");
