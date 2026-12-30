@@ -142,6 +142,7 @@ ok short forms: from one part of a text to the next
 ok short forms: each text says for itself, from there on, in parts of 65536
 ok short forms: each text says for itself, from there on, in parts of 60
 ok short forms: of one thing
+ok figures: one larger than any whole number the engine counts with is written as it was read
 ok short forms: the sentence that gives one keeps the name it uses
 ok ask: a name asks for its short form too
 ok short forms: one given twice stands for the last, and is asked for by neither name
@@ -218,6 +219,14 @@ ok sections: together they say what the text says
 ok sections: texts are cut where one starts, once they say as many facts as a section holds
 ok sections: a text of its own is in one of them alone
 ok sections: where they are cut does not depend on how parts are read together
+ok texts: files made one hold each text once, and which of them had it
+ok texts: all that start alike are found together, in any case
+ok texts: a text is found by its number among those of a thing
+ok texts: what is not there is not found
+ok texts: a thing taken out again is the file it was
+ok texts: they are given in order, once and a line each
+ok texts: a file of none is one
+ok texts: a damaged file is an error
 read engine_test_sections/barges: 27 bytes, 1 parts, 1 facts read, 1 new, sha1 4a02d7fc022c575795b624fa3c07a8003e5fd485
 read engine_test_sections/towns: 45235 bytes, 1 parts, 1980 facts read, 920 new, sha1 b794e2095c1eea279fa73591e68edbac3e2a5152
 read engine_test_sections/world: 342 bytes, 1 parts, 14 facts read, 14 new, sha1 7374d5c03b496d570c28d3531907e861502c6baa
@@ -226,7 +235,8 @@ read engine_test_sections/towns: 45235 bytes, 1 parts, 1980 facts read, 1510 new
 read engine_test_sections/world: 342 bytes, 1 parts, 14 facts read, 14 new, sha1 7374d5c03b496d570c28d3531907e861502c6baa
 ok sections: a branch names its sections, sixteen of them by an index
 ok sections: what it holds is counted in all of them
-ok sections: an index says of each section what a branch says of it
+ok sections: an index says of each section what it holds
+ok sections: their names and wordings are kept once
 ok sections: answered as one file answers: About(Town5, 50)
 ok sections: answered as one file answers: About(Region3, 50)
 ok sections: answered as one file answers: About(kind3, 50)
@@ -279,6 +289,29 @@ ok sections: tidy removes what none names
 ok sections: a damaged section is found
 ok sections: a missing section is an error that names it
 ok sections: a damaged index is an error
+read engine_test_wide/towns: 45235 bytes, 1 parts, 1980 facts read, 920 new, sha1 b794e2095c1eea279fa73591e68edbac3e2a5152
+read engine_test_wide/towns: 45235 bytes, 1 parts, 1980 facts read, 1980 new, sha1 b794e2095c1eea279fa73591e68edbac3e2a5152
+ok wide: the branch has several full indexes, and no more than it needs
+ok wide: an index of indexes counts what they hold
+ok wide: a section is found by its number
+read engine_test_wide/cases: 50 bytes, 1 parts, 1 facts read, 1 new, sha1 1140eed72888b983735b538ec03069a9f05c7593
+read engine_test_wide/others: 82 bytes, 1 parts, 3 facts read, 3 new, sha1 88d6d0e1fc5f89d269824756c655522db83dda7d
+read engine_test_wide/cases: 50 bytes, 1 parts, 1 facts read, 1 new, sha1 1140eed72888b983735b538ec03069a9f05c7593
+read engine_test_wide/others: 82 bytes, 1 parts, 3 facts read, 3 new, sha1 88d6d0e1fc5f89d269824756c655522db83dda7d
+ok sections: in any case as one file answers: About(Automation Tools, 50)
+ok sections: in any case as one file answers: About(tool, 50)
+ok sections: in any case as one file answers: Like(automation tools, 5)
+ok sections: in any case as one file answers: From(region3, 2, 50)
+ok wide: answered as one file answers: About(Town5, 50)
+ok wide: answered as one file answers: About(Region3, 50)
+ok wide: answered as one file answers: About(Farmer4, 50)
+ok wide: answered as one file answers: About(town, 20)
+ok wide: answered as one file answers: Saying(?, located in, Region3, 100)
+ok wide: answered as one file answers: From(Region3, 2, 400)
+ok wide: answered as one file answers: Between(Town1, Farmer1)
+ok wide: a name no file holds is an error
+ok wide: a source is found in it, and one it has not is not
+ok wide: a branch that has some of them takes the others
 read engine_test_long/text: 9165 bytes, 1 parts, 400 facts read, 400 new, sha1 f2cb55d4cf9c2969cd592b99f2b386f47e8b15e5
 read engine_test_long/text: 9165 bytes, 1 parts, 400 facts read, 400 new, sha1 f2cb55d4cf9c2969cd592b99f2b386f47e8b15e5
 ok a cut text: it lies in several files

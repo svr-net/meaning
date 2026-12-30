@@ -15,7 +15,7 @@ has() { if printf '%s\n' "$2" | grep -qF -- "$3"; then ok "$1"; else bad "$1: no
 lacks() { if printf '%s\n' "$2" | grep -qF -- "$3"; then bad "$1: \"$3\" in:"; printf '%s\n' "$2" | sed 's/^/    /'; else ok "$1"; fi; }
 size() { wc -c < "$1" | tr -d ' '; }
 
-out=$("$M" version); has "version" "$out" "meaning 11.0.0, program format 7, reading by the English link grammar"
+out=$("$M" version); has "version" "$out" "meaning 11.0.0, program format 8, reading by the English link grammar"
 has "math: the CPU when the host chose none" "$out" "math cpu"
 # The engine's kernels on the math backend the host chose in CONFORMA_MATH (Conforma's chains, each taking the first of its
 # levels that is there): the level is named, and the program file and the answers are the CPU's.
@@ -207,7 +207,7 @@ awk 'BEGIN { srand(7); printf "Town1 was founded in 1867. "; for (i = 0; i < 400
 "$M" --repo "$D" ingest --section 200 "$T/spread.txt" > "$T/sections.out"
 has "sections: told what was written" "$(cat "$T/sections.out")" " sections of "
 kept=$(find "$D/sections" -name '*.section' | wc -l)
-if [ "$kept" -gt 16 ] && [ "$(find "$D/sections" -name '*.index' | wc -l)" -eq 1 ]; then ok "sections: each a file, sixteen listed by an index"; else bad "sections: $kept files"; fi
+if [ "$kept" -gt 16 ] && [ "$(find "$D/sections" -name '*.index' | wc -l)" -eq $((kept / 16 + kept % 16)) ]; then ok "sections: each a file, sixteen listed by an index"; else bad "sections: $kept files"; fi
 if [ -z "$(find "$D" -name '*.part' -o -name '*.making')" ]; then ok "sections: nothing half-made is left"; else bad "sections: half-made files are left"; fi
 for f in $(find "$D/sections" -type f); do n=$(basename "$f"); [ "$(sha256sum "$f" | cut -c1-64)" = "${n%.*}" ] || bad "sections: $f is not what its name says"; done
 "$M" --repo "$D" facts --fields | sort > "$T/in_sections"; "$M" --repo "$D" --branch every facts --fields | sort > "$T/in_one"

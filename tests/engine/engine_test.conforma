@@ -24,6 +24,7 @@ import "../../src/engine/store.conforma";
 import "../../src/engine/held.conforma";
 import "../../src/engine/sections.conforma";
 import "../../src/engine/asking.conforma";
+import "../../src/engine/texts.conforma";
 import "../../src/engine/feeding.conforma";
 
 // Whether a file holds a record of `kind`.
@@ -1031,10 +1032,19 @@ def check_sections(reads: LinkReader, o: Options) -> Result<Unit, String> with i
         own.sections[0].over == INDEXED, second);
   check("sections: what it holds is counted in all of them", all_of.text_bytes == w.text_bytes && all_of.sources >= 2 &&
         all_of.read == w.read && contains_text(second, str(f.count() - 1) + " sections"), second);
-  let listed = try open_index(section_path(dir, own.sections[0]));
-  let as_listed = section_of(try listed.records(3, 1));
-  check("sections: an index says of each section what a branch says of it", as_listed == try nth_section(dir, own.sections, 3) &&
-        placed_lines(try sure_section(dir, as_listed)) == placed_lines(try f.program(3)), str(as_listed));
+  let listed = try open_texts(section_path(dir, own.sections[0]));
+  let fourth_one = try nth_section(dir, own.sections, 3);
+  let fourth_program = try f.program(3);
+  check("sections: an index says of each section what it holds", section_of(listed.records[3]) == fourth_one.one && fourth_one.thing == 3 &&
+        try sure_section(dir, fourth_one.one) == fourth_program.sources && len(fourth_program.facts) == fourth_one.one.facts &&
+        len(fourth_program.names) == fourth_one.one.names && len(fourth_program.kinds) == fourth_one.one.kinds, str(fourth_one));
+  // a name or a wording that several sections have is in their index once, and in the sections not at all
+  let each = fold(range(0, INDEXED), 0, fn(sum: Int, i: Int) => sum + listed.each[i]);
+  let records = try scan_records(try read_file(section_path(dir, fourth_one.one)), true);
+  let raw = text_of(concat(try inflated(records[1]), try inflated(records[2])));
+  check("sections: their names and wordings are kept once", listed.pairs == each && listed.texts < each * 3 / 4 &&
+        len(set_of(try all_lines(section_path(dir, own.sections[0]))).values()) == listed.texts &&
+        collect(records, fn(r: Record) => r.kind) == ["H", "S", "F"] && !contains_text(raw, "egion") && !contains_text(raw, "located"), str(listed.texts) + " " + str(each));
   // the questions, asked of both
   let compiled = compile_program(w);
   let questions = [About("Town5", 50), About("Region3", 50), About("kind3", 50), About("Farmer4", 50), About("Marie Curie", 50), About("mammal", 50),
@@ -1050,7 +1060,7 @@ def check_sections(reads: LinkReader, o: Options) -> Result<Unit, String> with i
   // every section has an actor, which holds it unpacked from one question to the next, until it is let go
   let one = About("Region3", 50);
   let before = f.answer(one);
-  let newest = SectionFile(section_path(dir, try nth_section(dir, f.sections, f.count() - 2)));
+  let newest = SectionFile(section_path(dir, (try nth_section(dir, f.sections, f.count() - 2)).one));
   let holds = await OpenFiles("main") ? Size();
   check("sections: a file that was asked is held, and counted", state_of(newest) == "active" && holds > 0, state_of(newest) + " " + str(holds));
   let _ = await OpenFiles("main") ? Forget();
@@ -1060,15 +1070,16 @@ def check_sections(reads: LinkReader, o: Options) -> Result<Unit, String> with i
   let _ = await OpenFiles("main") ? Forget();
   var active = 0;
   for i in 0 .. f.count() - 1 {
-    let path = section_path(dir, try nth_section(dir, f.sections, i));
+    let its = try nth_section(dir, f.sections, i);
+    let path = section_path(dir, its.one);
     for turn in 0 .. 2 {
-      let _ = try await SectionFile(path) ? About(["Region3"], 0, [], []);
-      OpenFiles("main") ! Holds(path, ROOM / 3);   // as if each were a third of the room
+      let _ = try await SectionFile(path) ? About(SectionAsked(its.one, its.index, its.thing, [0], []), 0);
+      OpenFiles("main") ! Holds(path, ROOM / 4);   // as if each were a fourth of the room, and something is left for the indexes
     }
   }
   let full = await OpenFiles("main") ? Size();
   for i in 0 .. f.count() - 1 {
-    active += int(is_active(SectionFile(section_path(dir, try nth_section(dir, f.sections, i)))));
+    active += int(is_active(SectionFile(section_path(dir, (try nth_section(dir, f.sections, i)).one))));
   }
   check("sections: no more of them are held than there is room for", full <= ROOM && active == 3 && is_active(newest), str(active) + " " + str(full));
   check("sections: and one let go answers when it is asked again", f.answer(one) == before, "");
@@ -1133,7 +1144,7 @@ def check_sections(reads: LinkReader, o: Options) -> Result<Unit, String> with i
         len(try sections_of(dir, true).all()) == 0, "");
   // a section changed, and one missing
   let hurt = copied.sections;
-  let its = try nth_section(dir + "/copy", hurt, 2);
+  let its = (try nth_section(dir + "/copy", hurt, 2)).one;
   let path = section_path(dir + "/copy", its);
   let bad = try read_file(path);
   try write_file(path, slice(bad, 0, len(bad) - 40));
@@ -1142,6 +1153,157 @@ def check_sections(reads: LinkReader, o: Options) -> Result<Unit, String> with i
   check("sections: a missing section is an error that names it", contains_text(str(sure_section(dir + "/copy", its)), hex(its.digest)), "");
   try write_file(section_path(dir + "/copy", hurt[0]), bytes("no index"));
   check("sections: a damaged index is an error", is_err(sure_index(dir + "/copy", hurt[0])) && is_err(copied.answer(About("Town5", 5))), "");
+  return clear_dir(dir);
+}
+
+// Bytes as a text, those that are no letters left out.
+def text_of(data: Bytes) -> String {
+  return text(keep(data, fn(b: U8) => b >= 32 && b < 127));
+}
+
+def all_lines(path: String) -> Result<List<String>, String> with io {
+  let x = try open_texts(path);
+  var w = try x.walk(0);
+  var out: List<String> = [];
+  while (w.at >= 0) {
+    out.append(w.text);
+    try w.go_on();
+  }
+  return Ok(out);
+}
+
+// A file of these texts, given in order.
+def write_texts(path: String, records: List<Bytes>, texts: List<TextEntry>) -> Result<Unit, String> with io {
+  var w = try start_texts(path, records);
+  for e in texts {
+    try w.add(e);
+  }
+  return w.finish();
+}
+
+// Texts kept in order in a file: what is found in it, by the text and by its number, and what files of them make together.
+def check_kept_texts() -> Result<Unit, String> with io {
+  let dir = "engine_test_texts";
+  try make_dir(dir);
+  // of three shelves the words on each, more than a page of them
+  let words = fn(shelf: Int) => sorted_by(concat(collect(range(0, 1500), fn(i: Int) => "word " + str((i * 7919 + shelf * 500) % 20011)),
+                                                 ["Price", "price", "prices", "price of oil", "PRICE of oil", "price\t", "naïve"]), text_before);
+  var paths: List<String> = [];
+  for shelf in 0 .. 3 {
+    paths.append(dir + "/" + str(shelf));
+    try write_texts(paths[shelf], [bytes("shelf " + str(shelf))], collect(words(shelf), fn(w: String) => TextEntry(w, [0], [u8(shelf + 1)])));
+  }
+  try merge_texts(paths, dir + "/all");
+  var x = try open_texts(dir + "/all");
+  let every = set_of(concat(concat(words(0), words(1)), words(2))).values();
+  check("texts: files made one hold each text once, and which of them had it", x.texts == len(every) && x.pairs == 3 * 1507 &&
+        x.each == [1507, 1507, 1507] && collect(x.records, fn(r: Bytes) => text(r)) == ["shelf 0", "shelf 1", "shelf 2"] && len(x.first) > 2 &&
+        try all_lines(dir + "/all") == sorted_by(every, text_before), str(x.texts) + " " + str(x.each));
+  let found = try x.between("price", "price!");
+  check("texts: all that start alike are found together, in any case", dedup(collect(found, fn(t: TextOf) => t.text)) ==
+        ["Price", "price", "price\t", "PRICE of oil", "price of oil"] && len(found) == 15 && all(found, fn(t: TextOf) => t.mark == t.thing + 1), str(found));
+  let second = words(1);
+  let every_one = try x.said(1, range(0, 1507));
+  let three = try x.said(1, [3, 1100, 1506]);
+  let too_far = x.said(1, [1507]);
+  check("texts: a text is found by its number among those of a thing", all(found, fn(t: TextOf) => t.thing != 1 || second[t.number] == t.text) &&
+        every_one == second && three == [second[3], second[1100], second[1506]], "");
+  let none = try x.between("zebra", "zebras");
+  let first = try x.between("", "a");
+  check("texts: what is not there is not found", len(none) == 0 && len(first) == 0 && is_err(too_far), "");
+  try part_of_texts(dir + "/all", 1, dir + "/one");
+  check("texts: a thing taken out again is the file it was", try read_file(dir + "/one") == try read_file(paths[1]), "");
+  check("texts: they are given in order, once and a line each", is_err(write_texts(dir + "/bad", [], [TextEntry("b", [], []), TextEntry("a", [], [])])) &&
+        is_err(write_texts(dir + "/bad", [], [TextEntry("a", [], []), TextEntry("a", [], [])])) &&
+        is_err(write_texts(dir + "/bad", [], [TextEntry("a\nb", [], [])])) && is_err(write_texts(dir + "/bad", [[]], [TextEntry("a", [1], [0])])), "");
+  try write_texts(dir + "/empty", [], []);
+  var empty = try open_texts(dir + "/empty");
+  let nothing = try empty.between("", "z");
+  check("texts: a file of none is one", empty.texts == 0 && len(nothing) == 0, "");
+  // every byte of a file is checked when it is read
+  let data = try read_file(dir + "/one");
+  var missed = 0;
+  for at in 0 .. 60 {
+    var hurt = data;
+    hurt[at * (len(data) - 1) / 59] = hurt[at * (len(data) - 1) / 59] ^ 4;
+    try write_file(dir + "/hurt", hurt);
+    missed += int(is_ok(all_lines(dir + "/hurt")));
+  }
+  check("texts: a damaged file is an error", missed == 0, str(missed));
+  return clear_dir(dir);
+}
+
+// Many sections, and indexes that list indexes of them: what a branch of them answers is what the same sources in one file answer.
+def check_wide(reads: LinkReader, o: Options) -> Result<Unit, String> with io, actor_io, approx_route {
+  let dir = "engine_test_wide";
+  try make_dir(dir);
+  try write_file(dir + "/towns", bytes(towns(400)));
+  var rows = o;
+  rows.rows = true;
+  let whole = Store(dir, "whole", []);
+  let first = try put_into(whole, reads, [dir + "/towns"], rows);
+  rows.section = 10;
+  let parts = Store(dir, "parts", []);
+  let second = try put_into(parts, reads, [dir + "/towns"], rows);
+  let w = (try load_file(whole.path())).program;
+  let compiled = compile_program(w);
+  let f = try files_at(parts.path());
+  let books = keep(f.sections, fn(row: Section) => row.over == INDEXED);
+  check("wide: the branch has several full indexes, and no more than it needs", len(books) >= 5 && len(f.sections) - len(books) < INDEXED &&
+        len(try sections_of(dir, true).all()) == len(f.sections), str(len(books)) + " of " + str(len(f.sections)));
+  // no branch here has WIDE of them: two wide ones of some, and one of the two
+  var g = Growing.of(parts, f.sections);
+  let one = try g.index_over(slice(books, 0, 2));
+  let two = try g.index_over(slice(books, 2, 5));
+  let both = try g.index_over([one, two]);
+  g.kept = concat([both], keep(f.sections, fn(row: Section) => !contains(slice(books, 0, 5), row)));
+  let sections = try g.settled();
+  let wide = Files(dir, f.own, f.digest, sections);
+  check("wide: an index of indexes counts what they hold", both.over == 5 * INDEXED && wide.count() == f.count() &&
+        both.facts == fold(slice(books, 0, 5), 0, fn(sum: Int, row: Section) => sum + row.facts) && try wide.rows() != sections, str(both));
+  check("wide: a section is found by its number", (try nth_section(dir, sections, 40)).one == (try nth_section(dir, f.sections, 40)).one, "");
+  // a name is one in any case, wherever it is asked for: by itself, as a kind's name, and as an end of what else is said
+  try write_file(dir + "/cases", bytes("The oil price fell. Automation tools help Region3."));
+  try write_file(dir + "/others", bytes("AUTOMATION TOOLS help Town5. automation tools are tools. Town5 is beside a region."));
+  for s in [Store(dir, "case_one", []), Store(dir, "case_parts", [])] {
+    var each = o;
+    each.section = match (s.branch == "case_one") { true => 100000, false => 1, };
+    let _ = try put_into(s, reads, [dir + "/cases"], each);
+    let _ = try put_into(s, reads, [dir + "/others"], each);
+  }
+  let case_one = (try load_file(Store(dir, "case_one", []).path())).program;
+  let case_parts = try files_at(Store(dir, "case_parts", []).path());
+  for q in [About("Automation Tools", 50), About("tool", 50), Like("automation tools", 5), From("region3", 2, 50)] {
+    let a = case_one.answer(compile_program(case_one), q);
+    check("sections: in any case as one file answers: " + str(q), case_parts.count() > 1 && is_ok(a) && a == case_parts.answer(q), str(case_parts.answer(q)));
+  }
+  for q in [About("Town5", 50), About("Region3", 50), About("Farmer4", 50), About("town", 20), Saying("?", "located in", "Region3", 100), From("Region3", 2, 400),
+            Between("Town1", "Farmer1")] {
+    let a = w.answer(compiled, q);
+    check("wide: answered as one file answers: " + str(q), is_ok(a) && a == wide.answer(q) && a == f.answer(q), str(wide.answer(q)));
+  }
+  check("wide: a name no file holds is an error", is_err(wide.answer(About("Atlantis", 5))), "");
+  let its = try sources_at(section_path(dir, (try nth_section(dir, sections, 40)).one));
+  let held = try g.holds(its[0]);
+  let other = try g.holds(Source(its[0].sha1, its[0].bytes + 1, its[0].words));
+  check("wide: a source is found in it, and one it has not is not", held && !other, "");
+  // another branch that has some of the sections already takes the others one by one
+  let some = Store(dir, "some", []);
+  var few = Growing.of(some, slice(f.sections, 1, 2));
+  let mine = try few.settled();
+  var nothing = Program.empty();
+  let _ = try some.commit(inout nothing, mine, Program.empty().previous);
+  let report = try create(dir + "/report");
+  let _ = try wide.verify(report);
+  try close(report);
+  var p = Program.empty();
+  try few.merge(inout p, (try load_file(parts.path())).program, sections);
+  let taken = try few.settled();
+  let joined = Files(dir, f.own, f.digest, taken);
+  let sums = fn(rows: List<Section>) => fold(rows, 0, fn(sum: Int, row: Section) => sum + row.facts);
+  check("wide: a branch that has some of them takes the others", joined.count() == wide.count() && sums(taken) == sums(sections) &&
+        joined.answer(About("Region3", 50)) == wide.answer(About("Region3", 50)), str(joined.count()) + " " + str(wide.count()));
+  let _ = await OpenFiles("main") ? Forget();
   return clear_dir(dir);
 }
 
@@ -1473,6 +1635,9 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   }
   let plural = try read_lines(reads, "Non-governmental organizations (NGOs) help refugees.");
   check("short forms: of one thing", contains(plural, "NGO* | MX | be | non-governmental organization"), str(plural));
+  let vast = lines_of(try read_text(reads, "The population of the world is 10000000000000000000. The population of the town is 1200.", o));
+  check("figures: one larger than any whole number the engine counts with is written as it was read",
+        any(vast, fn(l: String) => contains_text(l, "1e+19")) && any(vast, fn(l: String) => contains_text(l, "be 1200")), str(vast));
   let own_words = lines_of(try read_text(reads, "TEALS (Technology Education and Literacy in Schools) trains teachers. TEALS needs money.", o));
   check("short forms: the sentence that gives one keeps the name it uses", contains(own_words, "TEALS train teacher") &&
         contains(own_words, "Technology Education and Literacy in Schools need money"), str(own_words));
@@ -1524,7 +1689,7 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
             len(l.program.kinds) == len(p.kinds), "differs");
       check("file is deterministic", encode(l.program) == f, "re-encoded bytes differ");
       check("file has no signer", len(l.signer) == 0, "signed");
-      check("file holds its kinds in an R record", has_record(f, "R") && int(f[len(bytes(MAGIC))]) == 6 && FORMAT == 7, "");
+      check("file holds its kinds in an R record", has_record(f, "R") && int(f[len(bytes(MAGIC))]) == 6 && FORMAT == 8, "");
     }
     Err(e) => {
       check("file round trip", false, e);
@@ -1743,7 +1908,9 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   check("a source read again into its program is one source", again.sources == [src2] && placed_lines(again) == read_once && len(full) == 0,
         str(len(again.sources)) + " sources");
   try check_cuts(reads, big, o);
+  try check_kept_texts();
   try check_sections(reads, o);
+  try check_wide(reads, o);
   try check_long(reads, o);
 
   // ---- merge
