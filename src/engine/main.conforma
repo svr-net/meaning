@@ -485,14 +485,16 @@ def run(c: Cli) -> Result<Unit, String> with io, actor_io, approx_route {
 
 // Questions read from the standard input, one a line, its fields separated by tabs, each answered from the branch's program
 // (or --file's) held from one question to the next (held.conforma): the file is decoded, and the whole program put in the
-// space, once for as long as the file stays as it is, before the first question is read. After each answer a line that holds only "."; an error is one line "error: ..." before it.
+// space, once for as long as the file stays as it is, a piece at a time while no question waits. After each answer a line that
+// holds only "."; an error is one line "error: ..." before it.
 def serve(c: Cli) -> Result<Unit, String> with io, actor_io, approx_route {
   let path = c.path();
   let input = stdin();
   let out = stdout();
   // (which words the program names is asked of it only where none are at hand)
   try c.know(match (file_exists(words_beside(grammar_path())) || !file_exists(path)) { true => None, false => try c.last_words(), });
-  let _ = await Held("main") ? Hold(path, 300s);   // a program that cannot be read is an error of the first question
+  let _ = await Held("main") ? Hold(path, 0ms);   // a program that cannot be read is an error of the first question
+  Held("main") ! GoOn(path);
   while (true) {
     match (try read_line(input)) {
       None => {

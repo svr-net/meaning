@@ -137,22 +137,40 @@ def answer(kept: Kept, inout compiled: Compiled, inout run: Run, q: Question) ->
   return run.answer(kept.program, compiled, q);
 }
 
+// The program at `path` held, put in the space for about so long, and then the links between near neighbours made: whether nothing is left
+// to do. Until all of these are there, `like` compares a name with every entry of the space.
+def hold(path: String, time: Duration, inout kept: Kept, inout compiled: Compiled, inout run: Run) -> Result<Bool, String> with io, actor_io {
+  let start = clock_ns();
+  try ready(path, inout kept, inout compiled, inout run);
+  while (more(kept, inout compiled, inout run)) {
+    if (elapsed(start) >= time) {
+      return Ok(false);
+    }
+  }
+  return Ok(prepare(Meaning, time));
+}
+
 actor Held [pinned: true] {
   state kept: Kept = Kept.none();
   state compiled: Compiled = compile_names(Program.empty());   // what questions need of the program
   state run: Run = Run.none(Schema.standard(), Nodes.of(Program.empty()), None);
 
-  // The program at `path` held before a question asks for it, and put in the space for about so long, and then the links between near
-  // neighbours made: whether nothing is left to do. Until all of these are there, `like` compares a name with every entry of the space.
+  // The program at `path` held before a question asks for it (hold).
   on Hold(path: String, time: Duration) -> Result<Bool, String> with io, actor_io {
-    let start = clock_ns();
-    try ready(path, inout kept, inout compiled, inout run);
-    while (more(kept, inout compiled, inout run)) {
-      if (elapsed(start) >= time) {
-        return Ok(false);
-      }
+    return hold(path, time, inout kept, inout compiled, inout run);
+  }
+
+  // The rest of it, for as long as that program is held: a piece at a time, each behind the questions that have come meanwhile.
+  on GoOn(path: String) with io, actor_io {
+    if (!kept.is(path)) {
+      return;
     }
-    return Ok(prepare(Meaning, time));
+    match (hold(path, 20ms, inout kept, inout compiled, inout run)) {
+      Ok(false) => {
+        Held(self.key) ! GoOn(path);
+      }
+      _ => {}
+    }
   }
 
   // The bytes of the program file that is to be at `path` checked and held.

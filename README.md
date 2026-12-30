@@ -111,8 +111,8 @@ and carries its report.
    that says it by itself, "smoke detector" to "detector". `ask`, `find`, `impact` and `findings` walk those edges up or down, a
    level in one question of the space (`match`), and so have the way to each name too. What an entry lies in is therefore what one text
    says of it, step by step. The spheres go in 4,096 to a message and come out the same way, and
-   the space keeps links between near neighbours, the HNSW of its index, made for all names together: by `serve` when the program is loaded, on the page
-   a little at a time between questions, so that none waits for them. `like` searches along those links, or, until they are all there, compares the name with
+   the space keeps links between near neighbours, the HNSW of its index, made for all names together, a little at a time
+   between questions, so that none waits for them; those of the grammar and the words are made once and stay. `like` searches along those links, or, until they are all there, compares the name with
    every entry, and answers with the names near one of which the texts say something alike, the most said of both first. An entry of a name is called by the name's number in the program, so what a walk through the space
    comes to is the program's record itself, with no list between them. A poodle is a dog, a dog a mammal and a pet, so a poodle is a pet, a mammal and an animal.
    A name that holds nothing is a point where the spheres of what holds it overlap (Conforma
@@ -143,8 +143,8 @@ and carries its report.
    asked, in pieces of some milliseconds while no question waits, the names before the facts. A question does not wait for all of it: what
    it needs goes in before its turn, and the rest after it. `like` waits for the names, as what is near is asked of all of them, and
    `findings` and the drawing of everything for all the facts. A question finds the facts it is about there, by the space's edges and by
-   what lies in what, which are edges too. A command that answers one question puts in only what that one needs, picked by lists of the facts by name and by kind, and leaves the space
-   empty: putting all of it in takes longer than the answer is worth. `Held` does the same for a branch in
+   what lies in what, which are edges too. A command that answers one question puts in only what that one needs, picked by lists of the facts by name and by kind, and leaves nothing of it
+   in the space: putting all of it in takes longer than the answer is worth. `Held` does the same for a branch in
    sections, of which a question reads the facts that name what it is about. The answers are the same in each of these ways, which the tests check, as no answer
    depends on what else is in the space or on where anything was placed. What a short form stands for, what lies in what, what a word is made of and what is
    made of it, the word the text has for a verb, and which names are on a cycle are asked of the space too: the tables that say what of
