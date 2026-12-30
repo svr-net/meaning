@@ -100,7 +100,7 @@ def spheres_unlike_edges(run: Run, p: Program) -> List<String> with actor_io {
   var c = compile_program(p);
   c.let_go();
   var out: List<String> = [];
-  for n in 0 .. len(p.names) + len(run.nodes.uses) {
+  for n in run.all_of(range(0, len(p.names))) {
     var by_edges = keep(keys(run.ways(c, 1, [n], true, NEVER).nodes), fn(k: Int) => k != n);
     sort(inout by_edges);
     var by_spheres = keep(collect(over(Meaning, entry_of(n)), fn(h: Hit<Meaning>) => node_at(h.name)), fn(k: Int) => k >= 0);
@@ -322,19 +322,26 @@ def check_texts() with io, actor_io, approx_route {
   let dog = p.id_of(Named("dog", true));
   let neuron = p.id_of(Named("neuron", true));
   let poodle = p.id_of(Named("poodle", true));
-  let used = c.nodes.uses_of(dog);
-  check("uses: a name is told apart in the texts that say what it is", len(used) == 2 && len(c.nodes.uses_of(neuron)) == 0 &&
-        len(c.nodes.uses_of(p.id_of(Named("cell", true)))) == 1 && c.nodes.names_of(used) == [dog], str(len(c.nodes.uses)));
+  let uses_of = fn(n: Int) => slice(c.nodes.all_of([n]), 1, len(c.nodes.all_of([n])));
+  let used = uses_of(dog);
+  check("uses: a name is told apart in the texts that say what it is", len(used) == 2 && len(uses_of(neuron)) == 0 &&
+        len(uses_of(p.id_of(Named("cell", true)))) == 1 && c.nodes.names_of(used) == [dog], str(len(c.nodes.uses)));
   let run = expand(p, c);
+  let all: List<Int> = [dog, neuron, p.id_of(Named("cell", true))];
+  check("uses: the space says which there are, and no list beside it", len(run.nodes.uses) + len(run.nodes.of) + len(run.nodes.only) == 0 &&
+        run.uses_by(all) == c.nodes.uses_by(all) && len(run.uses_by(all)) == 2, str(run.uses_by(all)));
   check("uses: each lies in what its text says it is", above(run, p, used[0]) == ["pet"] && above(run, p, used[1]) == ["mammal", "pet"], str(above(run, p, used[0])) + " " + str(above(run, p, used[1])));
   check("uses: what follows is what one text says", above(run, p, poodle) == ["dog", "mammal", "pet"] && above(run, p, neuron) == ["cell"],
         str(above(run, p, poodle)) + " " + str(above(run, p, neuron)));
   check("uses: the spheres hold what the edges say", spheres_unlike_edges(run, p) == [], str(spheres_unlike_edges(run, p)));
-  let joins = keep(run.edges_naming(dog), fn(e: List<String>) => starts_with(e[1], JOINS));
-  check("uses: a fact is an edge between the names as its text uses them", len(run.edges_naming(dog)) - len(joins) == 4 &&
-        len(run.said(p, run.edges_naming(dog))) == 3, str(run.edges_naming(dog)));
+  check("uses: each is an entry of the index", contains(split(counted_text(run.counted(p, c)), "\n"),
+        padded("those as one text uses them", 32) + padded("3", 10) + padded("3", 10) + "the store"), counted_text(run.counted(p, c)));
+  let edges = keep(run.edges_of(run.all_of([dog])), fn(e: List<String>) => e[1] != AS_USED);
+  let joins = keep(edges, fn(e: List<String>) => starts_with(e[1], JOINS));
+  check("uses: a fact is an edge between the names as its text uses them", len(edges) - len(joins) == 4 &&
+        len(run.said(p, edges)) == 3, str(edges));
   check("uses: and one between the names themselves", len(joins) == 3 && all(joins, fn(e: List<String>) => node_at(e[0]) == run.name_at(e[0]) &&
-        node_at(e[2]) == run.name_at(e[2]) && !has(run.wordings, e[1])), str(joins));
+        node_at(e[2]) == run.name_at(e[2]) && !says_fact(e)), str(joins));
   emptied();
   // words of several texts, asked every way
   let many = program_of_texts([[is_a("neuron", "cell", 0), said("neuron", "S O", "send", "signal", 10), is_a("cell", "part", 20), denied(is_a("cell", "phone", 30))],
@@ -503,7 +510,7 @@ def check_paths() with actor_io, approx_route {
                              dated("Zurich", 1900, 0, 0, 30), dated("Oslo", 1900, 0, 0, 40), said("Oslo", "S O", "need", "production", 50),
                              said("Rome", "S O", "produce", "wine", 60), said("Rome", "S O", "need", "production", 70)]], "paths");
   let c = compile_program(p);
-  let told_apart = len(c.nodes.uses_of(p.find("cell")[0]));
+  let told_apart = len(c.nodes.all_of([p.find("cell")[0]])) - 1;
   let asked = [["neuron", "Bell"], ["Bell", "neuron"], ["signal", "Acme"], ["signal", "Zurich"], ["Zurich", "Oslo"], ["Oslo", "wine"], ["cell", "cell"]];
   var ways: List<List<String>> = [];
   var counts: List<Int> = [];
@@ -585,18 +592,19 @@ def check_one_stem(reads: LinkReader) -> Result<Unit, String> with actor_io, app
   let produce = Kind("S O", "produce").doing().stem;
   var said: List<String> = [];
   for e in match all () -[in produce]-> (in r.entry(id("oil"))) in Meaning {
-    said.append(p.gate_str(r.fact(e)));
+    said.append(p.gate_str(r.fact(p, e)));
   }
   sort(inout said);
   check("one stem: one lookup finds what the verb, its participle and its nouns say", said == ["Bolivia be producer of oil", "Brazil produce oil",
         "Peru be producer of oil", "Peru not produce oil", "oil be produced by Norway", "producer of oil", "production of oil"], str(said));
   let by_farmers = match all (in r.entry(id("farmer"))) -[in produce]-> () in Meaning;
   check("one stem: a noun stands for the end it leaves out", len(by_farmers) == 1 && by_farmers[0][2] == r.entry(id("production")) &&
-        p.gate_str(r.fact(by_farmers[0])) == "production by farmer", str(by_farmers));
+        p.gate_str(r.fact(p, by_farmers[0])) == "production by farmer", str(by_farmers));
   let nouns = fn(suffix: String) -> List<String> {
     var out: List<String> = [];
-    for label in keys(r.wordings) {
-      if (r.wordings[label].suffix == suffix) {
+    let said = c.wordings(p, range(0, len(p.facts)));
+    for label in keys(said) {
+      if (said[label].suffix == suffix) {
         out.append(label);
       }
     }
@@ -607,12 +615,15 @@ def check_one_stem(reads: LinkReader) -> Result<Unit, String> with actor_io, app
   var by_doers = entries_tagged("-er");
   sort(inout tagged);
   sort(inout by_doers);
+  let worded = c.wordings(p, range(0, len(p.facts)));
+  check("wordings: each entry says all that was put in with it, by its name and its tags", len(worded) == 11 && all(keys(worded), fn(label: String) => p.wording(label) == worded[label]),
+        join(collect(keep(keys(worded), fn(label: String) => p.wording(label) != worded[label]), fn(label: String) => str(p.wording(label)) + " against " + str(worded[label])), "; ") + str(len(worded)));
   check("one stem: a wording by a noun is tagged with the noun's suffix", len(tagged) == 2 && tagged == nouns("-ion") &&
         by_doers == nouns("-er") && len(by_doers) == 2 && len(nouns("-ity")) == 1, str(tagged) + " " + str(by_doers));
   var stems: List<String> = [];
   for e in under(Meaning, "a toxic") {
-    if (has(r.wordings, e.name)) {
-      stems.append(p.kinds[r.wordings[e.name].rel].words);
+    if (starts_with(e.name, "w")) {
+      stems.append(p.kinds[p.wording(e.name).rel].words);
     }
   }
   sort(inout stems);
@@ -664,9 +675,9 @@ def check_some(reads: LinkReader) -> Result<Unit, String> with actor_io, approx_
   let eats = try told.answer(compile_program(told), Saying("?", "eats", "fish", 20));
   check("find: some that do are found by what they do", contains_text(eats, "  stated\n    some cat eat fish\t") && contains_text(eats, "  denied\n    cat not eat fish\t"), eats);
   let ran = expand(told, compile_program(told));
-  let by_some = keep(entries_tagged("D"), fn(e: String) => has(ran.wordings, e));
+  let by_some = keep(entries_tagged("D"), fn(e: String) => starts_with(e, "w"));
   check("links: what is said of some is tagged so, in the sphere of what is done", len(by_some) > 0 &&
-        !any(by_some, fn(e: String) => !told.kinds[ran.wordings[e].rel].of_few() && !told.kinds[ran.wordings[e].rel].to_few()) &&
+        !any(by_some, fn(e: String) => !told.kinds[told.wording(e).rel].of_few() && !told.kinds[told.wording(e).rel].to_few()) &&
         grade(Meaning, "d " + Kind("S O", "eat").doing().words) > 0, str(by_some));
   emptied();
   return Ok();
@@ -840,8 +851,8 @@ def check_doings() -> Result<Unit, String> with actor_io, approx_route {
   let wordings = under(Meaning, cause);
   var in_cause: List<String> = [];
   for w in wordings {
-    if (has(ran.wordings, w.name)) {
-      in_cause.append(voices.kinds[ran.wordings[w.name].rel].words + match (ran.wordings[w.name].neg) { true => " denied", false => "", });
+    if (starts_with(w.name, "w")) {
+      in_cause.append(voices.kinds[voices.wording(w.name).rel].words + match (voices.wording(w.name).neg) { true => " denied", false => "", });
     }
   }
   sort(inout in_cause);
@@ -855,7 +866,7 @@ def check_doings() -> Result<Unit, String> with actor_io, approx_route {
   let infection = ran.entry(voices.find("infection")[0]);
   var said_so: List<String> = [];
   for e in match all () -[in "d " + doing_of("S O", "cause").words]-> (in infection) in Meaning {
-    said_so.append(voices.gate_str(ran.fact(e)));
+    said_so.append(voices.gate_str(ran.fact(voices, e)));
   }
   sort(inout said_so);
   check("links: a doing finds the facts that say it, in whatever words, from whom it is done to",
@@ -1739,10 +1750,10 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   check("a source merged twice is one source", len(m.sources) == 2 && len(m.facts) == 4, str(len(m.sources)));
 
   // ---- the geometry
-  let sc = Schema.of(p);
+  let sc = Schema.standard();
   let kind = sc.named("kind");
   check("trees: one, of kinds, stated by what says one thing is another", sc.count() == 1 && kind == 1 && sc.says[kind] == "be" &&
-        sc.places[kind_of(p, "S O", "be")] == kind && sc.places[kind_of(p, "S O M J", "be capital of")] == 0 &&
+        p.kinds[kind_of(p, "S O", "be")].lies() == UP && p.kinds[kind_of(p, "S O M J", "be capital of")].lies() == 0 &&
         Kind("MX", "be").places() && !Kind("S O", "may be").places(), str(sc.names));
   let compiled = compile_program(p);
   let run = expand(p, compiled);
@@ -1853,7 +1864,7 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
 
   // ---- everything is an entry of the index, and is found there by its name
   let sums = split(trim(try p.answer(compile_program(p), Parts)), "\n");
-  check("index: every part of the language and of the program is found", len(sums) == 23 && ends_with(sums[22], "every one is found through the index"), join(sums, "\n"));
+  check("index: every part of the language and of the program is found", len(sums) == 24 && ends_with(sums[23], "every one is found through the index"), join(sums, "\n"));
   for asked in [["modal", "=modal\n  is         a list or a rule of phrases\n  kept in    Conforma\n"], ["-ness", "-ness\n  is         a suffix\n  kept in    Conforma\n"],
                 ["MV", "u:MV\n  is         a link of the grammar\n  kept in    Conforma\n"], ["poodle", "s:poodle\n  is         a stem, a form of one or a name\n  kept in    the store\n"],
                 ["Poodle", "poodle\n  is         a name of the texts\n  kept in    the store\n"], ["located", "v locate\n  is         a kind of link the texts say\n  kept in    the store\n"],
@@ -1966,7 +1977,7 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   }
   check("expanded: a fact is found from the name it is of, by the space's edges",
         has(q.facts, born) && contains(out_of_curie, curie + " " + edge_said(ran, q, born)[1] + " " + ran.entry(q.find("Warsaw")[0])), str(out_of_curie));
-  check("expanded: and says the fact it is an edge for", ran.fact(edge_said(ran, q, born)) == born, str(edge_said(ran, q, born)));
+  check("expanded: and says the fact it is an edge for", ran.fact(q, edge_said(ran, q, born)) == born, str(edge_said(ran, q, born)));
   let first_time = save(Meaning);
   let whole_entries = of_program()[0];
   let whole_line = "\nentries\t" + str(size(Meaning)) + "\t" + str(size(Meaning, "links")) + "\n";

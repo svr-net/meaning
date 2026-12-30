@@ -35,6 +35,7 @@ enum Question {
 // A question of a program, asked of the space.
 def Run.answer(inout run: Run, p: Program, c: Compiled, q: Question) -> Result<String, String> with actor_io, approx_route {
   var out: Result<String, String> = Ok("");
+  run.begun();
   match (q) {
     About(name, limit) => {
       out = run.ask(p, c, name, limit);
@@ -431,7 +432,8 @@ def Compiled.beyond(c: Compiled, p: Program, ids: List<Int>, up: Bool, turns: In
   var out: Map<Int, Bool> = map();
   if (len(ids) > 0) {
     for t in 1 .. len(c.trees) + 1 {
-      for n in c.nodes.ways(c.nodes.all_of(ids), up, turns, fn(nodes: List<Int>, up: Bool) => c.next(t, nodes, up)).names {
+      let uses = fn(names: List<Int>) => c.nodes.uses_by(names);
+      for n in c.nodes.ways(c.nodes.all_of(ids), up, turns, uses, fn(nodes: List<Int>, up: Bool) => c.next(t, nodes, up)).names {
         out[n] = true;
       }
     }
@@ -588,7 +590,7 @@ def Files.named(f: Files, inout g: Gathered, names: List<String>, way: Int, turn
 
 // The names some names ask about in what was gathered, as its facts say (Run.asked).
 def Program.asked_all(p: Program, names: List<String>) -> List<Int> with actor_io {
-  let r = Run.none(Schema.of(p), Nodes.of(p), Some(Picks.of(p)));
+  let r = Run.none(Schema.standard(), Nodes.of(p), Some(Picks.of(p)));
   return dedup(fold(names, [], fn(ids: List<Int>, name: String) => concat(ids, r.asked(p, name))));
 }
 

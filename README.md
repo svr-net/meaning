@@ -148,9 +148,9 @@ and carries its report.
    sections, of which a question reads the facts that name what it is about. The answers are the same in each of these ways, which the tests check, as no answer
    depends on what else is in the space or on where anything was placed. What a short form stands for, what lies in what, what a word is made of and what is
    made of it, the word the text has for a verb, and which names are on a cycle are asked of the space too: the tables that say what of
-   these to put there are let go once all of the program is in. What a question needs of the whole program besides (which texts use a name
-   as their own, what each kind says is done) is compiled from the facts first (`src/engine/compiled.conforma`), the same every time, and
-   stays beside the space; no file holds it. A doing is one doing whichever way the text says it: "bacteria
+   these to put there (`src/engine/compiled.conforma`) are let go once all of the program is in. Which texts use a name in their own way,
+   and what each kind says is done, are asked of it as well: a name has an edge to each such use, whose number says which name and which
+   text it is, and a wording says itself, by its entry's name and tags. So beside the space are only the program's own records. A doing is one doing whichever way the text says it: "bacteria
    cause cholera", "bacteria can cause cholera" and "cholera is caused by bacteria" are one, for the links tell how a sentence
    was built, a modal how sure it is, and a passive with "by" is its verb with the two sides exchanged (`Kind.doing` in
    `src/engine/program.conforma`; the file keeps each fact as it was read). `ask` gives it on one line, with each wording and

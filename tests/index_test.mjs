@@ -40,6 +40,8 @@ const info = run(['info']), count = what => +new RegExp('^' + what + ' +(\\d+)',
 const named = rows.get('names of the texts'), said = rows.get('facts');
 check(`names: all ${count('names')} of the branch are found`, named.found === count('names'), JSON.stringify(named));
 check(`facts: all ${count('facts')} of the branch are found`, said.found === count('facts'), JSON.stringify(said));
+const uses = rows.get('those as one text uses them');
+check('names as one text uses them: all are found', uses.found === uses.there, JSON.stringify(uses));
 for (const what of ['kinds of link the texts say', 'their wordings', 'figures and dates']) {
   check(`${what}: all are found`, rows.get(what).there > 0 && rows.get(what).found === rows.get(what).there, JSON.stringify(rows.get(what)));
 }

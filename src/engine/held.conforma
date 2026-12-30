@@ -82,7 +82,7 @@ def ready(path: String, inout kept: Kept, inout compiled: Compiled, inout run: R
 // The space emptied, and what the run held of it let go.
 def let_go(inout run: Run) with actor_io {
   emptied();
-  run = Run.none(Schema.of(Program.empty()), Nodes.of(Program.empty()), None);
+  run = Run.none(Schema.standard(), Nodes.of(Program.empty()), None);
 }
 
 // A piece more of what is held made ready: what its kinds of link and its names say, then, of a program held whole, the space filled.
@@ -140,7 +140,7 @@ def answer(kept: Kept, inout compiled: Compiled, inout run: Run, q: Question) ->
 actor Held [pinned: true] {
   state kept: Kept = Kept.none();
   state compiled: Compiled = compile_names(Program.empty());   // what questions need of the program
-  state run: Run = Run.none(Schema.of(Program.empty()), Nodes.of(Program.empty()), None);
+  state run: Run = Run.none(Schema.standard(), Nodes.of(Program.empty()), None);
 
   // The program at `path` held before a question asks for it, and put in the space for about so long, and then the links between near
   // neighbours made: whether nothing is left to do. Until all of these are there, `like` compares a name with every entry of the space.
@@ -176,6 +176,7 @@ actor Held [pinned: true] {
           while (more(kept, inout compiled, inout run)) {
           }
           let _ = prepare(Meaning, 0ms);
+          run.begun();
           let found = run.findings(kept.program, compiled);
           run.answered();
           kept.found = Some(found);

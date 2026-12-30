@@ -261,7 +261,7 @@ refused "merge without a name" "merge NAME" merge
 printf 'abcd\n' > "$T/short.key"; refused "a key of another length" "a key file holds a seed of 32 bytes" --key "$T/short.key" info
 printf 'wxyz\n' > "$T/no.key"; refused "a key that is not hexadecimal" "not hexadecimal: wxyz" --key "$T/no.key" info
 printf 'not a program' > "$T/other.txt"; refused "import of what is no program" "$T/other.txt: " import "$T/other.txt"
-out=$(printf 'dance\tdog\n\nask\tdog\n' | "$M" --repo "$R" serve 2>&1); has "serve: what is no question is an error, and serving goes on" "$out" "a question is ask, find, impact, like, findings, path or space"
+out=$(printf 'dance\tdog\n\nask\tdog\n' | "$M" --repo "$R" serve 2>&1); has "serve: what is no question is an error, and serving goes on" "$out" "a question is ask, find, impact, like, findings, path, space or index"
 has "serve: the question after it is answered" "$out" "dog be mammal"
 
 # a program and a key by the standard streams, options of streaming, and a key written in capitals

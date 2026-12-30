@@ -182,9 +182,11 @@ ok texts: a file read and written again is the same
 ok texts: a merge keeps each text's place, once
 ok texts: a source read again adds no place
 ok uses: a name is told apart in the texts that say what it is
+ok uses: the space says which there are, and no list beside it
 ok uses: each lies in what its text says it is
 ok uses: what follows is what one text says
 ok uses: the spheres hold what the edges say
+ok uses: each is an entry of the index
 ok uses: a fact is an edge between the names as its text uses them
 ok uses: and one between the names themselves
 ok texts: the questions of a program held leave all of it in the space
@@ -384,6 +386,7 @@ ok adjectives and nouns: the same asked before all of it is in, and again after
 ok adjectives and nouns: then all of it is in, each once
 ok one stem: one lookup finds what the verb, its participle and its nouns say
 ok one stem: a noun stands for the end it leaves out
+ok wordings: each entry says all that was put in with it, by its name and its tags
 ok one stem: a wording by a noun is tagged with the noun's suffix
 ok one stem: "be toxic to" and "toxicity of" lie in the sphere of "toxic", "be more toxic than" does not
 ok find: what is so, in the adjective's words and by its noun

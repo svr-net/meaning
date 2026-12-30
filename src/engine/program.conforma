@@ -337,7 +337,7 @@ def both_in_order(a: List<Int>, b: List<Int>) -> List<Int> {
 // ---------------------------------------------------------------- what a kind says
 
 // Whether a kind places its subject in a space when running the program: what says that one thing is another and no more, by
-// whatever links ("X is a Y"; "X, a Y"; "the astronaut X"; expand.conforma, Schema.of), but not what says it of some of a kind
+// whatever links ("X is a Y"; "X, a Y"; "the astronaut X"; expand.conforma, Schema), but not what says it of some of a kind
 // ("the event was a success").
 def Kind.places(k: Kind) -> Bool {
   return k.words == the("be") && !k.of_few() && !k.to_few();
@@ -379,6 +379,15 @@ def Doing.denies(no: Doing, d: Doing) -> Bool {
 // exchanged. Whether it is said of a kind or of some of it is no part of what is done, but goes with it, as a denial does.
 def Kind.doing(k: Kind) -> Doing {
   return k.doing_by(map());
+}
+
+// The same, kept: a question comes to a kind again and again.
+def Kind.says(k: Kind) -> Doing {
+  return doing_said(k.path, k.words);
+}
+
+private kept def doing_said(path: String, words: String) -> Doing {
+  return Kind(path, words).doing();
 }
 
 // The same, by the marks of verbs known already.
@@ -424,8 +433,13 @@ def doing_stem(w: List<String>, marks: Map<String, Marks>) -> String {
 // What a noun made of a word says is done (`turned`: it stands for whom or what it is done to), as the word itself would say it:
 // "production of" what "produce" does, "toxicity of" what "be toxic" does. That is said by the noun, so nothing is acted on.
 def Made.doing(m: Made, turned: Bool) -> Doing {
-  let words = match (m.of) { "a" => verb_mark(the("be"), false) + " " + m.stem, _ => m.stem, };
-  return Doing(words, m.key(), turned, false, false, false);
+  return Doing(words_by(m.key()), m.key(), turned, false, false, false);
+}
+
+// The words of the doing such a word's key (Made.key) says.
+def words_by(key: String) -> String {
+  let word = slice(key, 2, len(key));
+  return match (starts_with(key, "a ")) { true => verb_mark(the("be"), false) + " " + word, false => word, };
 }
 
 // How much of its first source's text a program holds nothing of, as sections of the branch hold it (sections.conforma).

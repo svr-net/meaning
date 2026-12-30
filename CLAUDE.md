@@ -175,8 +175,9 @@
   fact names what; while the page is still loading, and in a command that answers one question, those only choose what to put in, or are
   read where the facts are not in yet. What lies in what is asked of the space as well: the edge of a fact that says it is told from the rest
   by its label, a name that says it by itself ("smoke detector", a detector) has an edge for it, and every question walks these edges, up or
-  down; the table is let go too. Still beside the space are which text uses which name as its own, what each kind of link says is done, and
-  which names' spheres had no room where all that holds them would have them)
+  down; the table is let go too. Which text uses which name in its own way, and what each kind of link says is done and by which noun, are
+  asked of the space since the next instruction was built: such a use is an entry with an edge from its name, and its number says which
+  name and which text it is; a wording says itself, by its entry's name and tags. No list of any of it stays beside the space)
 - "Any file in pure text is a source. If we have binary presentations of grammars, links, suffixes, lists, ... why are we keeping textual
   source?", then "No one is going to change any of the text from the source!!!! The source is only ingested and it is supposed to be presented
   in binary form in ec-hnsw space and static ones would be part of conforma and dynamic one to be in git store.", then "Any binary

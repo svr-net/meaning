@@ -1,5 +1,5 @@
-// Where the spheres in one sphere go: the directions, from its centre, that the space of a program's names (expand.conforma) and
-// the space of the grammar's types (grammar/types.conforma) share out among what lies in a sphere.
+// Where the spheres in one sphere go: the directions, from its centre, that the space of a program's names (expand.conforma) shares out
+// among what lies in a sphere.
 
 import "std:list";
 

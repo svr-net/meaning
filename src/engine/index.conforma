@@ -73,11 +73,14 @@ def language_counted() -> List<Counted> with actor_io {
 
 // The same of what a program says, all of it in the space: its names from the file, looked up by their numbers; its kinds of link, figures
 // and dates; and every fact by its edge, from the one end by its wording to the other.
-def Run.counted(r: Run, p: Program, c: Compiled) -> List<Counted> with actor_io {
+def Run.counted(r: Run, p: Program, known: Compiled) -> List<Counted> with actor_io {
+  let c = match (r.full()) { true => compile_program(p), false => known, };   // what was read of the facts is let go once they are in
   let is_there = fn(entries: List<String>) => len(keep(entries, fn(x: String) => grade(Meaning, x) > 0));
   let names = collect(range(0, len(p.names)), fn(n: Int) => entry_of(n));
-  let stems = keys(r.stems);
-  let wordings = keys(r.wordings);
+  let uses = collect(keys(c.nodes.uses), fn(n: Int) => entry_of(n));
+  let said = c.wordings(p, range(0, len(p.facts)));
+  let stems = dedup(collect(values(said), fn(w: Wording) => w.doing.stem));
+  let wordings = keys(said);
   var values: Map<String, Bool> = map();
   var facts = 0;
   var found = 0;
@@ -103,7 +106,7 @@ def Run.counted(r: Run, p: Program, c: Compiled) -> List<Counted> with actor_io 
     }
   }
   let own = fn(what: String, there: Int, found: Int) => Counted(Part(what, "", "", IN_STORE), there, found);
-  return [own("names of the texts", len(names), is_there(names)), own("kinds of link the texts say", len(stems), is_there(stems)),
+  return [own("names of the texts", len(names), is_there(names)), own("those as one text uses them", len(uses), is_there(uses)), own("kinds of link the texts say", len(stems), is_there(stems)),
           own("their wordings", len(wordings), is_there(wordings)), own("figures and dates", len(values), is_there(keys(values))),
           own("facts", facts, found)];
 }
@@ -151,7 +154,7 @@ def Run.entries_text(inout r: Run, p: Program, c: Compiled, asked: String) -> St
   let stems = stems_asked(word);
   r.need_facts(p, c, fn(k: Picks) => k.saying(p, c, fn(d: Doing) => contains(stems, d.stem), stems));
   for stem in stems {
-    if (has(r.stems, stem)) {
+    if (grade(Meaning, stem) > 0) {
       out += r.entry_text(p, stem, "a kind of link the texts say", IN_STORE);
     }
   }
@@ -173,9 +176,13 @@ def Run.entry_text(r: Run, p: Program, entry: String, what: String, kept: String
   let within = keep(collect(over(Meaning, entry), fn(h: Hit<Meaning>) => h.name), fn(x: String) => r.name_at(entry) < 0 || r.name_at(x) >= 0);
   var out = called(entry) + "\n  is         " + what + "\n  kept in    " + kept + "\n" + shown_as("lies in", collect(within, called)) +
             shown_as(match (starts_with(entry, "v ")) { true => "said as", false => "tags", }, keep(tags(Meaning, entry), fn(t: String) => !starts_with(t, "template:")));
-  let links = match all (entry) -[]- () in Meaning;
+  let texts = match (r.name_at(entry) < 0) { true => [], false => r.all_of([r.name_at(entry)]), };
+  if (len(texts) > 1) {
+    out += shown_as("as used", collect(slice(texts, 1, len(texts)), fn(n: Int) => p.node_str(r.nodes, n)));
+  }
+  let links = keep(match all (entry) -[]- () in Meaning, fn(l: List<String>) => l[1] != AS_USED);
   for l in slice(links, 0, min(SHOWN, len(links))) {
-    let says = match (get(r.wordings, l[1])) { Some(w) => p.kinds[w.rel].words, None => l[1], };
+    let says = match (says_fact(l)) { true => p.kinds[kind_at(l[1])].words, false => l[1], };
     out += "  link       " + match (l[3] == "->") { true => called(l[0]) + " -[" + says + "]-> " + called(l[2]), false => called(l[2]) + " -[" + says + "]-> " + called(l[0]), } + "\n";
   }
   if (len(links) > SHOWN) {
