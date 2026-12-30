@@ -1,7 +1,7 @@
 // The functions the page calls (src/engine/lib.conforma), called natively, as `conforma build --lib` gives them to C: a source fed in
 // pieces, every answer, branches, a file exported and put back, a damaged one refused. tests/wasm_test.mjs calls the same ones compiled
 // to WebAssembly; this is what counts their lines (the Dockerfile's `coverage` target).
-//   lib_test GRAMMAR TEXT SECOND        (it keeps its files in /store and /work, as in WebAssembly)
+//   lib_test GRAMMAR WORDS TEXT SECOND        (it keeps its files in /store and /work, as in WebAssembly)
 #include "lib.h"
 
 #include <cstddef>
@@ -75,10 +75,10 @@ int main(int argc, char** argv) {
   has("version", told(version()), "meaning ");
   has("a reading with no grammar is refused", put(m, world, world.size()), "error: ");
   const std::string damaged = "MNGG", english = whole(argv[1]), words = whole(argv[2]);
-  const auto load = [](const std::string& g, const std::string& w) { return told(grammar(bytes(g), g.size(), bytes(w), w.size())); };
-  has("a damaged grammar is refused", load(damaged, words), "error: ");
-  has("a grammar with other words than its own is refused", load(english, damaged), "not the words the grammar goes with");
-  check("the grammar is taken, with its words", load(english, words).size() == 64);
+  const auto load = [](const std::string& g, const std::string& w) { return told(language(bytes(g), g.size(), bytes(w), w.size())); };
+  has("a damaged grammar is refused", load(damaged, words), "not a saved space");
+  has("damaged words are refused", load(english, damaged), "not a saved space");
+  check("the grammar is taken, with its words", load(english, words).size() == 64, load(english, words));
   const std::string more = "x";
   delete_branch("nothing", 7);
   has("put, in pieces", put(m, world, 100), "sha1 ");
@@ -97,6 +97,8 @@ int main(int argc, char** argv) {
   has("verify", told(verify(m.data(), m.size())), "ok: ");
   check("sources", told(sources(m.data(), m.size())).size() > 40);
   has("names", told(entities(m.data(), m.size(), 1000)), "poodle");
+  has("the index, every part of it counted", told(index_text(m.data(), m.size(), none.data(), 0)), "every one is found through the index");
+  has("the index, one entry", told(index_text(m.data(), m.size(), "-ness", 5)), "-ness\n  is         a suffix\n  kept in    Conforma\n");
   std::string rows;
   for (int i = 0; i < 40; ++i) rows += "{\"text\": \"Text " + std::to_string(i) + ". A poodle is a dog. Bacteria cause cholera.\"}\n";
   has("rows", put("rows", rows, 1000, true), "sha1 ");
@@ -106,11 +108,10 @@ int main(int argc, char** argv) {
   put("unfolded", longer, 65536);
   check("a reading brought up to date as it goes gives the same program",
         told(verify("folded", 6)) == told(verify("unfolded", 8)));
-  // two batches cut before the first is read, by an engine told which grammar reads them: read in another order, added in theirs
+  // two batches cut before the first is read, by an engine given the language they are in: read in another order, added in theirs
   const std::string half = longer.substr(0, 140000);
   const std::string rest = longer.substr(140000);
-  check("the grammar of the parts is named", told(read_by(bytes(english), english.size(), bytes(words), words.size())) == load(english, words), error());
-  has("with other words it is refused", told(read_by(bytes(english), english.size(), bytes(damaged), damaged.size())), "not the words");
+  check("a reader of parts is given the language, and names its words", told(reader(bytes(english), english.size(), bytes(words), words.size())) == load(english, words), error());
   check("a reading begins", reading_start("ahead", 5, false, 0, 0), error());
   const std::string first = told(reading_cut(bytes(half), half.size()));
   const std::string next = told(reading_cut(bytes(rest), rest.size()));

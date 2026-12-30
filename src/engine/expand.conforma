@@ -30,9 +30,8 @@ import "std:list";
 import "std:map";
 import "program.conforma";
 import "english.conforma";
+import "language.conforma";
 import "spheres.conforma";
-
-space Meaning { seed: 1 }
 
 const MAX_DEPTH = 20;
 const WORLD_RADIUS = 1.2;        // two trees: their worlds, on the two ends of one axis, lie apart
@@ -61,7 +60,7 @@ struct Lies {
 }
 
 def Schema.of(p: Program) -> Schema {
-  var s = Schema(names: ["", "kind"], says: ["", W_BE], above: ["", "is"], places: [], sorts: []);
+  var s = Schema(names: ["", "kind"], says: ["", the("be")], above: ["", "is"], places: [], sorts: []);
   for k in p.kinds {
     s.places.append(match (k.places()) { true => 1, false => 0, });
     s.sorts.append(match (k.sorts()) { true => 1, false => 0, });

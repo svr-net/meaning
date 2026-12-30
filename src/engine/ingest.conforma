@@ -25,14 +25,14 @@ struct Options {
   max_segment: Int,   // the bytes of a part, at most
   batch: Int,         // the parts read together
   section: Int,       // the facts a section holds: the program is cut at the next text's start, and at twice as many within a text
-  grammar: Bytes,     // the SHA-256 of the grammar reading (Source.grammar): none when it is not one the store keeps
+  words: Bytes,       // the SHA-256 of the words reading (Source.words): none when they are not some the store keeps
 }
 
 // The facts a section holds: as many as a question holds in the space whole (held.conforma).
 const SECTION = 1 << 19;
 
 def Options.standard() -> Options {
-  return Options(rows: false, max_segment: 65536, batch: 64, section: SECTION, grammar: []);
+  return Options(rows: false, max_segment: 65536, batch: 64, section: SECTION, words: []);
 }
 
 // A source's text cut into parts as it comes, not read yet: it holds no facts, so it stays small between pieces.
@@ -269,9 +269,9 @@ struct Piece {
 
 // The facts of each part of a text (packed: List<Read>), the parts read together (on every thread: `par_collect`). The reader
 // meets their words first, each once, and keeps them with their templates for the parts after.
-def facts_of(inout g: Grammared, parts: List<String>) -> Result<List<Bytes>, String> {
-  try g.links.meet(parts);
-  return Ok(par_collect(parts, fn(s: String) -> Bytes => read_facts_packed(g, s)));
+def facts_of(inout reader: LinkReader, parts: List<String>) -> List<Bytes> {
+  reader.meet(parts);
+  return par_collect(parts, fn(s: String) -> Bytes => read_facts_packed(reader, s));
 }
 
 // The parts cut so far, to be read together; the reading lets them go.
@@ -432,13 +432,13 @@ def Reading.end(inout r: Reading, o: Options) -> Result<Source, String> {
   }
   r.cut(o.max_segment, true);
   let sha1 = r.sha.finish();
-  return Ok(Source(sha1, r.sha.taken, o.grammar));
+  return Ok(Source(sha1, r.sha.taken, o.words));
 }
 
 // A source given whole read, `piece` bytes of it at a time, one step after another (a test's; the executable and the page let the
 // steps go on beside each other: feeding.conforma, meaning.js): the sections that fill up go to `full`, the rest stays in the program.
-def read_pieces(inout p: Program, inout full: List<Full>, g: Grammared, source: Bytes, piece: Int, o: Options) -> Result<Source, String> {
-  var reader = g;
+def read_pieces(inout p: Program, inout full: List<Full>, by: LinkReader, source: Bytes, piece: Int, o: Options) -> Result<Source, String> {
+  var reader = by;
   var r = Reading.start();
   var a = Adding.start(len(p.sources));
   var at = 0;
@@ -453,7 +453,7 @@ def read_pieces(inout p: Program, inout full: List<Full>, g: Grammared, source: 
     }
     if (ends || len(r.parts) >= o.batch) {
       let b = r.batch();
-      let facts = try facts_of(inout reader, b.parts);
+      let facts = facts_of(inout reader, b.parts);
       let more = try a.add(inout p, b.places, facts, o);
       full = concat(full, more);
     }
@@ -466,9 +466,9 @@ def read_pieces(inout p: Program, inout full: List<Full>, g: Grammared, source: 
 }
 
 // A whole source in one string (a test): what it gives, as a program of its own.
-def read_text(g: Grammared, source: String, o: Options) -> Result<Program, String> {
+def read_text(reader: LinkReader, source: String, o: Options) -> Result<Program, String> {
   var p = Program.empty();
   var full: List<Full> = [];
-  let _ = try read_pieces(inout p, inout full, g, bytes(source), 1 << 30, o);
+  let _ = try read_pieces(inout p, inout full, reader, bytes(source), 1 << 30, o);
   return Ok(p);
 }

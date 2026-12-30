@@ -1,0 +1,182 @@
+// The language a text is read in, as the space holds it (`Meaning`, world.conforma), beside the names and the facts:
+//
+//   the sphere "grammar"   what is the same whatever is read: the templates of the links, the endings and the patterns that words fill,
+//                          the suffixes that make a word of another, the closed classes, every list of words the reader and the
+//                          questions go by, and which word a phrase belongs to. It is Conforma's (conforma/grammar/en.grammar).
+//   the sphere "words"     the stems that fill the patterns, WordNet's words and first names, each with the pattern it fills and what
+//                          it says of the phrases beside it. It is the store's (<SHA-256>.words).
+//
+// Both files are what Conforma saves of a space (`save(S, in: ...)`), made once and loaded as they are; no text of them is kept, here
+// or in Conforma. Everything in them is an entry of the one index, found as a name or a fact is:
+//
+//   "w:not"        a word the grammar names itself             "s:dog"    a stem, or a form of one that no ending makes
+//   "=modal"       a list, with a link to each of its members  "-ing"     what a word may end in (in the sphere "suffixes")
+//   "y:food"       a type of things
+//
+// The code here and in the reader names a list, and no word that is in it: is_in(word, "modal"), the("word it goes by").
+
+import "std:links" in Meaning;
+import "std:hash";
+import "std:list" as list;
+import "std:text";
+
+space Meaning {
+  seed: 1,
+}
+
+const GRAMMAR = "grammar";
+const WORDS = "words";
+
+// The two sections loaded, those that are not there yet.
+def know(grammar: Bytes, words: Bytes) -> Result<Unit, String> with actor_io {
+  if (!knows(GRAMMAR)) {
+    try load(Meaning, grammar);
+  }
+  if (!knows(WORDS)) {
+    try load(Meaning, words);
+  }
+  return Ok();
+}
+
+// Whether the words loaded are made for this grammar.
+def goes_with(grammar: Bytes) -> Result<Unit, String> {
+  let its = hex(sha256(grammar));
+  if (grammar_of_words() != its) {
+    return Err("these words are not the grammar's: they fill the patterns of " + grammar_of_words() + ", and this one is " + its);
+  }
+  return Ok();
+}
+
+// Whether a section is loaded.
+def knows(section: String) -> Bool {
+  return grade(fixed Meaning, section) > 0;
+}
+
+// The space emptied of a program's names and facts: the language stays.
+def emptied() with actor_io {
+  clear(Meaning, keep: list.keep([GRAMMAR, WORDS], knows));
+}
+
+// The SHA-256 of the grammar whose patterns the loaded words fill, in hexadecimal.
+def grammar_of_words() -> String {
+  return tagged(tags(fixed Meaning, WORDS), "grammar:");
+}
+
+// WordNet's license, which every copy of what is made from it carries.
+def notice() -> String {
+  return tagged(tags(fixed Meaning, WORDS), "notice:");
+}
+
+private def tagged(tags: List<String>, of: String) -> String {
+  for t in tags {
+    if (starts_with(t, of)) {
+      return slice(t, len(of), len(t));
+    }
+  }
+  return "";
+}
+
+// An entry as it is written: "not" of "w:not", "-ness" of itself.
+private def written(entry: String) -> String {
+  return match (len(entry) > 2 && slice(entry, 1, 2) == ":") { true => slice(entry, 2, len(entry)), false => entry, };
+}
+
+// The members of a list, in its order.
+kept def members(of: String) -> List<String> {
+  return list.collect(match all ("=" + of) -["has"]-> () in fixed Meaning, fn(l: List<String>) => written(l[2]));
+}
+
+// The lists a word is in.
+kept def lists_of(word: String) -> List<String> {
+  return lists_with("w:" + word);
+}
+
+def lists_with(entry: String) -> List<String> {
+  return list.collect(match all (entry) <-["has"]- () in fixed Meaning, fn(l: List<String>) => slice(l[2], 1, len(l[2])));
+}
+
+// Whether a word is in a list: is_in(w, "modal").
+def is_in(word: String, of: String) -> Bool {
+  return list.contains(lists_of(word), of);
+}
+
+// The word that goes by what it stands for: the("not") the one that denies, the("suffix-being") "-ness".
+kept def the(role: String) -> String {
+  let its = members("word:" + role);
+  assert(len(its) == 1, "the grammar has no word for " + role);
+  return its[0];
+}
+
+// An ending that goes by what it does, as it is written at a word's end: "ing" for the("doing-ending").
+kept def ending(role: String) -> String {
+  let its = the(role);
+  return slice(its, 1, len(its));
+}
+
+// What a word is told as by a table: "be" for "is" by "of-helpers". None for one that is not in it.
+kept def told_as(word: String, table: String) -> Option<String> {
+  let to = match all ("w:" + word) -[">" + table]-> () in fixed Meaning;
+  if (len(to) > 0) {
+    return Some(written(to[0][2]));
+  }
+  return match (is_in(word, table)) { true => Some(word), false => None, };
+}
+
+// The rules by which an ending becomes another, in the order they are tried: ["??ied", "y"].
+kept def changes(of: String) -> List<List<String>> {
+  return list.collect(match all ("=" + of) -[]-> () in fixed Meaning, fn(l: List<String>) => split(l[1], ">"));
+}
+
+// The rule of a suffix: what a word ends in, what stood there in the word it is made of, the suffix's entry, and what else is said.
+struct Making {
+  ending: String,
+  was: String,
+  suffix: String,
+  of: String,
+}
+
+// The rules of a list of suffixes that a word with these last two letters may be made by, in the order they are tried.
+kept def makings(of: String, last: String) -> List<Making> {
+  return list.keep(all_makings(of), fn(m: Making) => slice(m.ending, max(0, len(m.ending) - 2), len(m.ending)) == last);
+}
+
+kept def all_makings(of: String) -> List<Making> {
+  return list.collect(match all ("=" + of) -[]-> () in fixed Meaning, fn(l: List<String>) -> Making {
+    let words = split(l[1], " ");
+    let rule = split(words[len(words) - 1], ">");
+    return Making(rule[0], rule[1], l[2], match (len(words) > 1) { true => words[0], false => "", });
+  });
+}
+
+// The word that a word is made of in a way no rule says, and by which suffix: "long" of "length", by "-th".
+kept def made_otherwise(word: String) -> Option<Making> {
+  for l in match all ("w:" + word) -[]-> () in fixed Meaning {
+    if (starts_with(l[1], "-")) {
+      return Some(Making(word, written(l[2]), l[1], "a"));
+    }
+  }
+  return None;
+}
+
+// What a word says of the phrases beside it and of what it is, by the tags of its stem: "noun:with", "is:food" (phrases.conforma).
+kept def says_of(word: String) -> List<String> {
+  return match (grade(fixed Meaning, "s:" + word) > 0) { true => tags(fixed Meaning, "s:" + word), false => match (grade(fixed Meaning, "w:" + word) > 0) {
+      true => tags(fixed Meaning, "w:" + word),
+      false => [],
+    }, };
+}
+
+// Two types beside a preposition that tell where its phrase belongs: the noun's or the verb's, and its object's.
+struct Pair {
+  noun: Bool,
+  preposition: String,
+  of: String,
+  object: String,
+}
+
+kept def pairs() -> List<Pair> {
+  return list.collect(match all ("=phrase:pair") -[]-> () in fixed Meaning, fn(l: List<String>) -> Pair {
+    let says = split(l[1], " ");
+    return Pair(says[0] == "noun", says[1], says[2], written(l[2]));
+  });
+}

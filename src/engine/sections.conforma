@@ -99,18 +99,18 @@ def keep_section(repo: String, p: Program, ended: Int) -> Result<Section, String
                     ended, len(data)));
 }
 
-// The grammar that read the last source of a branch that names one: of the sources its own file has or, when those name none, of its last
+// The words that read the last source of a branch that names some: of the sources its own file has or, when those name none, of its last
 // section's.
-def last_grammar(repo: String, own: List<Source>, sections: List<Section>) -> Result<Option<Bytes>, String> with io {
-  let its = keep(own, fn(s: Source) => len(s.grammar) > 0);
+def last_words(repo: String, own: List<Source>, sections: List<Section>) -> Result<Option<Bytes>, String> with io {
+  let its = keep(own, fn(s: Source) => len(s.words) > 0);
   if (len(its) > 0) {
-    return Ok(Some(its[len(its) - 1].grammar));
+    return Ok(Some(its[len(its) - 1].words));
   }
   if (len(sections) == 0) {
     return Ok(None);
   }
   let count = fold(sections, 0, fn(n: Int, one: Section) => n + max(1, one.over));
-  return last_grammar(repo, try sources_at(section_path(repo, try nth_section(repo, sections, count - 1))), []);
+  return last_words(repo, try sources_at(section_path(repo, try nth_section(repo, sections, count - 1))), []);
 }
 
 def load_program(repo: String, one: Section) -> Result<Program, String> with io {
@@ -130,7 +130,7 @@ const KIND = 4;
 const MARK_BITS = 3;
 
 def source_key(s: Source) -> Int {
-  return hash_key(concat(concat(s.sha1, s.grammar), bytes(str(s.bytes))));
+  return hash_key(concat(concat(s.sha1, s.words), bytes(str(s.bytes))));
 }
 
 def Section.record(one: Section) -> Bytes {

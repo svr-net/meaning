@@ -1,0 +1,230 @@
+// What the index holds and where each part of it is kept, asked of the index itself: `meaning index` counts every part and looks each entry
+// up again by its name, and `meaning index NAME` shows the entries a word, an ending, a link or a name of a text has. All that a text is
+// read by and all that it says are entries of the one space (`Meaning`); they differ only in where their bytes are kept:
+//
+//   Conforma    the grammar: the links and their templates, patterns, endings, suffixes, lists of words, and the rules of phrases
+//   the store   the words (stems and first names), and what each branch says (names, kinds of link, figures, dates and facts)
+
+import "std:list";
+import "std:map";
+import "std:text";
+import "program.conforma";
+import "language.conforma";
+import "expand.conforma";
+import "compiled.conforma";
+import "world.conforma";
+import "query.conforma";
+
+const IN_CONFORMA = "Conforma";
+const IN_STORE = "the store";
+
+// A part of the index: what its entries are, and what one of them is; how their names begin; and where their bytes are kept.
+struct Part {
+  what: String,
+  one: String,
+  begins: String,
+  kept: String,
+}
+
+def language_parts() -> List<Part> {
+  return [Part("links of the grammar", "a link of the grammar", "u:", IN_CONFORMA),
+          Part("right ends of links", "the right end of a link", "r:", IN_CONFORMA),
+          Part("left ends of links", "the left end of a link", "l:", IN_CONFORMA),
+          Part("templates", "a template", "d:", IN_CONFORMA),
+          Part("lanes of templates", "a lane of a template", "t:", IN_CONFORMA),
+          Part("tables of templates", "a table of templates", "o:", IN_CONFORMA),
+          Part("patterns that words fill", "a pattern that words fill", "p:", IN_CONFORMA),
+          Part("endings", "an ending", "e:", IN_CONFORMA),
+          Part("suffixes", "a suffix", "-", IN_CONFORMA),
+          Part("rules of sentences", "a rule of sentences", "q:", IN_CONFORMA),
+          Part("rules of spelling", "a rule of spelling", "x:", IN_CONFORMA),
+          Part("cuts of words", "a cut of words", "c:", IN_CONFORMA),
+          Part("lists and rules of phrases", "a list or a rule of phrases", "=", IN_CONFORMA),
+          Part("types of things", "a type of things", "y:", IN_CONFORMA),
+          Part("words of the grammar", "a word of the grammar", "w:", IN_CONFORMA),
+          Part("stems, their forms and names", "a stem, a form of one or a name", "s:", IN_STORE)];
+}
+
+// How many entries of a part there are, and how many of them the index gives when it is asked for each by its name.
+struct Counted {
+  part: Part,
+  there: Int,
+  found: Int,
+}
+
+// Every entry of the language, by what holds it, looked up again by its own name: found when it is there and has a link, a tag or something
+// that lies in it, so that a walk comes to it.
+def language_counted() -> List<Counted> with actor_io {
+  let all = concat(collect(under(Meaning, GRAMMAR), fn(h: Hit<Meaning>) => h.name), collect(under(Meaning, WORDS), fn(h: Hit<Meaning>) => h.name));
+  var there: Map<String, Int> = map();
+  var found: Map<String, Int> = map();
+  let joined = par_collect(all, fn(x: String) => len(tags(fixed Meaning, x)) > 0 || len(match all (x) -[]- () in fixed Meaning) > 0);
+  let found_so = fn(i: Int) => grade(Meaning, all[i]) > 0 && (joined[i] || len(under(Meaning, all[i])) > 0);
+  let known = language_parts();
+  for i in 0 .. len(all) {
+    let its = match (starts_with(all[i], "-") || starts_with(all[i], "=")) { true => slice(all[i], 0, 1), false => slice(all[i], 0, 2), };
+    there[its] = unwrap_or(get(there, its), 0) + 1;
+    if (found_so(i)) {
+      found[its] = unwrap_or(get(found, its), 0) + 1;
+    }
+  }
+  return collect(known, fn(p: Part) => Counted(p, unwrap_or(get(there, p.begins), 0), unwrap_or(get(found, p.begins), 0)));
+}
+
+// The same of what a program says, all of it in the space: its names from the file, looked up by their numbers; its kinds of link, figures
+// and dates; and every fact by its edge, from the one end by its wording to the other.
+def Run.counted(r: Run, p: Program, c: Compiled) -> List<Counted> with actor_io {
+  let is_there = fn(entries: List<String>) => len(keep(entries, fn(x: String) => grade(Meaning, x) > 0));
+  let names = collect(range(0, len(p.names)), fn(n: Int) => entry_of(n));
+  let stems = keys(r.stems);
+  let wordings = keys(r.wordings);
+  var values: Map<String, Bool> = map();
+  var facts = 0;
+  var found = 0;
+  for some in parted(range(0, len(p.facts))) {
+    let edges = par_collect(some, fn(i: Int) => c.edges(p, p.fact(i)));
+    var froms: Map<String, Bool> = map();
+    for es in edges {
+      for e in es {
+        froms[e[0]] = true;
+      }
+    }
+    var said: Map<List<String>, Bool> = map();
+    for e in match all (keys(froms)) -[]-> () in Meaning {
+      said[slice(e, 0, 3)] = true;
+    }
+    for i in 0 .. len(some) {
+      let o = p.fact(some[i]).o;
+      match (o) { Ent(_) => {} _ => { values[value_entry(o)] = true; } }
+      facts += 1;
+      if (len(edges[i]) > 0 && all(edges[i], fn(e: List<String>) => has(said, e))) {
+        found += 1;
+      }
+    }
+  }
+  let own = fn(what: String, there: Int, found: Int) => Counted(Part(what, "", "", IN_STORE), there, found);
+  return [own("names of the texts", len(names), is_there(names)), own("kinds of link the texts say", len(stems), is_there(stems)),
+          own("their wordings", len(wordings), is_there(wordings)), own("figures and dates", len(values), is_there(keys(values))),
+          own("facts", facts, found)];
+}
+
+def counted_text(rows: List<Counted>) -> String {
+  var out = padded("part", 32) + padded("entries", 10) + padded("found", 10) + "kept in\n";
+  var there = 0;
+  var found = 0;
+  for r in rows {
+    out += padded(r.part.what, 32) + padded(str(r.there), 10) + padded(str(r.found), 10) + r.part.kept + "\n";
+    there += r.there;
+    found += r.found;
+  }
+  return out + padded("all", 32) + padded(str(there), 10) + padded(str(found), 10) + match (there == found) { true => "every one is found through the index\n", false => str(there - found) + " are not found\n", };
+}
+
+// ---------------------------------------------------------------- one word
+
+const SHOWN = 8;   // the most links of an entry shown
+const NUMBERED = ["d:", "t:", "o:"];   // the entries that are numbers, found by their whole names: "1867" is a year, "d:1867" a template
+
+// The entries a word, an ending, a suffix, a link, a list or a name has: each with what it is, where it is kept, what it lies in, its tags and
+// its links.
+def Run.entries_text(inout r: Run, p: Program, c: Compiled, asked: String) -> String with actor_io {
+  let word = trim(asked);
+  var out = "";
+  var shown: List<String> = [];
+  let written = [word, lower(word), replace(word, " ", "_"), replace(lower(word), " ", "_")];
+  for part in keep(language_parts(), fn(part: Part) => !contains(NUMBERED, part.begins) || starts_with(word, part.begins)) {
+    for w in concat(written, match (part.begins == "=") { true => collect(["word:", "phrase:"], fn(b: String) => b + word), false => [], }) {
+      let entry = match (starts_with(w, part.begins)) { true => w, false => part.begins + w, };
+      if (!contains(shown, entry) && grade(fixed Meaning, entry) > 0) {
+        shown.append(entry);
+        out += r.entry_text(p, entry, part.one, part.kept);
+      }
+    }
+  }
+  let names = p.find(word);
+  r.need_about(p, c, names);
+  for n in names {
+    if (r.entry(n) != "") {
+      out += r.entry_text(p, r.entry(n), "a name of the texts", IN_STORE);
+    }
+  }
+  let stems = stems_asked(word);
+  r.need_facts(p, c, fn(k: Picks) => k.saying(p, c, fn(d: Doing) => contains(stems, d.stem), stems));
+  for stem in stems {
+    if (has(r.stems, stem)) {
+      out += r.entry_text(p, stem, "a kind of link the texts say", IN_STORE);
+    }
+  }
+  match (r.asked_end(p, word)) {
+    Ok(end) => {
+      if (end.is_stretch()) {
+        let values = r.values_text(p, c, end);
+        out += values;
+      }
+    }
+    Err(_) => {}
+  }
+  return match (out) { "" => "no entry of the index is called " + word + "\n", _ => out, };
+}
+
+def Run.entry_text(r: Run, p: Program, entry: String, what: String, kept: String) -> String with actor_io {
+  let called = fn(x: String) => r.called(p, x);
+  // (of a name, the names it lies in: the other spheres about it are parts of the space, not of what a text says)
+  let within = keep(collect(over(Meaning, entry), fn(h: Hit<Meaning>) => h.name), fn(x: String) => r.name_at(entry) < 0 || r.name_at(x) >= 0);
+  var out = called(entry) + "\n  is         " + what + "\n  kept in    " + kept + "\n" + shown_as("lies in", collect(within, called)) +
+            shown_as(match (starts_with(entry, "v ")) { true => "said as", false => "tags", }, keep(tags(Meaning, entry), fn(t: String) => !starts_with(t, "template:")));
+  let links = match all (entry) -[]- () in Meaning;
+  for l in slice(links, 0, min(SHOWN, len(links))) {
+    let says = match (get(r.wordings, l[1])) { Some(w) => p.kinds[w.rel].words, None => l[1], };
+    out += "  link       " + match (l[3] == "->") { true => called(l[0]) + " -[" + says + "]-> " + called(l[2]), false => called(l[2]) + " -[" + says + "]-> " + called(l[0]), } + "\n";
+  }
+  if (len(links) > SHOWN) {
+    out += "  link       and " + str(len(links) - SHOWN) + " more\n";
+  }
+  return out;
+}
+
+// A line of an entry that lists some things, the first SHOWN of them; of none, no line.
+def shown_as(what: String, all: List<String>) -> String {
+  let n = len(all);
+  return match (n) {
+    0 => "",
+    _ => "  " + padded(what, 11) + join(slice(all, 0, min(SHOWN, n)), ", ") + match (n > SHOWN) { true => " and " + str(n - SHOWN) + " more", false => "", } + "\n",
+  };
+}
+
+// The figures and dates of a number, a year or a stretch of them, the first SHOWN.
+def Run.values_text(inout r: Run, p: Program, c: Compiled, end: Asked) -> String with actor_io {
+  let its = keep(range(0, len(p.facts)), fn(i: Int) => end.holds(p.fact(i).o));
+  let values = dedup(collect(its, fn(i: Int) => value_entry(p.fact(i).o)));
+  let some = slice(values, 0, min(SHOWN, len(values)));
+  r.need_facts(p, c, fn(k: Picks) => keep(its, fn(i: Int) => contains(some, value_entry(p.fact(i).o))));
+  var out = "";
+  for value in some {
+    out += r.entry_text(p, value, match (starts_with(value, "t")) { true => "a date of the texts", false => "a figure of the texts", }, IN_STORE);
+  }
+  return out + match (len(values) > SHOWN) { true => "and " + str(len(values) - SHOWN) + " more\n", false => "", };
+}
+
+// The stems a word may be written for: "v locate" for "locate", "locates" and "located", "a toxic" for "toxic".
+def stems_asked(word: String) -> List<String> {
+  var out: List<String> = [];
+  for w in dedup(concat([lower(word)], asked_verbs(word))) {
+    for said in [w, the("be") + " " + w] {
+      let stem = Kind("", said).doing().stem;
+      if (!contains(out, stem)) {
+        out.append(stem);
+      }
+    }
+  }
+  return out;
+}
+
+// An entry as it is shown: a name of the texts, a figure and a date as they are told, any other by its own name.
+def Run.called(r: Run, p: Program, entry: String) -> String {
+  let n = r.name_at(entry);
+  if (n >= 0) {
+    return p.names[n].name;
+  }
+  return match (end_at(entry)) { Some(o) => p.end_str(o), None => entry, };
+}

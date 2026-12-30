@@ -15,6 +15,7 @@ import "store.conforma";
 import "expand.conforma";
 import "compiled.conforma";
 import "world.conforma";
+import "language.conforma";
 import "query.conforma";
 import "ingest.conforma";
 import "sections.conforma";
@@ -80,7 +81,7 @@ def ready(path: String, inout kept: Kept, inout compiled: Compiled, inout run: R
 
 // The space emptied, and what the run held of it let go.
 def let_go(inout run: Run) with actor_io {
-  clear(Meaning);
+  emptied();
   run = Run.none(Schema.of(Program.empty()), Nodes.of(Program.empty()), None);
 }
 
@@ -113,7 +114,7 @@ def answer(kept: Kept, inout compiled: Compiled, inout run: Run, q: Question) ->
         let _ = run.more_names(kept.program, compiled);
       }
     }
-    Drawing("", _) => {
+    Drawing("", _) | Parts => {
       while (more(kept, inout compiled, inout run)) {
       }
     }
@@ -125,7 +126,7 @@ def answer(kept: Kept, inout compiled: Compiled, inout run: Run, q: Question) ->
   if (run.whole() && !run.full()) {
     run.ahead(kept.program);
     if (!run.treed(compiled)) {
-      clear(Meaning);
+      emptied();
       var alone = Run.none(compiled.schema, compiled.nodes, run.picks);
       run = Run.none(compiled.schema, compiled.nodes, None);
       run.picks = alone.picks;

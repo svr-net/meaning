@@ -1,7 +1,7 @@
 // The engine's modules checked one by one. Each check prints "ok <what>" or "FAIL <what>: <why>"; the output is compared with
 // engine_test.expected, so a check that fails, or one that goes missing, fails the build (Dockerfile, target test).
 //
-// The reader is checked on sentences read by the link grammar the build compiled (MEANING_GRAMMAR, else /app/build/en.grammar).
+// The reader is checked on sentences read by the grammar and the words beside the engine (MEANING_GRAMMAR, else /app/build/en.grammar).
 // The rest of the engine is checked on facts given as the reader gives them (`said`), so that what it does with facts does
 // not depend on how a grammar reads a sentence.
 
@@ -17,7 +17,8 @@ import "../../src/engine/ingest.conforma";
 import "../../src/engine/expand.conforma";
 import "../../src/engine/compiled.conforma";
 import "../../src/engine/world.conforma";
-import "../../src/engine/fixed.conforma";
+import "../../src/engine/language.conforma";
+import "../../src/engine/index.conforma";
 import "../../src/engine/query.conforma";
 import "../../src/engine/store.conforma";
 import "../../src/engine/held.conforma";
@@ -159,9 +160,9 @@ def lines_of(p: Program) -> List<String> {
 }
 
 // The facts a text gives, as lines, as the reader reads them: "<subject> [not ]<words> <object>" and their kinds' paths.
-def read_lines(g: Grammared, text: String) -> Result<List<String>, String> {
+def read_lines(reads: LinkReader, text: String) -> Result<List<String>, String> {
   var out: List<String> = [];
-  for r in try read_facts(g, text) {
+  for r in read_facts(reads, text) {
     var line = end_name(r.s) + " | " + r.kind.path + " | ";
     if (r.neg) {
       line += "not ";
@@ -334,7 +335,7 @@ def check_texts() with io, actor_io, approx_route {
         len(run.said(p, run.edges_naming(dog))) == 3, str(run.edges_naming(dog)));
   check("uses: and one between the names themselves", len(joins) == 3 && all(joins, fn(e: List<String>) => node_at(e[0]) == run.name_at(e[0]) &&
         node_at(e[2]) == run.name_at(e[2]) && !has(run.wordings, e[1])), str(joins));
-  clear(Meaning);
+  emptied();
   // words of several texts, asked every way
   let many = program_of_texts([[is_a("neuron", "cell", 0), said("neuron", "S O", "send", "signal", 10), is_a("cell", "part", 20), denied(is_a("cell", "phone", 30))],
                                [is_a("cell", "phone", 0), is_a("phone", "device", 10), said("phone", "S O", "send", "signal", 20), is_a("cat", "feline", 30)],
@@ -351,6 +352,29 @@ def check_texts() with io, actor_io, approx_route {
 
 def Program.fact_of(p: Program, s: String, o: String) -> Gate {
   return Gate(p.id_of(Named(s, true)), kind_of(p, "S O", "be"), Ent(p.id_of(Named(o, true))), false, false);
+}
+
+// How many entries and edges the space holds of the language alone, which stays in it whatever program comes and goes.
+actor Alone {
+  state its: List<Int> = [0, 0];
+
+  on Count() with actor_io {
+    its = [size(Meaning), size(Meaning, "links")];
+  }
+
+  on Get() -> List<Int> {
+    return its;
+  }
+}
+
+// How many it holds of a program.
+def of_program() -> List<Int> with actor_io {
+  let language = await Alone("main") ? Get();
+  return [size(Meaning) - language[0], size(Meaning, "links") - language[1]];
+}
+
+def only_language() -> Bool with actor_io {
+  return of_program() == [0, 0];
 }
 
 def grammar_path() -> String with io {
@@ -434,20 +458,20 @@ def differing(a: List<String>, b: List<String>) -> String {
 def check_both_ways(what: String, p: Program, names: List<String>, finds: List<List<String>>) with actor_io, approx_route {
   let c = compile_program(p);
   var answers: List<List<String>> = [];
-  var full = [0, 0];
+  var full: List<Int> = [0, 0];
   var held = c;       // what is beside a program held whole in the space, less what only said what to put there
   held.let_go();
   for whole in [true, false] {
     var r = match (whole) { true => expand(p, c), false => Run.part(p, c), };
-    let there = [size(Meaning), size(Meaning, "links")];
+    let there = of_program();
     if (whole) {
       full = there;
     }
     let its = asked_all(inout r, p, match (whole) { true => held, false => c, }, names, finds);
     answers.append(its);
-    check(what + match (whole) { true => ": the questions of a program held leave all of it in the space", false => ": those of a part leave the space empty", },
-          [size(Meaning), size(Meaning, "links")] == there && r.whole() == whole && (there[0] > 0) == whole, str(there) + " " + str([size(Meaning), size(Meaning, "links")]));
-    clear(Meaning);
+    check(what + match (whole) { true => ": the questions of a program held leave all of it in the space", false => ": those of a part leave nothing of it in the space", },
+          of_program() == there && r.whole() == whole && (there[0] > 0) == whole, str(there) + " " + str(of_program()));
+    emptied();
   }
   check(what + ": " + str(len(answers[0])) + " questions answered the same of the whole as of a part", differing(answers[0], answers[1]) == "",
         differing(answers[0], answers[1]));
@@ -457,7 +481,7 @@ def check_both_ways(what: String, p: Program, names: List<String>, finds: List<L
   }
   r.ahead(p);
   let early = asked_all(inout r, p, c, names, finds);
-  let some = [size(Meaning), size(Meaning, "links")];
+  let some = of_program();
   while (r.more_names(p, c)) {
   }
   while (r.more_facts(p, c)) {
@@ -465,9 +489,9 @@ def check_both_ways(what: String, p: Program, names: List<String>, finds: List<L
   let late = asked_all(inout r, p, held, names, finds);
   check(what + ": the same asked before all of it is in, and again after", differing(answers[0], early) + differing(answers[0], late) == "",
         differing(answers[0], early) + differing(answers[0], late));
-  check(what + ": then all of it is in, each once", [size(Meaning), size(Meaning, "links")] == full && r.full() && some[0] > 0, str(full) + " " + str(some) + " " +
-        str([size(Meaning), size(Meaning, "links")]));
-  clear(Meaning);
+  check(what + ": then all of it is in, each once", of_program() == full && r.full() && some[0] > 0, str(full) + " " + str(some) + " " +
+        str(of_program()));
+  emptied();
 }
 
 // How two names are joined: by the fewest facts, whichever text says each and whichever way it says it, and by facts alone.
@@ -492,8 +516,8 @@ def check_paths() with actor_io, approx_route {
       its.append(join(collect(split(match (said) { Ok(t) => t, Err(e) => e, }, "\n"), fn(l: String) => split(l, "\t")[0]), "; "));
     }
     ways.append(its);
-    counts.append(size(Meaning, "links"));
-    clear(Meaning);
+    counts.append(of_program()[1]);
+    emptied();
   }
   check("path: the fewest facts, across texts that use a name apart", told_apart == 1 && ways[0][0] == "neuron be cell; Bell sell cell; " &&
         ways[0][1] == "Bell sell cell; neuron be cell; " && len(split(ways[0][2], "; ")) == 5, str(told_apart) + " " + str(ways[0]));
@@ -514,9 +538,9 @@ def entries_tagged(tag: String) -> List<String> with actor_io, approx_route {
 }
 
 // The nouns a suffix makes of an adjective or of another noun.
-def check_stems(g: Grammared) -> Result<Unit, String> with actor_io, approx_route {
+def check_stems(reads: LinkReader) -> Result<Unit, String> with actor_io, approx_route {
   let sorts_text = "The toxicity of mercury is known. Mercury is a metal. The length of the river is known. Rivers are waters. The awareness of patients is low. The hardness of steel is known. The leadership of the party resigned. Leaders lead people. Student leadership is a skill. A botanist met a colonist. Botany is a science. The colony is a town. Hospitality is a virtue. Hospitals treat patients. The battleship is a vessel. A battle is a fight. Women's hardship is a problem. The scarcity of water is a problem. Scarce water is a problem.";
-  let sorts = program_of(try read_facts(g, sorts_text), sorts_text);
+  let sorts = program_of(read_facts(reads, sorts_text), sorts_text);
   let of_sorts = compile_program(sorts);
   let whole = fn(w: String) => match (get(of_sorts.made, sorts.find(w)[0])) { Some(m) => m.key() + " " + m.suffix, None => "", };
   var each = "";
@@ -534,7 +558,7 @@ def check_stems(g: Grammared) -> Result<Unit, String> with actor_io, approx_rout
         stem_of("leadership") == "-ship " + run_sorts.entry(sorts.find("leader")[0]), stem_of("toxicity") + ", " + stem_of("leadership"));
   check("made of an adjective or a noun: that places nothing", len(names_above(run_sorts, sorts, "leadership")) == 0 &&
         len(names_above(run_sorts, sorts, "colonist")) == 0, "");
-  clear(Meaning);
+  emptied();
   let steps = try sorts.answer(of_sorts, About("leadership", 20));
   check("ask: what a word is made of, step by step, and what is made of it", contains_text(steps, "\n  made of    leader + -ship, leader = lead + -er\n") &&
         contains_text(try sorts.answer(of_sorts, About("leader", 20)), "\n  makes      leadership\n"), steps);
@@ -547,14 +571,14 @@ def check_stems(g: Grammared) -> Result<Unit, String> with actor_io, approx_rout
         !is_ok(sorts.answer(of_sorts, Saying("?", "is", "green", 20))), "");
   check_both_ways("adjectives and nouns", sorts, ["leadership", "leader", "toxicity", "mercury", "metal", "patient", "colonist"],
                   [["?", "is", "toxic"], ["metal", "is", "toxic"], ["?", "is", "long"], ["?", "is", "green"], ["?", "of", "?"], ["toxicity", "of", "?"]]);
-  try check_one_stem(g);
+  try check_one_stem(reads);
   return Ok();
 }
 
 // All that is said by one stem, by the verb or the adjective itself or by a noun made of it, in one sphere and found by one lookup.
-def check_one_stem(g: Grammared) -> Result<Unit, String> with actor_io, approx_route {
+def check_one_stem(reads: LinkReader) -> Result<Unit, String> with actor_io, approx_route {
   let text = "Brazil produces oil. Oil is produced by Norway. Bolivia is a producer of oil. The production of oil is high. The production by farmers is low. Norway is a country. Cobalt is toxic to children. The toxicity of mercury is known. Mercury is a metal. Zinc is more toxic than tin. Peru does not produce oil. Peru is a producer of oil.";
-  let p = program_of(try read_facts(g, text), text);
+  let p = program_of(read_facts(reads, text), text);
   let c = compile_program(p);
   let r = expand(p, c);
   let id = fn(n: String) => p.find(n)[0];
@@ -594,7 +618,7 @@ def check_one_stem(g: Grammared) -> Result<Unit, String> with actor_io, approx_r
   sort(inout stems);
   check("one stem: \"be toxic to\" and \"toxicity of\" lie in the sphere of \"toxic\", \"be more toxic than\" does not", stems == ["be toxic to", "of"] &&
         meets(Meaning, "a toxic", "inside") == [LINKS], str(stems));
-  clear(Meaning);
+  emptied();
   let toxic = try p.answer(c, Saying("?", "is", "toxic", 20));
   check("find: what is so, in the adjective's words and by its noun", starts_with(toxic, "  stated\n    cobalt be toxic to child\t") &&
         contains_text(toxic, "\n  by a noun made of it\n    toxicity of mercury\t") && !contains_text(toxic, "tin") &&
@@ -614,23 +638,23 @@ def check_one_stem(g: Grammared) -> Result<Unit, String> with actor_io, approx_r
 }
 
 // What is said of only some of a kind says nothing of the kind.
-def check_some(g: Grammared) -> Result<Unit, String> with actor_io, approx_route {
-  let few = try read_lines(g, "Some cats and dogs eat fish. Not all birds eat fish. People who have diabetes need insulin. Most of the students passed the exam. " +
+def check_some(reads: LinkReader) -> Result<Unit, String> with actor_io, approx_route {
+  let few = try read_lines(reads, "Some cats and dogs eat fish. Not all birds eat fish. People who have diabetes need insulin. Most of the students passed the exam. " +
                               "A number of cows eat grass. In Finland there are many lakes. The town was built by some monks.");
   check("reader: what a verb says of some is marked so, each of a list too", contains(few, "cat | D S O | eat | fish") &&
         contains(few, "dog | D S O | eat | fish") && contains(few, "bird | D S O | not eat | fish") && contains(few, "person | D B O | have | diabetes") &&
         contains(few, "person | D S O | need | insulin") && contains(few, "student | D S O | pass | exam") && contains(few, "cow | D S O | eat | grass") &&
         contains(few, "lake | D O CO J | be in | Finland*") && contains(few, "town | D S P MV J D | be built by | monk"), str(few));
-  let all = try read_lines(g, "Cats eat fish. No cats eat grass. Every dog eats meat. All cows eat grass. Marie Curie discovered radium. Dogs do not eat grass. " +
+  let all = try read_lines(reads, "Cats eat fish. No cats eat grass. Every dog eats meat. All cows eat grass. Marie Curie discovered radium. Dogs do not eat grass. " +
                               "Dogs do not eat food that is spoiled. Cholera is caused by bacteria.");
   check("reader: what it says of all is not, and a denial is of what it denies", contains(all, "cat | S O | eat | fish") && contains(all, "cat | S O | not eat | grass") &&
         contains(all, "dog | S O | eat | meat") && contains(all, "cow | S O | eat | grass") && contains(all, "Marie Curie* | S O | discover | radium") &&
         contains(all, "dog | S I O | not eat | grass") && contains(all, "dog | S I O D | not eat | food") && contains(all, "cholera | S P MV J | be caused by | bacterium"), str(all));
-  let in_doubt = try read_lines(g, "31 states had rates between 20% and 24%, and four states had rates at or above 25%.");
+  let in_doubt = try read_lines(reads, "31 states had rates between 20% and 24%, and four states had rates at or above 25%.");
   check("reader: where readings differ, what all of them say is of some", contains(in_doubt, "state | D S O | have | rate") &&
         !contains(in_doubt, "state | S O | have | rate"), str(in_doubt));
   let o = Options.standard();
-  let told = try read_text(g, "Some cats eat fish. Cats do not eat fish. Dogs eat meat. Dogs do not eat meat that is spoiled. Dogs eat grass. Dogs do not eat grass. " +
+  let told = try read_text(reads, "Some cats eat fish. Cats do not eat fish. Dogs eat meat. Dogs do not eat meat that is spoiled. Dogs eat grass. Dogs do not eat grass. " +
                               "The sample was 25 degrees. The sample was 30 degrees. Not all mammals are pets. Poodles are pets. Pets are mammals.", o);
   let against = findings_in(told, 20);
   check("findings: what some do or is not done to some opposes nothing", contains_text(against, "contradiction\tdog eat grass\t") &&
@@ -644,94 +668,77 @@ def check_some(g: Grammared) -> Result<Unit, String> with actor_io, approx_route
   check("links: what is said of some is tagged so, in the sphere of what is done", len(by_some) > 0 &&
         !any(by_some, fn(e: String) => !told.kinds[ran.wordings[e].rel].of_few() && !told.kinds[ran.wordings[e].rel].to_few()) &&
         grade(Meaning, "d " + Kind("S O", "eat").doing().words) > 0, str(by_some));
-  clear(Meaning);
+  emptied();
   return Ok();
 }
 
 // What a list shares is said of each of it, and a pronoun is read as the one name it can stand for.
-def check_lists_and_pronouns(g: Grammared) -> Result<Unit, String> with actor_io, approx_route {
-  let did = try read_lines(g, "The kidneys filter blood, remove waste and control pressure.");
+def check_lists_and_pronouns(reads: LinkReader) -> Result<Unit, String> with actor_io, approx_route {
+  let did = try read_lines(reads, "The kidneys filter blood, remove waste and control pressure.");
   check("reader: each of a list of verbs has the subject and its own object", contains(did, "kidney | D S O | filter | blood") &&
         contains(did, "kidney | D S O | remove | waste") && contains(did, "kidney | D S O | control | pressure") && len(did) == 3, str(did));
-  let forms = try read_lines(g, "Glass is made by melting sand and adding soda. The tower was built by the Romans and destroyed in 1204.");
+  let forms = try read_lines(reads, "Glass is made by melting sand and adding soda. The tower was built by the Romans and destroyed in 1204.");
   check("reader: -ing forms and participles joined by and each have what they have of their own", contains(forms, "glass | S P MV M O | be made by melt | sand") &&
         contains(forms, "glass | S P MV M O | be made by add | soda") && contains(forms, "tower | D S P MV J | be built by | Romans*") &&
         contains(forms, "tower | D S P MV J | be destroyed in | 1204") && len(forms) == 4, str(forms));
-  let before = try read_lines(g, "Aspirin is a drug. It relieves pain. Copper and zinc are metals. They conduct heat. Some birds eat fish. They live in Iceland.");
+  let before = try read_lines(reads, "Aspirin is a drug. It relieves pain. Copper and zinc are metals. They conduct heat. Some birds eat fish. They live in Iceland.");
   check("reader: a pronoun is the subject of the sentence before, each of a list, and some where that is some", contains(before, "aspirin | S O | relieve | pain") &&
         contains(before, "copper | S O | conduct | heat") && contains(before, "zinc | S O | conduct | heat") && contains(before, "bird | D S MV J | live in | Iceland*"), str(before));
-  let whose = try read_lines(g, "Parents love their children. France is a country. Its capital is Paris.");
+  let whose = try read_lines(reads, "Parents love their children. France is a country. Its capital is Paris.");
   check("reader: whose, by who does what the verb says", contains(whose, "child | YS | 's | parent") && contains(whose, "capital | YS | 's | France*"), str(whose));
-  let sorts = try read_lines(g, "Anna met Peter in Rome. He sold the house. John Smith met Peter Brown. She sold the ring.");
+  let sorts = try read_lines(reads, "Anna met Peter in Rome. He sold the house. John Smith met Peter Brown. She sold the ring.");
   check("reader: he is a man, and she is neither of two", contains(sorts, "Peter* | S O | sell | house") && len(sorts) == 4, str(sorts));
-  let none = try read_lines(g, "The Romans built a wall. The Saxons destroyed it. Aspirin is a drug. It is raining in Paris.\n\nIt relieves pain.");
+  let none = try read_lines(reads, "The Romans built a wall. The Saxons destroyed it. Aspirin is a drug. It is raining in Paris.\n\nIt relieves pain.");
   check("reader: a pronoun of nothing, of what does not fit and of another paragraph is none", none == ["Romans* | S O | build | wall", "aspirin | S O | be | drug"], str(none));
   return Ok();
 }
 
 // Which word a phrase belongs to, where the dictionary lets it hang from the verb and from the noun before it.
-def check_phrases(g: Grammared) -> Result<Unit, String> {
-  let cake = try read_lines(g, "The boy ate the cake with a fork. The girl ate the cake with cherries.");
+def check_phrases(reads: LinkReader) -> Result<Unit, String> {
+  let cake = try read_lines(reads, "The boy ate the cake with a fork. The girl ate the cake with cherries.");
   check("reader: with a tool is of the doing, food with food of the food", contains(cake, "boy | D S MV J | eat with | fork") &&
         contains(cake, "cake | M J | with | cherry") && len(cake) == 4, str(cake));
-  let lists = try read_lines(g, "The chef cut the bread with a sharp knife and a saw. She ate bread and cheese with butter.");
+  let lists = try read_lines(reads, "The chef cut the bread with a sharp knife and a saw. She ate bread and cheese with butter.");
   check("reader: a phrase of a list, and one that holds a list", contains(lists, "chef | D S MV J | cut with | sharp knife") &&
         contains(lists, "chef | D S MV J | cut with | saw") && contains(lists, "bread | M J | with | butter") &&
         contains(lists, "cheese | M J | with | butter") && !any(lists, fn(l: String) => contains_text(l, "eat with")) && len(lists) == 7, str(lists));
-  let listed = try read_lines(g, "The team developed a vaccine against malaria. The king added the province to the empire. The law caused a reaction to taxes.");
+  let listed = try read_lines(reads, "The team developed a vaccine against malaria. The king added the province to the empire. The law caused a reaction to taxes.");
   check("reader: the noun or the verb that takes the preposition, and a noun made of such a verb", contains(listed, "vaccine | M J | against | malaria") &&
         contains(listed, "king | D S MV J | add to | empire") && contains(listed, "reaction | M J | to | tax") && len(listed) == 6, str(listed));
-  let when = try read_lines(g, "Germany invaded Poland in 1939. The army attacked the town at night. The writer finished the book in this way.");
+  let when = try read_lines(reads, "Germany invaded Poland in 1939. The army attacked the town at night. The writer finished the book in this way.");
   check("reader: a time says when it is done, and a way how", contains(when, "Germany* | S MV J | invade in | 1939") &&
         contains(when, "army | D S MV J | attack at | night") && !any(when, fn(l: String) => contains_text(l, "| M ")), str(when));
-  let is = try read_lines(g, "Paris is the capital of France.");
+  let is = try read_lines(reads, "Paris is the capital of France.");
   check("reader: what a thing is said to be keeps its phrase, as the thing does", contains(is, "capital | M J | of | France*") &&
         contains(is, "Paris* | S O M J | be capital of | France*"), str(is));
-  let open = try read_lines(g, "The nurse found a bottle in the hospital.");
+  let open = try read_lines(reads, "The nurse found a bottle in the hospital.");
   check("reader: where nothing tells, both say it", contains(open, "bottle | M J | in | hospital") && contains(open, "nurse | D S MV J | find in | hospital"), str(open));
-  let none = Grammared(g.links, Phrasing(Phrases([], [], [], [], [], [], [], []), Sayings([], [], map(), "")));
-  check("reader: without definitions of phrases, both", len(try read_lines(none, "The boy ate the cake with a fork.")) == 3, "");
   return Ok();
 }
 
-// What is no grammar file of this release is refused, each with what is wrong with it.
-def check_grammar_file(file: Bytes, words: Bytes) -> Result<Unit, String> with io {
-  let says = fn(data: Bytes) -> String => match (grammar_of(data)) { Ok(_) => "read", Err(e) => e, };
-  var old = file;
-  old[4] = u8(2);
-  check("grammar file: one of a release before 9.0.0 is refused", contains_text(says(old), "format 2") && contains_text(says(old), "releases before 9.0.0"), says(old));
-  old[4] = u8(200);
-  check("grammar file: one of a later format is refused", contains_text(says(old), "format 200") && !contains_text(says(old), "before 9.0.0"), says(old));
-  check("grammar file: any other file is refused", contains_text(says([80, 75, 3, 4, 0, 0]), "not a grammar file") && contains_text(says([]), "not a grammar file"), "");
-  check("grammar file: one cut short is refused", contains_text(says(slice(file, 0, 37)), "inside a length") &&
-        contains_text(says(slice(file, 0, 20)), "before its parts") &&
-        contains_text(says(slice(file, 0, len(file) - 1)), "inside a part"), says(slice(file, 0, len(file) - 1)));
-  check("grammar file: one that goes on is refused", contains_text(says(concat(file, [0])), "goes on"), says(concat(file, [0])));
-  var short = file;
-  short[37] = u8(int(short[37]) ^ 1);
-  check("grammar file: a part of another length than it says is refused", says(short) != "read", says(short));
-  check("grammar file: it names its words by their SHA-256", (try words_named(file)) == sha256(words), hex(try words_named(file)));
-
-  // ---- the words file
-  let told = fn(data: Bytes) -> String => match (vocabulary_of(data)) { Ok(_) => "read", Err(e) => e, };
-  check("words file: read", told(words) == "read", told(words));
-  check("words file: a grammar is none", contains_text(told(file), "not a words file"), told(file));
-  check("words file: one that goes on is refused", contains_text(told(concat(words, [0])), "goes on"), told(concat(words, [0])));
-  var later = words;
-  later[4] = u8(9);
-  check("words file: one of a later format is refused", contains_text(told(later), "format 9"), told(later));
-  // the words of the language are in the words file alone: neither the grammar nor the engine's tables hold a stem's forms
-  let g = try grammar_of(file);
-  let stems = (try vocabulary_of(words)).stems;
+// The language is two parts of the space, loaded as they are: what is no part, or not the other's, is refused, with what is wrong.
+def check_language(l: Language) -> Result<Unit, String> with actor_io {
+  check("language: the space holds the grammar and the words", knows(GRAMMAR) && knows(WORDS), "");
+  check("language: the words name the grammar whose patterns they fill", is_ok(goes_with(l.grammar)) && grammar_of_words() == hex(sha256(l.grammar)), grammar_of_words());
+  check("language: words made for another grammar are refused", contains_text(str(goes_with(l.words)), "not the grammar's"), str(goes_with(l.words)));
+  check("language: a file cut short or changed is refused", is_err(know_alone(slice(l.words, 0, len(l.words) - 1))) &&
+        is_err(know_alone(concat(l.words, [0]))) && is_err(know_alone([])) && is_err(know_alone(bytes("a list of words"))), "");
+  check("language: it carries WordNet's license", contains_text(notice(), "WordNet"), notice());
+  // a stem is the store's: the grammar names none, and a word it names itself is told apart from one
   for w in ["poodle", "Mary", "photosynthesis"] {
-    check("words file: \"" + w + "\" is a word there and not in the grammar", contains_text(shown(stems), w) && !contains_text(shown(g.links), w), "");
+    check("language: \"" + w + "\" is a stem of the words, and no word of the grammar", grade(fixed Meaning, "s:" + w) > 0 && grade(fixed Meaning, "w:" + w) == 0, "");
   }
+  check("language: a list is found by its name, a word by the lists it is in, and a rule by what it rules", contains(members("modal"), "must") &&
+        contains(lists_of("must"), "modal") && the("be") == "be" && ending("doing-ending") == "ing" && len(pairs()) > 0 &&
+        contains(lists_with("-er"), "suffix-doer"), str(lists_of("must")));
+  emptied();
+  check("language: it stays when a program's names go", knows(GRAMMAR) && knows(WORDS) && only_language(), str(size(Meaning)));
   return Ok();
 }
 
-// Bytes as text to look for a word in: what is no letter as a space.
-def shown(data: Bytes) -> String {
-  return text(collect(data, fn(b: U8) => match ((b >= 65 && b <= 90) || (b >= 97 && b <= 122)) { true => b, false => u8(32), }));
+// A file loaded where a part is: the space as it was, when it is refused.
+def know_alone(file: Bytes) -> Result<Int, String> with actor_io {
+  return load(Meaning, file);
 }
 
 // What a word is a form of, and how a stem is written, asked of the words the grammar goes with; of a word they do not have, the rules'.
@@ -778,6 +785,8 @@ def check_find(voices: Program) -> Result<Unit, String> with actor_io, approx_ro
   check("find: a stretch of years", contains_text(century, "Marie Curie be born in 1867-11-07") && !contains_text(century, "Newton"), century);
   let year = try kinds.answer(compile_program(kinds), Saying("?", "?", "1642", 20));
   check("find: one year", contains_text(year, "Isaac Newton be born in 1642") && !contains_text(year, "Curie"), year);
+  let years = try kinds.answer(compile_program(kinds), Entry("1867"));
+  check("index: a year gives its dates", starts_with(years, "1867-11-07\n  is         a date of the texts\n  kept in    the store\n") && contains_text(years, "Marie Curie -[be born in]-> 1867-11-07"), years);
   let large = try kinds.answer(compile_program(kinds), Saying("?", "has population", "2500000..3000000", 20));
   check("find: a stretch of figures", contains_text(large, "Rome have population 2800000") && !contains_text(large, "Paris"), large);
   // figures and dates by size along their arcs, any two of them apart
@@ -855,7 +864,7 @@ def check_doings() -> Result<Unit, String> with actor_io, approx_route {
   check("links: an edge goes from who does it, whichever way the text says it",
         edge_said(ran, voices, Gate(voices.find("infection")[0], kind_of(voices, "S P MV J", "be caused by"), Ent(voices.find("bacteria")[0]), false, false)) ==
         [bacteria, by_a, infection], "");
-  clear(Meaning);
+  emptied();
   try check_find(voices);
   check("impact: what a thing does something to, said either way", contains_text(struck, "1\thorse\thorse be killed by earthquake\n") &&
         contains_text(struck, "1\ttown\tearthquake destroy town\n") && !contains_text(struck, "May"), struck);
@@ -889,15 +898,15 @@ def as_one(p: Program, full: List<Full>) -> Program {
 }
 
 // Where a source is cut into sections, and that nothing is lost by it.
-def check_cuts(g: Grammared, long_text: String, o: Options) -> Result<Unit, String> with io {
+def check_cuts(reads: LinkReader, long_text: String, o: Options) -> Result<Unit, String> with io {
   check("sections: a program holds as many facts as the space holds whole", o.section == WHOLE && WHOLE == 524288, str(o.section));
   var cut = o;
   cut.section = 300;
   // a text longer than two sections is cut between two of its sentences
-  let whole = try read_text(g, long_text, o);
+  let whole = try read_text(reads, long_text, o);
   var p = Program.empty();
   var full: List<Full> = [];
-  let src = try read_pieces(inout p, inout full, g, bytes(long_text), 5000, cut);
+  let src = try read_pieces(inout p, inout full, reads, bytes(long_text), 5000, cut);
   let sizes = collect(full, fn(f: Full) => f.program.held());
   check("sections: a long text is cut once it says twice as many facts as a section holds", len(full) > 5 &&
         all(sizes, fn(n: Int) => n >= 600 && n < 610) && all(full, fn(f: Full) => f.open), str(sizes));
@@ -911,10 +920,10 @@ def check_cuts(g: Grammared, long_text: String, o: Options) -> Result<Unit, Stri
   uncut.section = SECTION;
   var one = Program.empty();
   var none: List<Full> = [];
-  let same = try read_pieces(inout one, inout none, g, some, 1 << 30, uncut);
+  let same = try read_pieces(inout one, inout none, reads, some, 1 << 30, uncut);
   var q = Program.empty();
   var parts: List<Full> = [];
-  let again = try read_pieces(inout q, inout parts, g, some, 1000, rows);
+  let again = try read_pieces(inout q, inout parts, reads, some, 1000, rows);
   let starts = one.starts[0];
   check("sections: texts are cut where one starts, once they say as many facts as a section holds", len(none) == 0 && len(parts) > 3 &&
         all(parts, fn(f: Full) => f.program.held() >= 300 && f.program.held() < 320 &&
@@ -926,17 +935,17 @@ def check_cuts(g: Grammared, long_text: String, o: Options) -> Result<Unit, Stri
   alone.max_segment = 2000;
   var r = Program.empty();
   var others: List<Full> = [];
-  let third = try read_pieces(inout r, inout others, g, some, 1 << 30, alone);
+  let third = try read_pieces(inout r, inout others, reads, some, 1 << 30, alone);
   check("sections: where they are cut does not depend on how parts are read together", len(others) == len(parts) &&
         all(range(0, len(parts)), fn(i: Int) => placed_lines(others[i].program) == placed_lines(parts[i].program)), str(len(others)));
   return Ok();
 }
 
 // Sources put into a branch as the executable does it (feeding.conforma): the line it wrote.
-def put_into(s: Store, g: Grammared, paths: List<String>, o: Options) -> Result<String, String> with io, actor_io {
+def put_into(s: Store, reads: LinkReader, paths: List<String>, o: Options) -> Result<String, String> with io, actor_io {
   let last = try await Keeper("main") ? Open(s);
   let _ = await Keeper("main") ? Start(o);
-  let _ = await Reader("main") ? Take(g);
+  try await Reader("main") ? Load();
   for path in paths {
     let _ = try read_path(path, o);
   }
@@ -954,14 +963,14 @@ def scattered(count: Int) -> String {
 }
 
 // A text cut in two or more is still one text: what it says in one part and in another gives what follows from both.
-def check_long(g: Grammared, o: Options) -> Result<Unit, String> with io, actor_io, approx_route {
+def check_long(reads: LinkReader, o: Options) -> Result<Unit, String> with io, actor_io, approx_route {
   let dir = "engine_test_long";
   try make_dir(dir);
   try write_file(dir + "/text", bytes(scattered(200)));
-  let first = try put_into(Store(dir, "whole", []), g, [dir + "/text"], o);
+  let first = try put_into(Store(dir, "whole", []), reads, [dir + "/text"], o);
   var cut = o;
   cut.section = 20;
-  let second = try put_into(Store(dir, "parts", []), g, [dir + "/text"], cut);
+  let second = try put_into(Store(dir, "parts", []), reads, [dir + "/text"], cut);
   let w = (try load_file(dir + "/whole.meaning")).program;
   let f = try files_at(dir + "/parts.meaning");
   let one = try f.program(2);
@@ -982,7 +991,7 @@ def check_long(g: Grammared, o: Options) -> Result<Unit, String> with io, actor_
 }
 
 // A branch in more than INDEXED sections against the same sources in one file: what it holds, what it answers, and what can go wrong.
-def check_sections(g: Grammared, o: Options) -> Result<Unit, String> with io, actor_io, approx_route {
+def check_sections(reads: LinkReader, o: Options) -> Result<Unit, String> with io, actor_io, approx_route {
   let dir = "engine_test_sections";
   try make_dir(dir);
   try write_file(dir + "/towns", bytes(towns(400)));
@@ -992,11 +1001,11 @@ def check_sections(g: Grammared, o: Options) -> Result<Unit, String> with io, ac
   var rows = o;
   rows.rows = true;
   let whole = Store(dir, "whole", []);
-  let first = try put_into(whole, g, paths, rows);
+  let first = try put_into(whole, reads, paths, rows);
   var cut = rows;
   cut.section = 60;
   let parts = Store(dir, "parts", []);
-  let second = try put_into(parts, g, paths, cut);
+  let second = try put_into(parts, reads, paths, cut);
   let w = (try load_file(whole.path())).program;
   let f = try files_at(parts.path());
   let own = try load_file(parts.path());
@@ -1057,19 +1066,19 @@ def check_sections(g: Grammared, o: Options) -> Result<Unit, String> with io, ac
   check("sections: like answers from the facts of all files", contains_text(alike, "kind7 (kind)\n") && contains_text(alike, "   both: "), alike);
   check("sections: like of a name no file holds is an error", is_err(f.answer(Like("Atlantis", 5))), "");
   let held = try await Held("main") ? Answer(parts.path(), About("mammal", 50));
-  check("sections: a branch of them is held for questions", held == try w.answer(compiled, About("mammal", 50)) && size(Meaning) == 0, held);
+  check("sections: a branch of them is held for questions", held == try w.answer(compiled, About("mammal", 50)) && only_language(), held);
   forget_held();
   // (a fact is counted in each section that says it)
   check("sections: names are counted in all files", contains_text(counts_text(w.most_named(1)), "\ttown\tkind\n") &&
         contains_text(try f.entities(3), "\ttown\tkind\n"), try f.entities(3));
-  check("sections: the grammar of the last source is found where it is", try last_grammar(dir, [], own.sections) == try last_grammar(dir, w.sources, []), "");
+  check("sections: the words of the last source are found where it is", try last_words(dir, [], own.sections) == try last_words(dir, w.sources, []), "");
   // the same sources read again, and into a branch that holds one of them
-  let third = try put_into(parts, g, paths, cut);
+  let third = try put_into(parts, reads, paths, cut);
   let after = try load_file(parts.path());
   check("sections: a source read again adds nothing", after.sections == own.sections && placed_lines(after.program) == placed_lines(own.program) &&
         after.program.sources == own.program.sources && after.program.text_bytes == own.program.text_bytes, third);
   let other = Store(dir, "other", []);
-  let fourth = try put_into(other, g, [paths[2]], cut);
+  let fourth = try put_into(other, reads, [paths[2]], cut);
   let joined_with = try merged_into(other, after);
   let o2 = try files_at(other.path());
   let o3 = try load_file(other.path());
@@ -1133,13 +1142,15 @@ def clear_dir(dir: String) -> Result<Unit, String> with io {
 
 def main() -> Result<Unit, String> with io, actor_io, approx_route {
   let o = Options.standard();
-  let english = try grammar_at(grammar_path());
-  let g = try load_grammar(english.data, english.words);
-  try check_grammar_file(english.data, english.words);
+  let english = try language_at(grammar_path(), "", None);
+  try know(english.grammar, english.words);
+  Alone("main") ! Count();
+  let reads = try links_reader();
+  try check_language(english);
   check_forms();
 
   // ---- the reader: what the links of a sentence join
-  let rl = try read_lines(g, WORLD);
+  let rl = try read_lines(reads, WORLD);
   for line in rl {
     print("read " + line);
   }
@@ -1151,225 +1162,225 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
         str(rl));
   check("reader: a verb and its object", contains(rl, "Thomas Edison* | S O | invent | phonograph"), str(rl));
   check("reader: an apposition names one thing twice", contains(rl, "Einstein* | MX | be | physicist"), str(rl));
-  check("reader: a sentence without two names gives nothing", len(try read_facts(g, "Remarkably, the weather held.")) == 0,
-        str(try read_lines(g, "Remarkably, the weather held.")));
-  let once = try read_lines(g, "Marie Curie was born in Warsaw in 1867.");
+  check("reader: a sentence without two names gives nothing", len(read_facts(reads, "Remarkably, the weather held.")) == 0,
+        str(try read_lines(reads, "Remarkably, the weather held.")));
+  let once = try read_lines(reads, "Marie Curie was born in Warsaw in 1867.");
   check("reader: a year is the verb's, not the name's before it", contains(once, "Marie Curie* | S P MV J | be born in | 1867") &&
         contains(once, "Marie Curie* | S P MV J | be born in | Warsaw*") && len(once) == 2, str(once));
-  let clause = try read_lines(g, "The virus that causes the disease was found in Africa.");
+  let clause = try read_lines(reads, "The virus that causes the disease was found in Africa.");
   check("reader: \"that\" stands for the noun before it", contains(clause, "virus | D B O | cause | disease"), str(clause));
-  let several = try read_lines(g, "The program was created by them and the teachers.");
+  let several = try read_lines(reads, "The program was created by them and the teachers.");
   check("reader: a pronoun names nothing", several == ["program | D S P MV J D | be created by | teacher"], str(several));
-  let short = try read_lines(g, "Whales aren't fish. Cats don’t eat grass. Tom’s a doctor.");
+  let short = try read_lines(reads, "Whales aren't fish. Cats don’t eat grass. Tom’s a doctor.");
   check("reader: a verb with \"not\" written into it, or cut short, by either apostrophe",
         short == ["whale | S O | not be | fish", "cat | S I O | not eat | grass", "Tom* | S O | be | doctor"], str(short));
-  let old = try read_lines(g, "In 37 B.C., Antony returned to Rome. Aristotle (384-322 BC) was a philosopher.");
+  let old = try read_lines(reads, "In 37 B.C., Antony returned to Rome. Aristotle (384-322 BC) was a philosopher.");
   check("reader: a year before Christ, and a life before Christ", contains(old, "Antony* | S CO J | return in | -37-0-0") &&
         contains(old, "Aristotle* | MX | be born | -384-0-0") && contains(old, "Aristotle* | MX | die | -322-0-0"), str(old));
-  let fund = try read_lines(g, "The Climate Action Fund (CAF) supports farmers.");
+  let fund = try read_lines(reads, "The Climate Action Fund (CAF) supports farmers.");
   check("reader: a short name in brackets names the same thing", contains(fund, "Climate Action Fund* | MX | be | CAF*") &&
         contains(fund, "Climate Action Fund* | S O | support | farmer") && len(fund) == 2, str(fund));
-  let grown = try read_lines(g, "Farmers grow the wheat and the grapes of the valley. The museum shows the type and quantity of grain.");
+  let grown = try read_lines(reads, "Farmers grow the wheat and the grapes of the valley. The museum shows the type and quantity of grain.");
   check("reader: what follows a list is said of the last item alone where that has a determiner, else of each",
         contains(grown, "grape | M J | of | valley") && lacks(grown, "wheat | M J | of | valley") &&
         contains(grown, "type | M J | of | grain") && contains(grown, "quantity | M J | of | grain"), str(grown));
-  let sorts = try read_lines(g, "The country has roads, and features such as hills and lakes.");
+  let sorts = try read_lines(reads, "The country has roads, and features such as hills and lakes.");
   check("reader: \"such as\" says the sorts of the noun before it alone", contains(sorts, "feature | M J | such as | hill") &&
         contains(sorts, "feature | M J | such as | lake") && lacks(sorts, "road | M J | such as | hill"), str(sorts));
-  let shown = try read_lines(g, "Farmers need foods (e.g., bread and cheese). The law helps farmers, especially women. Shops sell tools, " +
+  let shown = try read_lines(reads, "Farmers need foods (e.g., bread and cheese). The law helps farmers, especially women. Shops sell tools, " +
                                 "for example hammers and saws. Doctors use drugs (for example, aspirin and insulin).");
   check("reader: \"for example\" and \"e.g.\" say the sorts as \"such as\" does, \"especially\" some of them",
         contains(shown, "food | M J | such as | bread") && contains(shown, "food | M J | such as | cheese") &&
         contains(shown, "farmer | D MX J | such as | woman") && contains(shown, "tool | MX J | such as | hammer") &&
         contains(shown, "tool | MX J | such as | saw") && contains(shown, "drug | MX J | such as | aspirin") &&
         contains(shown, "drug | MX J | such as | insulin"), str(shown));
-  check("reader: brackets that open a text with \"for example\"", len(try read_lines(g, "(For example, bread and cheese).")) == 0,
-        str(try read_lines(g, "(For example, bread and cheese).")));
-  let own = try read_lines(g, "Shops sell bread, tiles made in Rome, and milk. Foods like bread, cheese, and milk are cheap.");
+  check("reader: brackets that open a text with \"for example\"", len(try read_lines(reads, "(For example, bread and cheese).")) == 0,
+        str(try read_lines(reads, "(For example, bread and cheese).")));
+  let own = try read_lines(reads, "Shops sell bread, tiles made in Rome, and milk. Foods like bread, cheese, and milk are cheap.");
   check("reader: an item of a list may have something of its own, and a phrase before a list takes all of it",
         contains(own, "shop | S O | sell | bread") && contains(own, "shop | S O | sell | tile") &&
         contains(own, "shop | S O | sell | milk") && contains(own, "food | M J | like | bread") &&
         contains(own, "food | M J | like | cheese") && contains(own, "food | M J | like | milk"), str(own));
-  let arab = try read_lines(g, "In the north, Arab culture dominates. The shops sell French wine. The English units are old.");
+  let arab = try read_lines(reads, "In the north, Arab culture dominates. The shops sell French wine. The English units are old.");
   check("reader: what is always written with a capital keeps it in a name", contains(arab, "Arab culture | S CO J | dominate in | north") &&
         contains(arab, "shop | D S O | sell | French wine"), str(arab));
-  let crops = try read_lines(g, "Farmers feared the storms, floods and drought, a danger to crops. Mercury, not the Moon, is a planet.");
+  let crops = try read_lines(reads, "Farmers feared the storms, floods and drought, a danger to crops. Mercury, not the Moon, is a planet.");
   check("reader: one thing after a list is the last item's other name, and after \"not\" it is none",
         contains(crops, "drought | D MX | be | danger") && lacks(crops, "storm | MX | be | danger") &&
         lacks(crops, "Moon* | MX | be | mercury"), str(crops));
-  let north = try read_lines(g, "In the north, Arab culture dominates. Paul bought the house Anna owned.");
+  let north = try read_lines(reads, "In the north, Arab culture dominates. Paul bought the house Anna owned.");
   check("reader: a clause takes a name out of it only where it follows a common noun", contains(north, "Anna* | S B | own | house") &&
         lacks(north, "culture | S B | dominate | Arab*"), str(north));
-  let lived = try read_lines(g, "The house that Jack lived in was old. The drugs, which doctors had prescribed, cause pain.");
+  let lived = try read_lines(reads, "The house that Jack lived in was old. The drugs, which doctors had prescribed, cause pain.");
   check("reader: what a clause after \"that\" or \"which\" takes from it is the noun before",
         contains(lived, "Jack* | S B | live in | house") && contains(lived, "doctor | S PP B | prescribe | drug") &&
         contains(lived, "drug | D S O | cause | pain"), str(lived));
-  let died = try read_lines(g, "Rome, where Caesar died, is old. The rate at which the system grows is high.");
+  let died = try read_lines(reads, "Rome, where Caesar died, is old. The rate at which the system grows is high.");
   check("reader: where and in which something happens", contains(died, "Caesar* | S CV | die where | Rome*") &&
         contains(died, "system | D S CV | grow at | rate"), str(died));
-  let eating = try read_lines(g, "Eating fruit reduces the risk of cancer.");
+  let eating = try read_lines(reads, "Eating fruit reduces the risk of cancer.");
   check("reader: an activity that is the subject is named with what it is done to",
         contains(eating, "eating fruit | S O | reduce | risk"), str(eating));
-  let three = try read_lines(g, "The recipe needs three things: flour, sugar and butter. Quincy likes whales: two new teachers.");
+  let three = try read_lines(reads, "The recipe needs three things: flour, sugar and butter. Quincy likes whales: two new teachers.");
   check("reader: a list after a colon says the sorts of the noun before it, one noun does not",
         contains(three, "thing | M J | include | flour") && contains(three, "thing | M J | include | butter") &&
         lacks(three, "whale | M J | include | new teacher"), str(three));
-  let law = try read_lines(g, "The law requires companies to publish reports. The report calls on governments to introduce a tax.");
+  let law = try read_lines(reads, "The law requires companies to publish reports. The report calls on governments to introduce a tax.");
   check("reader: what someone is bidden to do is said of them", contains(law, "company | O TO O | be required to publish | report") &&
         contains(law, "government | O TO O | be called on to introduce | tax") &&
         lacks(law, "law | S TO O | require to publish | report"), str(law));
-  let juba = try read_lines(g, "The accumulation of plaques in the brains of patients is slow. The parts include Judea (Israel).");
+  let juba = try read_lines(reads, "The accumulation of plaques in the brains of patients is slow. The parts include Judea (Israel).");
   check("reader: what may hang from several nouns hangs from the nearest, and a bracket from the noun before it",
         contains(juba, "plaque | M J | in | brain") && lacks(juba, "accumulation | M J | in | brain") &&
         contains(juba, "Judea* | MX | be | Israel*"), str(juba));
-  let ash = try read_lines(g, "Doctors found a layer of ash in Mongolia. The guide describes a week of exercise that causes rapid breathing.");
+  let ash = try read_lines(reads, "Doctors found a layer of ash in Mongolia. The guide describes a week of exercise that causes rapid breathing.");
   check("reader: a preposition right after a noun is the noun's, and a clause after \"that\" is of the nearest noun",
         contains(ash, "ash | M J | in | Mongolia*") && lacks(ash, "layer | M J | in | Mongolia*") &&
         contains(ash, "exercise | D B O | cause | rapid breathing") && lacks(ash, "week | B O | cause | rapid breathing"), str(ash));
-  let visits = try read_lines(g, "The nurse keeps a record of visits after lunch. The company moved the head of the office to Berlin. The museum shows a set of drawings in this way.");
+  let visits = try read_lines(reads, "The nurse keeps a record of visits after lunch. The company moved the head of the office to Berlin. The museum shows a set of drawings in this way.");
   check("reader: a preposition that one linkage joins to the verb and to the noun before it is said of the one that takes it",
         contains(visits, "nurse | D S MV J | keep after | lunch") && lacks(visits, "visit | M J | after | lunch") &&
         contains(visits, "company | D S MV J | move to | Berlin*") && lacks(visits, "office | M J | to | Berlin*") &&
         contains(visits, "museum | D S MV J | show in | way") && lacks(visits, "drawing | M J | in | way") &&
         contains(visits, "record | M J | of | visit") && lacks(visits, "record | M J | after | lunch"), str(visits));
-  let homes = try read_lines(g, "California was constructing only about 100,000 new homes per year.");
+  let homes = try read_lines(reads, "California was constructing only about 100,000 new homes per year.");
   check("reader: \"was\" before an \"-ing\" is its verb's", contains(homes, "California* | S P O | construct | new home"), str(homes));
-  let job = try read_lines(g, "A clear job analysis is important for the company. The wolf (Canis lupus) lives in packs.");
+  let job = try read_lines(reads, "A clear job analysis is important for the company. The wolf (Canis lupus) lives in packs.");
   check("reader: a noun before a noun is no clause without \"that\"; a species' name",
         contains(job, "clear job analysis | S P MV J | be important for | company") &&
         contains(job, "wolf | D MX | be | Canis lupus"), str(job));
-  let unlisted = try read_lines(g, "The dog has lupus. They study the major religions of the world, including Islam and Buddhism.");
+  let unlisted = try read_lines(reads, "The dog has lupus. They study the major religions of the world, including Islam and Buddhism.");
   check("reader: a word the dictionary does not list is a noun where it is linked as one; a list of sorts is of the many, not of the one",
         contains(unlisted, "dog | D S O | have | lupus") && contains(unlisted, "major religion | MX J | include | Islam*") &&
         contains(unlisted, "major religion | MX J | include | Buddhism*") && lacks(unlisted, "world | MX J | include | Islam*"),
         str(unlisted));
-  let near = try read_lines(g, "The dog chased a cat in the park on a hill. The house is near the bridge over the river of the town.");
+  let near = try read_lines(reads, "The dog chased a cat in the park on a hill. The house is near the bridge over the river of the town.");
   check("reader: of readings that cost the same the one whose links are the shortest: each preposition with the nearest word",
         contains(near, "park | M J | on | hill") && lacks(near, "cat | M J | on | hill") &&
         contains(near, "bridge | M J | over | river") && contains(near, "river | M J | of | town") &&
         lacks(near, "bridge | M J | of | town"), str(near));
-  let quoted = try read_lines(g, "The “Treaty of Paris” ended the war. He visited the \"old town\" of Lagos. The dog's owner likes the dogs' food.");
+  let quoted = try read_lines(reads, "The “Treaty of Paris” ended the war. He visited the \"old town\" of Lagos. The dog's owner likes the dogs' food.");
   check("reader: quotation marks join nothing and an apostrophe stays", contains(quoted, "Treaty of Paris* | S O | end | war") &&
         contains(quoted, "old town | M J | of | Lagos*") && contains(quoted, "owner | YS | 's | dog") && contains(quoted, "owner | D S O | like | food"),
         str(quoted));
-  let bracket = try read_lines(g, "Iodine prevents goitre (thyroid enlargement). The museum (the building was once a bank) displays coins. Homer (Odyssey 9.1) praised wine.");
+  let bracket = try read_lines(reads, "Iodine prevents goitre (thyroid enlargement). The museum (the building was once a bank) displays coins. Homer (Odyssey 9.1) praised wine.");
   check("reader: what brackets hold is read by itself, a name in them is what the name before it is, and a place to look up none",
         contains(bracket, "goitre | D MX | be | thyroid enlargement") && contains(bracket, "iodine | S O | prevent | goitre") &&
         contains(bracket, "building | D S O | be | bank") && contains(bracket, "museum | D S O | display | coin") &&
         contains(bracket, "Homer* | S O | praise | wine") && len(bracket) == 5, str(bracket));
-  let placed = try read_facts(g, "Iodine helps. The museum (the building was once a bank) displays coins.");
+  let placed = read_facts(reads, "Iodine helps. The museum (the building was once a bank) displays coins.");
   var places: List<Int> = [];
   for r in placed {
     places.append(int(r.at));
   }
   sort(inout places);
   check("reader: what brackets hold is placed where it is written", places == [14, 26], str(places));
-  let plan = try read_lines(g, "The company made an effort to reform customs. Darwin published the first theory of evolution.");
+  let plan = try read_lines(reads, "The company made an effort to reform customs. Darwin published the first theory of evolution.");
   check("reader: what a noun is to do; \"first\" is a part of the name", contains(plan, "effort | D TO O | to reform | custom") &&
         contains(plan, "first theory | M J | of | evolution"), str(plan));
-  let nor = try read_lines(g, "Neither Anna nor Peter likes fish. The committee elected Anna president. Mount Everest is taller than K2.");
+  let nor = try read_lines(reads, "Neither Anna nor Peter likes fish. The committee elected Anna president. Mount Everest is taller than K2.");
   check("reader: \"nor\" denies each, what one is elected, and what is compared", contains(nor, "Anna* | S O | not like | fish") &&
         contains(nor, "Peter* | S O | not like | fish") && contains(nor, "Anna* | O O | be elected | president") &&
         contains(nor, "Mount Everest* | S P MV J | be taller than | K2*"), str(nor));
-  let cleft = try read_lines(g, "It was Fleming who discovered penicillin. What the company sells is furniture. In Finland there are many lakes.");
+  let cleft = try read_lines(reads, "It was Fleming who discovered penicillin. What the company sells is furniture. In Finland there are many lakes.");
   check("reader: \"it was\", \"what\" and \"there are\" stand for what they are said to be", contains(cleft, "Fleming* | B O | discover | penicillin") &&
         contains(cleft, "company | D S B | sell | furniture") && contains(cleft, "lake | D O CO J | be in | Finland*"), str(cleft));
-  let both = try read_lines(g, "Bees as well as butterflies pollinate flowers. Maria visited Rome and Paris.");
+  let both = try read_lines(reads, "Bees as well as butterflies pollinate flowers. Maria visited Rome and Paris.");
   check("reader: \"as well as\" and \"and\" between proper names make a list", contains(both, "bee | S O | pollinate | flower") &&
         contains(both, "butterfly | S O | pollinate | flower") && contains(both, "Maria* | S O | visit | Rome*") &&
         contains(both, "Maria* | S O | visit | Paris*"), str(both));
-  let upward = try read_lines(g, "Music can change the nature of routine tasks, facilitating new connections. Governments can influence growth through policies that help people exercise their rights, thus expanding the choices.");
+  let upward = try read_lines(reads, "Music can change the nature of routine tasks, facilitating new connections. Governments can influence growth through policies that help people exercise their rights, thus expanding the choices.");
   check("reader: what an \"-ing\" after a comma says goes back up to the clause, out of one that hangs from a noun",
         contains(upward, "music | MV O | facilitate | new connection") &&
         lacks(upward, "routine task | MX O | facilitate | new connection") &&
         contains(upward, "government | MV O | expand | choice") && lacks(upward, "person | MV O | expand | choice"), str(upward));
-  let opened = try read_lines(g, "The village fights drought by creating artificial glaciers. After forcing the army from the north, the separatists seized Timbuktu. The vaccine prevents disease without causing inflammation.");
+  let opened = try read_lines(reads, "The village fights drought by creating artificial glaciers. After forcing the army from the north, the separatists seized Timbuktu. The vaccine prevents disease without causing inflammation.");
   check("reader: a clause a preposition opens without a subject is said of who does what it hangs from, denied after \"without\"",
         contains(opened, "village | D M O | create | artificial glacier") && contains(opened, "separatist | D M O | force | army") &&
         contains(opened, "vaccine | D M O | not cause | inflammation"), str(opened));
-  let unsaid = try read_lines(g, "The wall was built by laying bricks. The law keeps people from selling fireworks. Engineers design processes for cleaning water. By mixing solvents, results can be improved.");
+  let unsaid = try read_lines(reads, "The wall was built by laying bricks. The law keeps people from selling fireworks. Engineers design processes for cleaning water. By mixing solvents, results can be improved.");
   check("reader: of nobody when the verb is said of what it is done to, or when the preposition is the verb's",
         lacks(unsaid, "wall | M O | lay | brick") && lacks(unsaid, "law | M O | sell | firework") &&
         lacks(unsaid, "person | M O | sell | firework") && lacks(unsaid, "engineer | M O | clean | water") &&
         lacks(unsaid, "result | M O | mix | solvent"), str(unsaid));
-  let none = try read_lines(g, "Dogs are no longer wolves. Cats are by no means dogs. The company in no way supports the plan. None of the farmers sell cars. No village sells cars. A longer arm has a longer reach.");
+  let none = try read_lines(reads, "Dogs are no longer wolves. Cats are by no means dogs. The company in no way supports the plan. None of the farmers sell cars. No village sells cars. A longer arm has a longer reach.");
   check("reader: \"no longer\", \"by no means\", \"in no way\", \"none of\" and \"no\" before the subject deny",
         contains(none, "dog | S O | not be | wolf") && contains(none, "cat | S O | not be | dog") &&
         contains(none, "company | D S O D | not support | plan") && contains(none, "farmer | D S O | not sell | car") &&
         contains(none, "village | S O | not sell | car") && contains(none, "longer arm | S O | have | longer reach"), str(none));
-  let ahead = try read_lines(g, "Shackleton died before reaching Rome. Anna sold the car rather than selling the house.");
+  let ahead = try read_lines(reads, "Shackleton died before reaching Rome. Anna sold the car rather than selling the house.");
   check("reader: what a clause after \"before\" or \"than\" says need not have come about", lacks(ahead, "Shackleton* | M O | reach | Rome*") &&
         contains(ahead, "Anna* | S O | sell | car") && lacks(ahead, "Anna* | M O | sell | house"), str(ahead));
-  let kinds_of_dash = try read_lines(g, "In our reign (1952 - ....) the Duke, her husband, has improved the gardens – redesigning the borders and adding a water garden.");
+  let kinds_of_dash = try read_lines(reads, "In our reign (1952 - ....) the Duke, her husband, has improved the gardens – redesigning the borders and adding a water garden.");
   check("reader: a dash closes what one of its own kind opens", contains(kinds_of_dash, "Duke* | S PP O | improve | garden") &&
         contains(kinds_of_dash, "Duke* | MX | be | husband") && !contains_text(str(kinds_of_dash), "\"1952"), str(kinds_of_dash));
-  let but = try read_lines(g, "A whale is not a fish but a mammal.");
+  let but = try read_lines(reads, "A whale is not a fish but a mammal.");
   check("reader: \"not a fish but a mammal\" denies the first alone", contains(but, "whale | S O | not be | fish") &&
         lacks(but, "whale | S O | be | fish") && contains(but, "whale | S O | be | mammal"), str(but));
-  let nobody = try read_lines(g, "It swallows other storms, adding their energy to its own. The town, built by Romans, is old.");
+  let nobody = try read_lines(reads, "It swallows other storms, adding their energy to its own. The town, built by Romans, is old.");
   check("reader: up to \"it\", which names nothing; what was done to a noun stays with it",
         lacks(nobody, "storm | MV O | add | energy") && lacks(nobody, "other storm | MV O | add | energy") &&
         contains(nobody, "town | D MX MV J | be built by | Romans*"), str(nobody));
-  let bricks = try read_lines(g, "The wall was built using bricks. The city may show the radius using cheap materials.");
+  let bricks = try read_lines(reads, "The wall was built using bricks. The city may show the radius using cheap materials.");
   check("reader: \"using\" says how something is done", contains(bricks, "wall | D S P MV J | be built using | brick") &&
         contains(bricks, "city | D S I MV J | may may show using | cheap material") &&
         lacks(bricks, "radius | M O | use | cheap material"), str(bricks));
-  let dashes = try read_lines(g, "Mayim Hayyim—living waters—is an old association. The company owes one of its successes - a tax on drinking water - to Kromko.");
+  let dashes = try read_lines(reads, "Mayim Hayyim—living waters—is an old association. The company owes one of its successes - a tax on drinking water - to Kromko.");
   check("reader: what stands between two dashes is a level of its own", contains(dashes, "Mayim Hayyim* | S O | be | old association") &&
         contains(dashes, "company | D S MV J | owe to | Kromko*") && lacks(dashes, "drinking water | M J | to | Kromko*"), str(dashes));
-  let items = try read_lines(g, "Check the blade. - The guard holds the sword. • The room has a wall.");
+  let items = try read_lines(reads, "Check the blade. - The guard holds the sword. • The room has a wall.");
   check("reader: an item of a list is a sentence of its own", contains(items, "guard | D S O | hold | sword") &&
         contains(items, "room | D S O | have | wall"), str(items));
-  let general = try read_lines(g, "A poodle is a dog. Detectors are devices. Copper, zinc and other minerals are useful. A whale isn't a fish.");
+  let general = try read_lines(reads, "A poodle is a dog. Detectors are devices. Copper, zinc and other minerals are useful. A whale isn't a fish.");
   check("reader: what is said of a kind says it of all of that kind", contains(general, "poodle | S O | be | dog") &&
         contains(general, "detector | S O | be | device") && contains(general, "zinc | SJ | be | mineral") &&
         contains(general, "whale | S O | not be | fish"), str(general));
-  let some = try read_lines(g, "The event was a success. This website is a guide. Diseases of concern are infections. Trade is a complement to aid. We remember past events, perhaps a delicious meal.");
+  let some = try read_lines(reads, "The event was a success. This website is a guide. Diseases of concern are infections. Trade is a complement to aid. We remember past events, perhaps a delicious meal.");
   check("reader: what is said of one thing or a few does not say it of their kind", contains(some, "event | D S O | be | success") &&
         contains(some, "website | D S O | be | guide") &&
         contains(some, "disease | D S O | be | infection") && !contains(some, "trade | S O | be | complement") &&
         !contains(some, "event | MX | be | delicious meal"), str(some));
-  let all_of_it = try read_lines(g, "They grow crops such as barley. They share values such as life in towns. It is a field that is a job.");
+  let all_of_it = try read_lines(reads, "They grow crops such as barley. They share values such as life in towns. It is a field that is a job.");
   check("reader: a sort is of its kind where all of it is meant", contains(all_of_it, "crop | M J | such as | barley") &&
         contains(all_of_it, "value | D M J | such as | life") && !contains(all_of_it, "field | B O | be | job"), str(all_of_it));
-  let supposed = try read_lines(g, "A visitor asked whether whales are fish. If a heron were a dog, the vet would treat the heron. The pump fails if dust blocks the valve or water reaches the motor. Boats cross the river unless ice covers the river.");
+  let supposed = try read_lines(reads, "A visitor asked whether whales are fish. If a heron were a dog, the vet would treat the heron. The pump fails if dust blocks the valve or water reaches the motor. Boats cross the river unless ice covers the river.");
   check("reader: what a sentence supposes or asks is only possible", contains(supposed, "whale | S O | may be | fish") &&
         contains(supposed, "heron | D S O | may be | dog") && contains(supposed, "dust | S O | may block | valve") &&
         contains(supposed, "water | S O | may reach | motor") && contains(supposed, "ice | S O | may cover | river") &&
         contains(supposed, "boat | S O | cross | river"), str(supposed));
-  let roles = try read_lines(g, "Marbles, coins and other pieces of the game are lost. The lab stores oxygen and other gases in the tank. This simple lever is a tool.");
+  let roles = try read_lines(reads, "Marbles, coins and other pieces of the game are lost. The lab stores oxygen and other gases in the tank. This simple lever is a tool.");
   check("reader: a role is one in a list too, and \"this\" before an adjective is of one thing", contains(roles, "coin | D SJ | be | piece") &&
         contains(roles, "oxygen | SJ | be | gas") && contains(roles, "simple lever | D S O | be | tool"), str(roles));
-  let endings = try read_lines(g, "A wolf bites the wire. The nurse tapes the wound. The crew passes the bridge. The judge raises the tax. The man goes to Rome. The states agreed to the treaty. The farmer seeds the field. Prices ranging from ten to twenty cents surprised the farmers. The company founded the town.");
+  let endings = try read_lines(reads, "A wolf bites the wire. The nurse tapes the wound. The crew passes the bridge. The judge raises the tax. The man goes to Rome. The states agreed to the treaty. The farmer seeds the field. Prices ranging from ten to twenty cents surprised the farmers. The company founded the town.");
   check("reader: a verb by its base, whatever its ending", contains(endings, "wolf | S O | bite | wire") && contains(endings, "nurse | D S O | tape | wound") &&
         contains(endings, "crew | D S O | pass | bridge") && contains(endings, "judge | D S O | raise | tax") &&
         contains(endings, "man | D S MV J | go to | Rome*") && contains(endings, "state | D S MV J | agree to | treaty") &&
         contains(endings, "farmer | D S O | seed | field") && contains(endings, "company | D S O | found | town") && !contains_text(join(endings, "\n"), "| rang "), str(endings));
-  let dotted = try read_lines(g, "Dog....is a sign of the Dog. The dog is an animal.");
+  let dotted = try read_lines(reads, "Dog....is a sign of the Dog. The dog is an animal.");
   check("reader: a name has a letter or a digit", !contains_text(join(dotted, "\n"), "...") && contains(dotted, "dog | D S O | be | animal"),
         str(dotted));
-  let told_apart = try read_lines(g, "Foods hold other vitamins and minerals. One tower and the other building fell.");
+  let told_apart = try read_lines(reads, "Foods hold other vitamins and minerals. One tower and the other building fell.");
   check("reader: \"other\" before the first of a list says nothing of the rest", !contains(told_apart, "mineral | SJ | be | vitamin") &&
         !contains(told_apart, "tower | SJ | be | building"), str(told_apart));
-  let at = try read_facts(g, "A dog is a mammal. A poodle is a dog.");
+  let at = read_facts(reads, "A dog is a mammal. A poodle is a dog.");
   var offsets: List<Int> = [];
   for r in at {
     offsets.append(int(r.at));
   }
   check("reader: a fact is placed at its sentence", offsets == [0, 19], str(offsets));
 
-  try check_some(g);
-  try check_lists_and_pronouns(g);
-  try check_phrases(g);
+  try check_some(reads);
+  try check_lists_and_pronouns(reads);
+  try check_phrases(reads);
 
   // ---- a program read from a text
-  let p0 = try read_text(g, WORLD, o);
+  let p0 = try read_text(reads, WORLD, o);
   let ls0 = lines_of(p0);
   check("facts read", contains(ls0, "poodle be dog") && contains(ls0, "whale not be fish"), str(ls0));
   check("the kinds are the grammar's", len(p0.kinds) > 0 && kind_of(p0, "S O", "be") >= 0, str(p0.kinds));
   check("source is the SHA-1 of the text", len(p0.sources) == 1 && p0.sources[0].sha1 == sha1(bytes(WORLD)) && p0.text_bytes == len(bytes(WORLD)),
         hex(p0.sources[0].sha1));
-  let twice = try read_text(g, WORLD + " " + WORLD, o);
+  let twice = try read_text(reads, WORLD + " " + WORLD, o);
   check("a fact read again is one fact", len(twice.facts) == len(p0.facts), str(len(twice.facts)) + " against " + str(len(p0.facts)));
 
   // ---- read in pieces as read whole: the same facts, places and SHA-1
@@ -1379,18 +1390,18 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   small.max_segment = 300;
   small.batch = 2;
   var full: List<Full> = [];
-  let got = try read_pieces(inout pieces, inout full, g, b, 7, small);
+  let got = try read_pieces(inout pieces, inout full, reads, b, 7, small);
   check("incremental reading gives the same SHA-1", got.sha1 == p0.sources[0].sha1 && pieces.sources == [got], hex(got.sha1));
   check("incremental reading gives the same facts", lines_of(pieces) == lines_of(p0), str(lines_of(pieces)));
   check("parts are cut at most max_segment", pieces.parts >= len(b) / 300, str(pieces.parts) + " parts");
   // one line longer than a part: "Ms." ends no sentence, so the part ends before it, wherever the bound falls after it
   let one_line = "The village of Marlow keeps a small library. Its owner is a farmer. Ms. Cappello founded the Marlow Bakery.";
-  let uncut = try read_text(g, one_line, o);
+  let uncut = try read_text(reads, one_line, o);
   let after_ms: List<Int> = [76, 80, 90];
   for bound in after_ms {
     var short = o;
     short.max_segment = bound;
-    let in_two = try read_text(g, one_line, short);
+    let in_two = try read_text(reads, one_line, short);
     check("a long line is cut where a sentence ends, not after \"Ms.\", in parts of " + str(bound), in_two.parts == 2 &&
           contains(lines_of(uncut), "Ms. Cappello found Marlow Bakery") && lines_of(in_two) == lines_of(uncut), str(lines_of(in_two)));
   }
@@ -1402,35 +1413,35 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   rows.rows = true;
   var rp = Program.empty();
   let ab = bytes(answer);
-  let rsrc = try read_pieces(inout rp, inout full, g, ab, 5, rows);
+  let rsrc = try read_pieces(inout rp, inout full, reads, ab, 5, rows);
   let joined = "A poodle is a dog.\nIt \"barks\".\n\nA dog is a mammal. \u{C9}cole";
   check("rows: the source is the rows' texts", rsrc.sha1 == sha1(bytes(joined)) && rp.sources == [rsrc] && rp.starts == [[32]],
         str(rp.starts));
   var no_rows = Program.empty();
-  let textless = read_pieces(inout no_rows, inout full, g, bytes("{\"rows\":[]}"), 100, rows);
+  let textless = read_pieces(inout no_rows, inout full, reads, bytes("{\"rows\":[]}"), 100, rows);
   check("rows: an answer without a text is an error", is_err(textless), str(textless));
-  let half = read_pieces(inout no_rows, inout full, g, slice(ab, 0, 70), 100, rows);
+  let half = read_pieces(inout no_rows, inout full, reads, slice(ab, 0, 70), 100, rows);
   check("rows: an answer that ends inside a text is an error", is_err(half), str(half));
-  let cut_short = read_pieces(inout no_rows, inout full, g, slice(ab, 0, len(ab) - 2), 100, rows);
+  let cut_short = read_pieces(inout no_rows, inout full, reads, slice(ab, 0, len(ab) - 2), 100, rows);
   check("rows: an answer cut short after its last text is an error that says where",
         cut_short == Err("`,` or `]` expected, found the end of the text at line 1, column " + str(len(ab) - 1)), str(cut_short));
-  let broken = read_pieces(inout no_rows, inout full, g, bytes("{\"text\": \"A cow is a mammal.\"}\n{\"text\": \"A hen\\q\"}\n"), 9, rows);
+  let broken = read_pieces(inout no_rows, inout full, reads, bytes("{\"text\": \"A cow is a mammal.\"}\n{\"text\": \"A hen\\q\"}\n"), 9, rows);
   check("rows: a text that is no JSON is an error", is_err(broken), str(broken));
   // What Python writes and JSON does not have, half a pair, a "text" that is no string, and one inside a row's other values.
   var odd = Program.empty();
   let lines = "{\"score\": NaN, \"text\": \"A cow is a mammal.\"}\n{\"text\": null, \"meta\": {\"text\": \"A hen\\ud83d is a bird.\"}}\n[\"text\", 5]\n";
-  let osrc = try read_pieces(inout odd, inout full, g, bytes(lines), 7, rows);
+  let osrc = try read_pieces(inout odd, inout full, reads, bytes(lines), 7, rows);
   check("rows: JSON lines as other programs write them",
         osrc.sha1 == sha1(bytes("A cow is a mammal.\n\nA hen\u{FFFD} is a bird.")), str(osrc));
   // ---- short forms: what each stands for, from where a text says so to its end
   let fund_text = "The Climate Action Fund (CAF) supports farmers. The CAF was founded in 1990. " + WORLD + " CAF opposes tariffs.";
-  let funds = try read_text(g, fund_text, o);
+  let funds = try read_text(reads, fund_text, o);
   check("short forms: after a text says what one stands for, its facts name that", contains(lines_of(funds), "Climate Action Fund be CAF") &&
         contains(lines_of(funds), "Climate Action Fund be founded in 1990") && contains(lines_of(funds), "Climate Action Fund oppose tariff") &&
         !contains(lines_of(funds), "CAF oppose tariff"), str(lines_of(funds)));
   var cut = o;
   cut.max_segment = 120;
-  let in_parts = try read_text(g, fund_text, cut);
+  let in_parts = try read_text(reads, fund_text, cut);
   check("short forms: from one part of a text to the next", in_parts.parts > 3 && lines_of(in_parts) == lines_of(funds), str(lines_of(in_parts)));
   let two_texts = "{\"rows\":[{\"row\":{\"text\":\"CAF buys coal. The Climate Action Fund (CAF) supports farmers. CAF opposes tariffs.\"}}," +
                   "{\"row\":{\"text\":\"CAF trains pilots.\"}},{\"row\":{\"text\":\"The Canadian Armed Forces (CAF) use ships. The CAF needs sailors.\"}}]}";
@@ -1438,21 +1449,21 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   for bound in bounds {
     var each = rows;
     each.max_segment = bound;
-    let forms = lines_of(try read_text(g, two_texts, each));
+    let forms = lines_of(try read_text(reads, two_texts, each));
     check("short forms: each text says for itself, from there on, in parts of " + str(bound), contains(forms, "CAF buy coal") &&
           contains(forms, "Climate Action Fund oppose tariff") && contains(forms, "CAF train pilot") &&
           contains(forms, "Canadian Armed Forces need sailor"), str(forms));
   }
-  let plural = try read_lines(g, "Non-governmental organizations (NGOs) help refugees.");
+  let plural = try read_lines(reads, "Non-governmental organizations (NGOs) help refugees.");
   check("short forms: of one thing", contains(plural, "NGO* | MX | be | non-governmental organization"), str(plural));
-  let own_words = lines_of(try read_text(g, "TEALS (Technology Education and Literacy in Schools) trains teachers. TEALS needs money.", o));
+  let own_words = lines_of(try read_text(reads, "TEALS (Technology Education and Literacy in Schools) trains teachers. TEALS needs money.", o));
   check("short forms: the sentence that gives one keeps the name it uses", contains(own_words, "TEALS train teacher") &&
         contains(own_words, "Technology Education and Literacy in Schools need money"), str(own_words));
-  let one_text = try read_text(g, "TEALS (Technology Education and Literacy in Schools) trains teachers. TEALS needs money.", o);
+  let one_text = try read_text(reads, "TEALS (Technology Education and Literacy in Schools) trains teachers. TEALS needs money.", o);
   let long_name = try one_text.answer(compile_program(one_text), About("Technology Education and Literacy in Schools", 20));
   check("ask: a name asks for its short form too", contains_text(long_name, "TEALS train teacher") &&
         contains_text(long_name, "Technology Education and Literacy in Schools need money"), long_name);
-  let two_things = try read_text(g, "The Climate Action Fund (CAF) helps farmers. The Canadian Armed Forces (CAF) use ships. The CAF needs sailors.", o);
+  let two_things = try read_text(reads, "The Climate Action Fund (CAF) helps farmers. The Canadian Armed Forces (CAF) use ships. The CAF needs sailors.", o);
   check("short forms: one given twice stands for the last, and is asked for by neither name", contains(lines_of(two_things), "Canadian Armed Forces be CAF") &&
         contains(lines_of(two_things), "Canadian Armed Forces need sailor") && len(two_things.asked_all(["CAF"])) == 3 &&
         len(two_things.asked_all(["Canadian Armed Forces"])) == 1 && len(two_things.asked_all(["Climate Action Fund"])) == 1, str(lines_of(two_things)));
@@ -1537,30 +1548,30 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   later[len(bytes(MAGIC))] = u8(FORMAT + 1);
   check("a later format is refused", is_err(decode(later)), "decoded");
 
-  // ---- the grammar each source was read by
+  // ---- the words each source was read by
   var pg = p;
-  let grammar_digest = sha256(bytes("the bytes of a grammar"));
-  pg.sources = [Source(p.sources[0].sha1, p.sources[0].bytes, grammar_digest)];
+  let words_digest = sha256(bytes("the bytes of a file of words"));
+  pg.sources = [Source(p.sources[0].sha1, p.sources[0].bytes, words_digest)];
   match (decode(encode(pg))) {
     Ok(l) => {
-      check("grammar: a source names the grammar that read it", l.program.sources == pg.sources && grammars_of(l.program) == [grammar_digest],
+      check("words: a source names those that read it", l.program.sources == pg.sources && read_by(l.program) == [words_digest],
             str(len(l.program.sources)));
     }
     Err(e) => {
-      check("grammar: a source names the grammar that read it", false, e);
+      check("words: a source names those that read it", false, e);
     }
   }
   var pw = pg;
   pw.sources = [Source(p.sources[0].sha1, p.sources[0].bytes, [u8(1), u8(2)])];
   match (decode(encode(pw))) {
     Ok(_) => {
-      check("grammar: a grammar not named by 32 bytes is refused", false, "decoded");
+      check("words: some not named by 32 bytes are refused", false, "decoded");
     }
     Err(e) => {
-      check("grammar: a grammar not named by 32 bytes is refused", contains_text(e, "SHA-256 of 32 bytes"), e);
+      check("words: some not named by 32 bytes are refused", contains_text(e, "SHA-256 of 32 bytes"), e);
     }
   }
-  // a file of format 4, whose sources name no grammar: read, its sources read by no grammar the store keeps
+  // a file of format 4, whose sources do not name what read them
   let rs = try records(f);
   var old_sources: List<Source4> = [];
   for s in p.sources {
@@ -1577,12 +1588,12 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   put_record(inout f4, "E", digest4);
   match (decode(f4)) {
     Ok(l) => {
-      check("grammar: a file of format 4 is read, its sources naming no grammar",
-            lines_of(l.program) == ls && len(l.program.sources) == len(p.sources) && len(l.program.sources[0].grammar) == 0 &&
-            len(grammars_of(l.program)) == 0, str(len(l.program.sources)));
+      check("words: a file of format 4 is read, its sources naming none",
+            lines_of(l.program) == ls && len(l.program.sources) == len(p.sources) && len(l.program.sources[0].words) == 0 &&
+            len(read_by(l.program)) == 0, str(len(l.program.sources)));
     }
     Err(e) => {
-      check("grammar: a file of format 4 is read, its sources naming no grammar", false, e);
+      check("words: a file of format 4 is read, its sources naming none", false, e);
     }
   }
 
@@ -1709,14 +1720,14 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
 
   // ---- a source read again into its program is one source
   let big = dense(3000);
-  var again = try read_text(g, big, o);
+  var again = try read_text(reads, big, o);
   let read_once = placed_lines(again);
-  let src2 = try read_pieces(inout again, inout full, g, bytes(big), 1 << 30, o);
+  let src2 = try read_pieces(inout again, inout full, reads, bytes(big), 1 << 30, o);
   check("a source read again into its program is one source", again.sources == [src2] && placed_lines(again) == read_once && len(full) == 0,
         str(len(again.sources)) + " sources");
-  try check_cuts(g, big, o);
-  try check_sections(g, o);
-  try check_long(g, o);
+  try check_cuts(reads, big, o);
+  try check_sections(reads, o);
+  try check_long(reads, o);
 
   // ---- merge
   var m = program_of([is_a("poodle", "dog", 0), is_a("dog", "mammal", 20)], "m1");
@@ -1765,14 +1776,14 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   check("caps: holders that share a name cross", contains(meets(Meaning, entry_of(pet), "overlaps"), entry_of(mammal)), "");
   let crosses = collect(run.crosses(compiled, kind, mammal, 10), fn(k: Int) => p.names[k].name);
   check("caps: concepts that cross", contains(crosses, "pet"), str(crosses));
-  clear(Meaning);
+  emptied();
   let below_cycle = program_of([is_a("kitten", "cat", 0), is_a("cat", "feline", 20), is_a("feline", "cat", 40), is_a("feline", "animal", 60)],
                                "cycle");
   let run2 = expand(below_cycle, compile_program(below_cycle));
   let kitten_is = above(run2, below_cycle, below_cycle.id_of(Named("kitten", true)));
   let feline_is = above(run2, below_cycle, below_cycle.id_of(Named("feline", true)));
   let on_it = collect(run2.circle(sc.names[kind]), fn(k: Int) => below_cycle.names[k].name);
-  clear(Meaning);
+  emptied();
   check("caps: below a cycle, what is on it does not follow", kitten_is == ["cat"] && feline_is == ["animal"],
         str(kitten_is) + " " + str(feline_is));
   check("caps: the names on a cycle are marked in the space", on_it == ["cat", "feline"], str(on_it));
@@ -1799,7 +1810,7 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   check("caps: a sort lies in what has it", barley == ["crop"], str(barley));
   let samaki = names_above(run3, by_name, "Samaki");
   check("caps: nothing lies in one individual", samaki == [], str(samaki));
-  clear(Meaning);
+  emptied();
 
   // ---- the questions
   let asked = try p.answer(compile_program(p), About("poodle", 20));
@@ -1840,8 +1851,16 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
         len(split(robins, "finch")[0]) < len(split(robins, "heron")[0]), robins);
   check("like: no more than asked for", len(split(try many.answer(compile_program(many), Like("robin", 1)), "both: ")) == 2, "");
 
-  // ---- the part of the space that is the same in every program is compiled into the engine
-  check("space: the fixed part is what world.conforma says it is (else run src/engine/fixed_make.conforma)", fixed_part() == FIXED, str(len(fixed_part())) + " bytes");
+  // ---- everything is an entry of the index, and is found there by its name
+  let sums = split(trim(try p.answer(compile_program(p), Parts)), "\n");
+  check("index: every part of the language and of the program is found", len(sums) == 23 && ends_with(sums[22], "every one is found through the index"), join(sums, "\n"));
+  for asked in [["modal", "=modal\n  is         a list or a rule of phrases\n  kept in    Conforma\n"], ["-ness", "-ness\n  is         a suffix\n  kept in    Conforma\n"],
+                ["MV", "u:MV\n  is         a link of the grammar\n  kept in    Conforma\n"], ["poodle", "s:poodle\n  is         a stem, a form of one or a name\n  kept in    the store\n"],
+                ["Poodle", "poodle\n  is         a name of the texts\n  kept in    the store\n"], ["located", "v locate\n  is         a kind of link the texts say\n  kept in    the store\n"],
+                ["2100000", "2100000\n  is         a figure of the texts\n  kept in    the store\n"], ["xyzzy", "no entry of the index is called xyzzy\n"]] {
+    let said = try p.answer(compile_program(p), Entry(asked[0]));
+    check("index: what it holds under \"" + asked[0] + "\", and where that is kept", contains_text("\n" + said, "\n" + asked[1]), said);
+  }
 
   // ---- the space a question runs in, as Conforma holds it
   let drawn = try p.answer(compile_program(p), Drawing("mammal", 200));
@@ -1884,7 +1903,7 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
 
   // ---- the nouns a suffix makes of a verb: other words of it, kept apart from what they mean
   let nouns_text = "Brazil produces coffee. The production of oil is falling. Producers of oil met. Crop production by farmers is rising. Rome's founder is old. Romulus founded Alba. The hospital treats patients. Hospitality is a virtue. A letter is a text. Owners let houses.";
-  let made = program_of(try read_facts(g, nouns_text), nouns_text);
+  let made = program_of(read_facts(reads, nouns_text), nouns_text);
   let words_of = compile_program(made);
   let pair_of = fn(w: String) => match (get(words_of.made, made.find(w)[0])) { Some(m) => words_of.verbs[m.stem] + " " + m.suffix, None => "", };
   check("made of a verb: by its suffix, where the text has the verb", pair_of("production") == "produce -ion" && pair_of("crop production") == "produce -ion" &&
@@ -1894,11 +1913,11 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   let produce = Kind("S O", "produce").doing().stem;
   let nouns = collect(match all () -[in MADE_BY]-> (in produce) in Meaning, fn(e: List<String>) => made.names[node_at(e[0])].name + e[1]);
   check("made of a verb: an edge to its verb's sphere, by the suffix's entry", contains(nouns, "production-ion") && contains(nouns, "producer-er") &&
-        contains(nouns, "crop production-ion") && len(nouns) == 3 && meets(Meaning, "-ion", "inside") == [MADE_BY] &&
-        meets(Meaning, MADE_BY, "inside") == [LINKS], str(nouns));
+        contains(nouns, "crop production-ion") && len(nouns) == 3 && contains(meets(Meaning, "-ion", "inside"), MADE_BY) &&
+        meets(Meaning, MADE_BY, "inside") == [GRAMMAR], str(nouns));
   check("made of a verb: what a word is made of places nothing", len(names_above(of_words, made, "production")) == 0 &&
         len(names_above(of_words, made, "producer")) == 0 && names_above(of_words, made, "crop production") == ["production"], "");
-  clear(Meaning);
+  emptied();
   let who = try made.answer(words_of, Saying("?", "produces", "oil", 20));
   check("find: what is said by a noun made of the verb, apart from what is stated", starts_with(who, "  by a noun made of it\n    production of oil\t") &&
         contains_text(who, "\tproducer = produce + -er\n") && !contains_text(who, "stated"), who);
@@ -1909,7 +1928,7 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   check("find: a verb asked for in the past", contains_text(try made.answer(words_of, Saying("hospital", "treated", "?", 20)), "hospital treat patient\t") &&
         contains_text(try made.answer(words_of, Saying("Romulus", "founded", "?", 20)), "Romulus found Alba\t"), "");
 
-  try check_stems(g);
+  try check_stems(reads);
   check_paths();
 
   // ---- the whole program expanded: every name, wording, figure and date an entry of the space, every fact an edge of it, and
@@ -1925,7 +1944,7 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
       facts_between += 1;
     }
   }
-  check("expanded: every fact is an edge of the space", size(Meaning, "links") == facts_between, str(size(Meaning, "links")) + " " + str(facts_between));
+  check("expanded: every fact is an edge of the space", of_program()[1] == facts_between, str(of_program()) + " " + str(facts_between));
   var entries = 0;
   for n in 0 .. len(q.names) {
     if (grade(Meaning, ran.entry(n)) > 0) {
@@ -1949,16 +1968,17 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
         has(q.facts, born) && contains(out_of_curie, curie + " " + edge_said(ran, q, born)[1] + " " + ran.entry(q.find("Warsaw")[0])), str(out_of_curie));
   check("expanded: and says the fact it is an edge for", ran.fact(edge_said(ran, q, born)) == born, str(edge_said(ran, q, born)));
   let first_time = save(Meaning);
-  let whole_entries = size(Meaning);
-  clear(Meaning);
+  let whole_entries = of_program()[0];
+  let whole_line = "\nentries\t" + str(size(Meaning)) + "\t" + str(size(Meaning, "links")) + "\n";
+  emptied();
   let twice_over = expand(q, compile_program(q));
   check("expanded: the same program expands to the same space", save(Meaning) == first_time, "");
-  clear(Meaning);
+  emptied();
   let every = try q.answer(compile_program(q), Drawing("", 500));
   check("space: a verb said only as a participle is called by it", contains_text(every, "\tkind of link\tborn\t1\t"), every);
-  check("space: how many entries and edges it holds", contains_text(every, "\nentries\t" + str(whole_entries) + "\t" + str(facts_between) + "\n"), every);
-  check("space: a question leaves it empty for the next", is_ok(q.answer(compile_program(q), About("mammal", 5))) && size(Meaning) == 0 &&
-        is_ok(q.answer(compile_program(q), About("mammal", 5))) && size(Meaning) == 0, "");
+  check("space: how many entries and edges it holds", contains_text(every, whole_line), every);
+  check("space: a question leaves nothing in it for the next", is_ok(q.answer(compile_program(q), About("mammal", 5))) && only_language() &&
+        is_ok(q.answer(compile_program(q), About("mammal", 5))) && only_language(), "");
 
   // ---- the file: the facts and what names them, and nothing that follows from them
   let crs = try records(file);
@@ -2028,14 +2048,12 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   check("held: a path answers as the file read alone", kept_path == alone_path, kept_path);
   let kept_space = try await Held("main") ? Answer(held_path, Drawing("", 500));
   check("held: the whole space is drawn as the file read alone", kept_space == every, "");
-  check("held: all of the program is in the space between its questions", size(Meaning) == whole_entries && size(Meaning, "links") == facts_between,
-        str(size(Meaning)) + " " + str(size(Meaning, "links")));
+  check("held: all of the program is in the space between its questions", of_program() == [whole_entries, facts_between], str(of_program()));
   let kept_drawn = try await Held("main") ? Answer(held_path, Drawing("mammal", 50));
   check("held: a name's spheres are drawn as the file read alone, in the space of the whole program", spheres_of(kept_drawn) == spheres_of(alone_drawn) &&
-        contains_text(kept_drawn, "\nentries\t" + str(whole_entries) + "\t" + str(facts_between) + "\n") &&
-        !contains_text(alone_drawn, "\nentries\t" + str(whole_entries) + "\t"), kept_drawn);
+        contains_text(kept_drawn, whole_line) && !contains_text(alone_drawn, whole_line), kept_drawn);
   check("held: what is held is let go, and the space with it", await Held("main") ? Forget(), "");
-  check("held: the space is empty once it is", size(Meaning) == 0 && size(Meaning, "links") == 0, str(size(Meaning)));
+  check("held: nothing of it is left in the space once it is", only_language(), str(size(Meaning)));
   // another file at the same path is read again: a program of other facts
   let others = program_of([is_a("kitten", "cat", 0), is_a("cat", "mammal", 20)], "other");
   let k = try decode(sealed(encode_body(others, [])));
@@ -2068,22 +2086,22 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   check("pieces: the import holds what it checked", is_ok(await Held("main") ? Take(held_path, sealed(encode_body(settled, [])))), "");
   try write_file(held_path, sealed(encode_body(settled, [])));
   let like_first = try await Held("main") ? Answer(held_path, Like("town1", 5));
-  check("pieces: like asked before the facts are in", like_first == like_alone && like_first != NOTHING_SAYS && size(Meaning, "links") == 0, like_first);
+  check("pieces: like asked before the facts are in", like_first == like_alone && like_first != NOTHING_SAYS && of_program()[1] == 0, like_first);
   let town_next = try await Held("main") ? Answer(held_path, About("town1", 5));
-  check("pieces: the next question puts in what it needs alone, before its turn", town_next == town_alone && size(Meaning, "links") == 2,
-        str(size(Meaning, "links")) + " " + town_next);
+  check("pieces: the next question puts in what it needs alone, before its turn", town_next == town_alone && of_program()[1] == 2,
+        str(of_program()) + " " + town_next);
   var all_in = false;
   while (!all_in) {
     all_in = try await Held("main") ? Hold(held_path, 20ms);
   }
   let town_after = try await Held("main") ? Answer(held_path, About("town1", 5));
-  check("pieces: then all of it goes in, each fact once", town_after == town_alone && size(Meaning, "links") == len(settled.facts), town_after);
+  check("pieces: then all of it goes in, each fact once", town_after == town_alone && of_program()[1] == len(settled.facts), town_after);
   let like_next = try await Held("main") ? Answer(held_path, Like("town1", 5));
   check("pieces: and like again", like_next == like_alone, like_next);
   let emptied_again = await Held("main") ? Forget();
   let town_first = try await Held("main") ? Answer(held_path, About("town1", 5));
   check("pieces: a question asked before anything is in is answered of its own part, and leaves the space empty",
-        emptied_again && town_first == town_alone && size(Meaning) == 0, town_first);
+        emptied_again && town_first == town_alone && only_language(), town_first);
   let told = await Held("main") ? Told(held_path);
   check("held: what info says of the program held, and of no other", told == info_text(try decode(try read_file(held_path)), len(try read_file(held_path)), []) &&
         await Held("main") ? Told(held_dir + "/none.meaning") == "", told);

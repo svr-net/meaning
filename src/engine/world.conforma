@@ -11,8 +11,8 @@
 //                    "be producer of", "toxicity of". A wording is tagged with the link types of the grammar it was read by and
 //                    with the noun's suffix; those of one doing (program.conforma, Kind.doing) lie in a sphere of the doing's own
 //                    inside the stem's, once it has several
-//   the suffixes     a sphere among the stems, and in it a point for each suffix that makes a noun of another
-//                    word ("-ion", "-ness", "-ship")
+//   the language     the grammar and the words a text is read by, two spheres apart from the worlds (language.conforma): in the grammar's
+//                    the sphere of the suffixes, with a point for each that makes a noun of another word ("-ion", "-ness", "-ship")
 //   the figures      points along an arc, by size
 //   the dates        points along an arc, by day
 //   the facts        edges, from who does it, or is so, to whom it is done to, or to a figure or date, labelled with its
@@ -35,7 +35,7 @@
 // one question of the edges, a pattern (`match`, Run.path).
 //
 // Where a kind of link lies comes from its words alone, and where a figure or a date lies from its size, so each has the same
-// place in every program.
+// place in every program, and the language is one part, loaded as it was made and never emptied.
 //
 // A program that answers many questions is held in the space whole (`expand`), and a question's facts are found there by the
 // index alone. A command that answers one question puts in the part of the program it needs (Run.part, Run.put), picked by lists
@@ -51,10 +51,10 @@ import "program.conforma";
 import "english.conforma";
 import "expand.conforma";
 import "compiled.conforma";
-import "fixed.conforma";
+import "language.conforma";
 
 const LINKS = "links";                  // the world of the kinds of link: across the space from the first tree's
-const MADE_BY = "suffixes";             // the sphere of the suffixes, in the world of the kinds of link
+const MADE_BY = "suffixes";             // the sphere of the suffixes, in the grammar's (language.conforma)
 const FIGURES = "figures";
 const DATES = "dates";
 const SMALL_WORLD: Float = 0.35;        // the radius of the last two: a quarter turn from the names and the kinds of link
@@ -87,7 +87,7 @@ struct Run {
   ups: List<List<String>>,           // the labels of the edges, by tree, that go from what lies in something to that,
   downs: List<List<String>>,         // and of those that go from that to what lies in it
   made: Map<Int, Bool>,              // the names put in with the word they are made of, until all are
-  begun: Bool,                       // whether the fixed part is in
+  begun: Bool,                       // whether the worlds are in
   part: Bool,                        // whether only what a question needs is put in
   names_in: Int,                     // of a whole program: how many of its names and uses are in,
   worded: Int,                       // of how many of its facts the wordings were read,
@@ -115,26 +115,13 @@ def Run.none(schema: Schema, nodes: Nodes, picks: Option<Picks>) -> Run {
              worded: 0, waiting: map(), linked: 0, facts_in: 0, made_in: 0, named_in: 0, all_in: false);
 }
 
-// What is the same in every program: the worlds of the kinds of link, of the figures and of the dates, and the suffixes. It is worked
-// out ahead of time and compiled into the engine as the space keeps it (`FIXED`, src/engine/fixed.conforma, which `fixed_make.conforma`
-// writes); the tests check that it is what this gives.
-def fixed_part() -> Bytes with actor_io {
-  clear(Meaning);
-  put(Meaning, [LINKS, FIGURES, DATES], at: [axis(0, -1.0), axis(1, 1.0), axis(1, -1.0)], radius: [WORLD_RADIUS, SMALL_WORLD, SMALL_WORLD]);
-  let centre = near(axis(0, -1.0), MADE_BY, 0.7 * WORLD_RADIUS);
-  let all = suffixes();
-  put_in([MADE_BY], [centre], STEM_BALL, [[LINKS]], []);
-  put_in(all, collect(all, fn(s: String) => near(centre, s, 0.7 * STEM_BALL)), 0.0, collect(all, fn(s: String) => [MADE_BY]), []);
-  let data = save(Meaning);
-  clear(Meaning);
-  return data;
-}
-
-// The fixed part loaded into the empty space, before anything of the program goes in.
+// The worlds of the kinds of link, of the figures and of the dates put in, before anything of the program goes in: they are where they
+// are in every program. The language, with the suffixes, is in already (language.conforma).
 def Run.begin(inout r: Run) with actor_io {
   if (!r.begun) {
     r.begun = true;
-    let _ = unwrap(load(Meaning, FIXED));
+    assert(knows(GRAMMAR), "no grammar and no words were given");
+    put(Meaning, [LINKS, FIGURES, DATES], at: [axis(0, -1.0), axis(1, 1.0), axis(1, -1.0)], radius: [WORLD_RADIUS, SMALL_WORLD, SMALL_WORLD]);
   }
 }
 
@@ -320,7 +307,7 @@ def Run.need_facts(inout r: Run, p: Program, c: Compiled, picked: Fn(Picks) -> L
 // fresh program would.
 def Run.answered(inout r: Run) with actor_io {
   if (!r.whole()) {
-    clear(Meaning);
+    emptied();
     r = Run.none(r.schema, r.nodes, r.picks);
   }
 }
@@ -570,8 +557,8 @@ def Run.place_names(inout r: Run, p: Program, fresh: List<Int>) with actor_io {
     put(Meaning, labels, in: slice(withins, at, end), at: slice(centres, at, end));
     at = end;
   }
-  // between the worlds: no part along the axes the worlds lie on, so that each is a quarter turn from every world's centre
-  let axes = max(2, (r.schema.count() + 1) / 2);
+  // between the worlds: no part along the axes the worlds and the language lie on, so that each is a quarter turn from their centres
+  let axes = max(3, (r.schema.count() + 1) / 2);
   at = 0;
   while (at < len(free)) {
     let end = min(len(free), at + BATCH);

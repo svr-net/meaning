@@ -8,9 +8,22 @@ running the program works out what follows from them, which is never stored.
 
 The engine is a [Conforma](https://github.com/svr-net/conforma) program (`src/engine/*.conforma`), compiled ahead of time by
 the Conforma compiler of the `conforma/` submodule into one native executable, `meaning`, and into a WebAssembly library for
-the page. It reads text by Conforma's grammar of English, linked by its `std:links`, with definitions of what goes with what
-(`grammar/`); it learns nothing from text and counts nothing. No word of English is in its code: the words it goes by are lists in
-`grammar/words.txt`, compiled into it as tables when it is built. It has no C++ of its own.
+the page. It reads text by Conforma's grammar of English, linked by its `std:links`; it learns nothing from text and counts nothing. It
+has no C++ of its own.
+
+**Everything it goes by is an entry of one index**, a Conforma space with its EC-HNSW: every link of the grammar, template, ending,
+suffix, list and rule, every stem and first name, and every name, kind of link, figure, date and fact read from a text. All of it is
+binary, in the bytes the space keeps; no text of a grammar or a list is kept, and none is in the code. Entries differ only in where their bytes are:
+
+| Where | What | |
+|---|---|---|
+| Conforma, `conforma/grammar/en.grammar` | what is the same for every text: links, templates, patterns, endings, suffixes, lists of words, rules of phrases | 18,854 entries, 3,447,970 bytes |
+| the store, `<SHA-256>.words` | the words that fill the templates: stems, their forms, first names | 92,417 entries, 2,241,283 bytes, once for all branches |
+| the store, `<branch>.meaning` and `sections/` | what the texts say | as many as their facts need |
+
+`meaning index` counts every part and looks each entry up again by its name, and `meaning index NAME` shows what the index holds under any
+word, link, suffix or name, and where that is kept. `tests/index_test.mjs` reads the files with code of its own and fails when the index
+lacks anything that is in them; every release has to pass it.
 
 Release 10.7.0, program format 7, built with Conforma 5.0.0. Every release passes the quality gate of `tests/quality` (below),
 and carries its report.
@@ -20,15 +33,15 @@ and carries its report.
 1. **Read.** Each sentence is read by Conforma's grammar of English (`conforma/grammar`, `grammar/README.md`), linked by its
    `std:links`. The grammar is a fixed set of definitions and templates: a placeholder says which links a word may make to its left and
    to its right (a verb wants a subject to its left and may take an object to its right). The words that fill the placeholders,
-   WordNet's stems and first names, are a file beside it, and no noun, verb, adjective or name is in the grammar. A sentence is
+   WordNet's stems and first names, are the store's, and no noun, verb, adjective or name is in the grammar. A sentence is
    read by linking its words so that every definition is met. Where linkages overlap, which one holds has
    an order: the least cost by the grammar, then the shortest links, so that a word hangs from the nearest word it can hang
    from; of those still equal none is put before another, and a fact is what all of them say (of some of a kind, where they differ in
    whether it is of all). A phrase that the grammar lets hang from the verb and from the noun before it is told by what the words
    mean: "The boy ate the cake with a fork" is a boy who eats with a fork, "The boy ate the cake with cherries" a cake with cherries
    (`src/engine/phrases.conforma`). First come the words that take the preposition ("a vaccine against", "add … to"), then the types of
-   things that go together (a tool with a doing, food with food), by the nearest type a word lies in. The definitions are written by
-   hand and the types are WordNet's (`grammar/README.md`); what each word says by them is worked out when the grammar is built. Where
+   things that go together (a tool with a doing, food with food), by the nearest type a word lies in. The definitions were written by
+   hand and are links of the grammar in the space, the types are WordNet's, and what each word says by them is tags of the word. Where
    nothing tells, both facts stay. The reader
    (`src/engine/reader.conforma`) walks the links in every direction, as deep as they go: left and right along a list, down
    from a verb to its objects and their prepositions, up from what a comma adds to the one that does it ("Music can change
@@ -105,15 +118,14 @@ and carries its report.
    A name that holds nothing is a point where the spheres of what holds it overlap (Conforma
    chooses where by the spheres, not by their order); a name in no tree is a point on the band between the worlds, inside no
    sphere.
-6. **Place what is said.** Everything a question asks by lies in that one space (`src/engine/world.conforma`). What is the same in
-   every program, the worlds of the kinds of link, of the figures and of the dates, and the suffixes, is worked out ahead of time and
-   compiled into the engine as the bytes the space keeps (`src/engine/fixed.conforma`), loaded before anything else goes in. The kinds of
+6. **Place what is said.** Everything a question asks by lies in that one space (`src/engine/world.conforma`), in which the grammar and
+   its words lie from the start (`src/engine/language.conforma`), each in a sphere of its own; they stay when a program is taken out. The kinds of
    link have a world of their own, across from the names: each stem a sphere, the verb that tells what is done ("cause") or the
    word that tells what a thing is ("toxic" of "be toxic to"), in it a sphere for each thing said by it that is worded in several ways, and in that a point for
    each wording ("cause", "can cause", "be caused by", denied, of some), tagged with the link types the grammar read it by. What a noun
    made of the stem by a suffix says lies there too, tagged with the suffix: "production of", "production by" and "be producer of"
    with "produce", "toxicity of" with "toxic". Where they lie is worked out from the words alone, so it is the same in every
-   program. The suffixes ("-ion", "-er", "-ness", "-ship") are a point each in a sphere of their own, and a noun has an edge to
+   program. The suffixes ("-ion", "-er", "-ness", "-ship") are the grammar's, a point each in a sphere of their own, and a noun has an edge to
    what it is made of, tagged with its suffix: "crop production" to "produce" by "-ion", "leadership" to the name "leader" by
    "-ship". That edge says how a word is made and nothing of the world: the words stay apart and nothing follows from it. The
    figures lie along an arc by their size, the dates along another by their day. Every fact is an
@@ -168,7 +180,7 @@ and carries its report.
 |---|---|
 | `CFMEANING`, format | the header |
 | `H` | 0 (the ratio a file was held to by releases before 4.6); the bytes of text read, the parts, the facts read and let go (0 since 10.0.0); the counts of names, facts and sources; the previous version's digest; the grain of the offsets |
-| `S` | each source: the SHA-1 of its text, its length, the SHA-256 of the grammar that read it, and where the texts in it that say a fact start (a dataset's rows), as differences |
+| `S` | each source: the SHA-1 of its text, its length, the SHA-256 of the words that read it (in a file that 10.7.0 or an earlier release wrote, of the grammar), and where the texts in it that say a fact start (a dataset's rows), as differences |
 | `N` | the names in byte order, front-coded, each marked kind or individual |
 | `R` | the kinds of fact, each once (the grammar's path and words), in byte order |
 | `F` | the facts, each once for every text that says it, as columns: runs of one kind, objects and subjects as differences, flags (denied, hedged), source and offset, values and dates; the objects, subjects and offsets as byte planes (each byte place of the numbers apart, for DEFLATE) |
@@ -218,19 +230,21 @@ looks for the nearest among those names. The line of `ask` that says what a name
 
 ```
 meaning [--threads N] [--repo DIR] [--branch NAME] [--file FILE] [--key FILE] [--trust KEYS] COMMAND [ARGS]
-  put [--grammar SHA256] [FILE|-]
+  put [--words SHA256] [FILE|-]
                               one source into the branch
-  ingest [--rows] [--commit-bytes N] [--max-segment N] [--batch N] [--section N] [--grammar SHA256] [FILE...|-]
+  ingest [--rows] [--commit-bytes N] [--max-segment N] [--batch N] [--section N] [--words SHA256] [FILE...|-]
                               sources streamed in; with --rows each FILE is a datasets-server answer (FineWeb-Edu's /rows
-                              or /filter) or JSON lines, and its source the texts of its rows; with --grammar, read by the grammar the
+                              or /filter) or JSON lines, and its source the texts of its rows; with --words, read by the words the
                               store keeps under that SHA-256; --section is the facts a section holds (524,288; tests use fewer)
   info | verify | sources | facts [--fields] [N] | entities [N] | findings [N]
   ask NAME [--limit N] | path A B | impact NAME [HOPS] [--limit N] | like NAME [--limit N] | space [NAME] [--limit N]
   find SUBJECT KIND OBJECT [--limit N]
                               the facts that say it, and what follows from what is said of what lies in a name; "?" for
                               any of the three, and a figure, a year or a stretch (1800..1900) for the object
+  index [NAME]                what the index holds under a word, a link, a suffix or a name, and where that is kept; without
+                              one, every part of the index counted and looked up
   serve                       questions on standard input, one a line, fields separated by tabs (ask NAME [LIMIT],
-                              impact NAME [HOPS [LIMIT]], like NAME [LIMIT], find S K O [LIMIT], findings [LIMIT], path A B, space [NAME [LIMIT]]), each
+                              impact NAME [HOPS [LIMIT]], like NAME [LIMIT], find S K O [LIMIT], findings [LIMIT], path A B, space [NAME [LIMIT]], index [NAME]), each
                               answered from the program read once and held whole in the space, then a line "."
   branches | branch NAME [FROM] | delete-branch NAME | merge NAME | export [FILE] | import [FILE|-]
   tidy                        the sections that no branch of the store names are removed
@@ -238,13 +252,12 @@ meaning [--threads N] [--repo DIR] [--branch NAME] [--file FILE] [--key FILE] [-
 ```
 
 The store is `--repo` (default `$MEANING_REPO`, else `./.meaning`): one `<branch>.meaning` per branch, the sections the branches name in
-`sections/`, the grammars that read their sources, each once as `<SHA-256>.grammar`, the words each goes with, once as `<SHA-256>.words`, and nothing else. The
-program files hold no words and a grammar holds templates; the words of the language are in the words file. Both are kept so that a source
-can be read again by the grammar that read it. Each source names its grammar (`sources`, `info`), a grammar its words, and `verify`
-checks that the store keeps each that the branch's sources name and that its bytes are what its name says. `MEANING_GRAMMAR` names the
-grammar the reader reads with, its words beside it (`en.words` beside `en.grammar`; else `/app/build/en.grammar`, where the Dockerfile
-puts them; `make tools` gives them beside the executable; without either, the one the store keeps that read the branch's last
-source); `--grammar SHA256` reads with one the store keeps. A question asks the same words what a form is a form of ("grew"). `facts --fields` gives each fact's subject, denial, hedge, kind path, kind words,
+`sections/`, the words that read their sources, each once as `<SHA-256>.words`, and nothing else. The grammar is not in the store: it is
+Conforma's, the same whatever is read, and the words are tagged with the SHA-256 of the grammar whose patterns they fill, so that a source
+can be read again as it was. Each source names its words (`sources`, `info`), and `verify` checks that the store keeps those the branch's
+sources name and that their bytes are what their name says. `MEANING_GRAMMAR` names the grammar (else `/app/build/en.grammar`, where the
+Dockerfile puts it; `make tools` gives it beside the executable). The words are `en.words` beside it, else those the store keeps that read
+the branch's last source; `--words SHA256` reads with some the store keeps. A question asks the same words what a form is a form of ("grew"). `facts --fields` gives each fact's subject, denial, hedge, kind path, kind words,
 object and place, separated by tabs.
 `CONFORMA_MATH` (`cpu`, `shared`, `gpu` or `qpu`) is the math backend the engine's kernels run on; a name that is none of
 those stops it.
@@ -302,7 +315,8 @@ in pieces of 64 KiB; between pieces the engine keeps what it read, never the tex
 brought up to date, and that program, brought up to date once the log holds 16 MiB. So a piece takes as long however much
 came before it. The page shows how much of a file it has read. A file named `.json` or `.jsonl` is read as rows (the
 `"text"` values). The store is kept in the browser's IndexedDB from one visit to the next, each file once: the branches, their
-sections, and the grammar and its words under their SHA-256, as the command's store holds them. A kept file is read when a question
+sections, and the words under their SHA-256, as the command's store holds them; the grammar comes with the page. A box takes any word,
+link, suffix, name or year and shows its entry in the index and where that is kept (`index`). A kept file is read when a question
 needs it, not when the page opens; branches that a release up to 10.0.0 kept are carried over at the first visit. Two pages open at once
 each have the store as it was when they loaded: read into a branch from one of them at a time. A branch's program is
 put in the space once the branch is written, or by the first question to it, and kept for the next ones until the branch is written again; its links
@@ -587,9 +601,9 @@ every pull request and on the deployed site.
 
 | Path | What it is |
 |---|---|
-| `src/engine/` | the engine, in Conforma: reader, program, ingest, file, store, the space (expand, world, fixed), compiled, query, main (the executable), lib (the page's library) |
-| `grammar/` | what the engine knows of English: the words it goes by (`words.txt`), which word a phrase belongs to (`phrases.txt`, with WordNet's types, `types.conforma`), how the grammar file and its words file are made of these and Conforma's grammar (`compile.conforma`), and the license of WordNet |
+| `src/engine/` | the engine, in Conforma: reader, program, ingest, file, store, the space (language, expand, world, index), compiled, query, main (the executable), lib (the page's library) |
+| `grammar/` | `en.words`, the words that fill the grammar's templates, as a store keeps them; what they are and the license of WordNet, which they come from |
 | `conforma/` | the Conforma compiler and runtime (submodule, pinned) |
-| `tests/` | `engine/` (the modules), `cli.sh` (the executable), `wasm_test.mjs`, `page_test.mjs`, `quality/` (the quality gate), `texts/` |
+| `tests/` | `engine/` (the modules), `cli.sh` (the executable), `index_test.mjs` (all of it found through the index), `wasm_test.mjs`, `page_test.mjs`, `quality/` (the quality gate), `texts/` |
 | `docs/4.0-conforma.md` | why and how the engine moved onto Conforma, and what was removed |
 | `docs/earlier-releases.md` | what was measured of the releases before this one: time, memory, file size and quality |

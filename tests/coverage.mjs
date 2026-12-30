@@ -20,8 +20,7 @@ for (const dir of dirs) {
     const told = execFileSync('gcov', ['--json-format', '--stdout', counts], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 1 << 30 });
     for (const part of told.split('\n').filter((l) => l !== '')) {
       for (const f of JSON.parse(part).files) {
-        // words.conforma is made by the build, of tables alone
-        if (!/src\/engine\/[a-z_]+\.conforma$/.test(f.file) || f.file.endsWith('/words.conforma')) continue;
+        if (!/src\/engine\/[a-z_]+\.conforma$/.test(f.file)) continue;
         const name = basename(f.file);
         if (!files.has(name)) files.set(name, new Map());
         const lines = files.get(name);

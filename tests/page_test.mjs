@@ -108,6 +108,22 @@ try {
   await asked('Where was Marie Curie born?', 'Marie Curie be born in Warsaw');
   await asked('Who discovered polonium?', 'Marie Curie discover polonium');   // "She discovered polonium, ..."
   await asked('What joins Marie Curie and Europe?', 'Poland be located in Europe');
+  // the index: whatever is typed, its entry and where that is kept; and every part of it counted
+  const entry = async press => {
+    await page.evaluate(() => { document.getElementById('entry-out').textContent = ''; });
+    await press();
+    await page.waitForFunction(() => document.getElementById('entry-out').textContent !== '' && document.getElementById('status').textContent === '', null, { timeout: 60000 }).catch(() => {});
+    return page.textContent('#entry-out');
+  };
+  for (const [name, is, kept] of [['MV', 'u:MV\n  is         a link of the grammar', 'Conforma'], ['-ness', '-ness\n  is         a suffix', 'Conforma'],
+                                  ['modal', '=modal\n  is         a list or a rule of phrases', 'Conforma'], ['whales', 's:whales\n  is         a stem, a form of one or a name', 'the store'],
+                                  ['Marie Curie', 'Marie Curie\n  is         a name of the texts', 'the store'], ['1867', '1867\n  is         a figure of the texts', 'the store']]) {
+    const told = await entry(async () => { await page.fill('#entry', name); await page.press('#entry', 'Enter'); });
+    check(`the index: "${name}" and where it is kept`, told.includes(is + '\n  kept in    ' + kept + '\n'), told.slice(0, 300));
+  }
+  const parts = await entry(() => page.click('#count'));
+  check('the index: every part of it is counted and found', parts.includes('every one is found through the index'), parts);
+  console.log('measured: ' + parts.trim().split('\n').at(-1).replace(/ +/g, ' '));
   await page.fill('#branch', 'page-test');
   // the whole branch drawn: only names (and a tree's world), and from one of them on into its own space
   const drawn = () => page.waitForFunction(() => document.getElementById('status').textContent === '' && !/^Drawing/.test(document.getElementById('space-note').textContent), null, { timeout: 60000 });
@@ -207,7 +223,7 @@ try {
   });
 
   // The page again in the same browser: the branch saved in IndexedDB is listed at once and answers as before, its file read when
-  // it is first asked; the grammar and its words come from IndexedDB, kept under their SHA-256, not downloaded again.
+  // it is first asked; the words come from IndexedDB, kept under their SHA-256, not downloaded again.
   const fetched = [];
   page.on('request', r => fetched.push(new URL(r.url()).pathname.replace(/^.*\//, '')));
   const t0 = Date.now();
@@ -228,10 +244,8 @@ try {
   await page.fill('#name', 'Region3');
   const sectioned = await press(page, 'ask');
   check('a branch of sections answers after a reload as before', cut.ask.includes('Town3 be located in Region3') && sectioned.includes(cut.ask.trim()), sectioned.slice(0, 400));
-  for (const [what, file] of [['the grammar is', 'en.grammar'], ['its words are', 'en.words']]) {
-    check(what + ' not downloaded again after a reload', fetched.includes(file + '.sha256') && !fetched.includes(file),
-          fetched.filter(f => f.startsWith(file)).join(' ') || `neither ${file}.sha256 nor ${file} asked for`);
-  }
+  check('the words are not downloaded again after a reload: the store has them', fetched.includes('en.words.sha256') && !fetched.includes('en.words.gz'),
+        fetched.filter(f => f.startsWith('en.')).join(' ') || 'no file of the language asked for');
   check('no error on the page after a reload', errors.length === 0, errors.join('; '));
 
   // The page on a phone, with a finger: what a button of the space does is seen where it is pressed, names are drawn at a size
@@ -277,14 +291,14 @@ try {
   const whole = await page.evaluate(async () => {
     const svg = document.querySelector('.whole svg'), m = await (await import('./meaning.js')).loadMeaning({ persist: '' });
     await m.put('whole', svg.dataset.text);
-    const mb = async name => ((await (await fetch(name)).arrayBuffer()).byteLength / 1e6).toFixed(2) + ' MB';
+    const mb = async name => ((await new Response((await fetch(name)).body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()).byteLength / 1e6).toFixed(2) + ' MB';
     return { facts: [...svg.querySelectorAll('[data-fact]')].map(f => f.dataset.fact).sort().join('; '), read: (await m.facts('whole')).trim().split('\n').map(l => l.split('\t')[0]).sort().join('; '),
              entries: [svg.dataset.entries, /^entries\t(\d+)/m.exec(await m.space('whole'))[1]], bytes: [+svg.dataset.bytes, (await m.exportProgram('whole')).length],
-             drawn: svg.textContent, sizes: [await mb('en.grammar'), await mb('en.words')] };
+             drawn: svg.textContent, sizes: [await mb('en.grammar.gz'), await mb('en.words.gz')], words: (await (await fetch('en.words.sha256')).text()).slice(0, 8) };
   });
   check('the whole index: the facts drawn are those the engine reads', whole.facts === whole.read, 'drawn ' + whole.facts + ', read ' + whole.read);
-  check('the whole index: its entries', whole.entries[0] === whole.entries[1] && whole.drawn.includes('10 entries') && whole.drawn.includes('27 entries'), whole.entries.join(', '));
-  check('the whole index: the sizes of the files', whole.bytes[0] === whole.bytes[1] && whole.drawn.includes(whole.bytes[1] + ' bytes') && whole.sizes.every(s => whole.drawn.includes(s)), JSON.stringify([whole.bytes, whole.sizes]));
+  check('the whole index: its entries', whole.entries[0] === whole.entries[1] && whole.drawn.includes('524 entries') && whole.drawn.includes('110,763 entries'), whole.entries.join(', '));
+  check('the whole index: the sizes of the files', whole.bytes[0] === whole.bytes[1] && whole.drawn.includes(whole.bytes[1] + ' bytes') && whole.sizes.every(s => whole.drawn.includes(s)) && whole.drawn.includes(whole.words), JSON.stringify([whole.bytes, whole.sizes]));
 
   // Meaning and Conforma in tandem: the facts, the answers and the file's size it shows are what the engine gives now.
   const tandem = await browser.newPage({ viewport: { width: 380, height: 800 } });

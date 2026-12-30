@@ -17,6 +17,7 @@ import "std:map";
 import "program.conforma";
 import "reader.conforma";
 import "english.conforma";
+import "language.conforma";
 import "expand.conforma";
 
 // Numbers in lists, one after another in one: those of the k-th list are at[starts[k] .. starts[k + 1]].
@@ -129,7 +130,7 @@ def Words.read_kinds(inout r: Words, kinds: List<Kind>) {
         fresh[w] = true;
       }
     }
-    if (len(words) > 1 && words[0] == W_BE) {
+    if (len(words) > 1 && words[0] == the("be")) {
       r.sorts[words[1]] = true;
     }
   }
@@ -235,12 +236,12 @@ def Compiled.worded(c: Compiled, p: Program, g: Gate, used: Gate) -> Wording {
 
 // The noun a kind of link says who does it by: "producer" of "be producer of" and "may be producer of" ("" for any other kind).
 def doer_said(k: Kind) -> String {
-  if (!any(R_DOER_OF, fn(e: String) => ends_with(k.words, e))) {
+  if (!ends_with(k.words, " " + the("of"))) {
     return "";
   }
   let all = split(k.words, " ");
   let w = match (len(all) > 1 && is_modal(all[0])) { true => slice(all, 1, len(all)), false => all, };
-  return match (len(w) == 3 && w[0] == W_BE) { true => w[1], false => "", };
+  return match (len(w) == 3 && w[0] == the("be") && any(members("suffix-doer"), fn(e: String) => ends_with(w[1], slice(e, 1, len(e))))) { true => w[1], false => "", };
 }
 
 // Where a text says a name lies.
@@ -484,7 +485,7 @@ def Compiled.more(inout c: Compiled, p: Program) -> Bool {
 
 // The kind of link that says what a short form stands for ("Climate Action Fund be CAF"; reader.conforma, Read.stands), by its number (-1: none).
 def Program.short_kind(p: Program) -> Int {
-  return match (get(p.kind_ids, Kind("MX", W_BE))) { Some(k) => k, None => -1, };
+  return match (get(p.kind_ids, Kind("MX", the("be")))) { Some(k) => k, None => -1, };
 }
 
 // What a name stands for as a short form, and the short forms that stand for it, as facts of that kind that name it say.
@@ -587,7 +588,7 @@ def verb_of(k: Kind, doing: Doing, marks: Map<String, Marks>) -> Verb {
 def verb_said(words: String, marks: Map<String, Marks>) -> String {
   let all = split(words, " ");
   let w = match (len(all) > 1 && is_modal(all[0])) { true => slice(all, 1, len(all)), false => all, };
-  return match (len(w) > 1 && w[0] == W_BE && marked(marks, w[1], true) != "") { true => w[1], false => w[0], };
+  return match (len(w) > 1 && w[0] == the("be") && marked(marks, w[1], true) != "") { true => w[1], false => w[0], };
 }
 
 // The facts that name any of `ids`, by their numbers, in the program's order.

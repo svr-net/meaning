@@ -16,7 +16,9 @@ import "english.conforma";
 import "expand.conforma";
 import "compiled.conforma";
 import "world.conforma";
+import "language.conforma";
 import "query.conforma";
+import "index.conforma";
 
 enum Question {
   About(String, Int),                       // a name, and at most how many lines
@@ -26,6 +28,8 @@ enum Question {
   Against(Int),
   Drawing(String, Int),
   Like(String, Int),
+  Entry(String),                            // what the index holds under a word, and where that is kept
+  Parts,                                    // every part of the index, counted
 }
 
 // A question of a program, asked of the space.
@@ -54,6 +58,13 @@ def Run.answer(inout run: Run, p: Program, c: Compiled, q: Question) -> Result<S
     Like(name, limit) => {
       out = run.like(p, c, name, limit);
     }
+    Entry(name) => {
+      let said = run.entries_text(p, c, name);
+      out = Ok(said);
+    }
+    Parts => {
+      out = Ok(counted_text(concat(language_counted(), run.counted(p, c))));
+    }
   }
   run.answered();
   return out;
@@ -61,9 +72,9 @@ def Run.answer(inout run: Run, p: Program, c: Compiled, q: Question) -> Result<S
 
 // One question alone: what it needs of the program put in the space, the answer, and the space empty again.
 def Program.answer(p: Program, c: Compiled, q: Question) -> Result<String, String> with actor_io, approx_route {
-  var run = match (q) { Like(_, _) => expand(p, c), _ => Run.part(p, c), };   // what is near a name is asked of all of them
+  var run = match (q) { Like(_, _) => expand(p, c), Parts => expand(p, c), _ => Run.part(p, c), };   // what is near a name is asked of all
   let out = run.answer(p, c, q);
-  clear(Meaning);   // a drawing without a name puts the whole program in
+  emptied();   // a drawing without a name puts the whole program in
   return out;
 }
 
@@ -120,7 +131,7 @@ def files_in(repo: String, own: Bytes, path: String) -> Result<Files, String> {
   }
 }
 
-// Every file of the branch read and checked against what names it, a line for each; the grammars their sources were read by.
+// Every file of the branch read and checked against what names it, a line for each; the words their sources were read by.
 def Files.verify(f: Files, to: File) -> Result<List<Bytes>, String> with io {
   let l = try decode(f.own);
   try write(to, "ok: " + str(len(f.own)) + " bytes, " + str(len(l.program.facts)) + " facts, digest " + hex(l.digest) + "\n");
@@ -130,15 +141,15 @@ def Files.verify(f: Files, to: File) -> Result<List<Bytes>, String> with io {
       try write(to, "ok: index " + hex(one.digest) + " of " + str(one.over) + " sections\n");
     }
   }
-  var read_by = grammars_of(l.program);
+  var words = read_by(l.program);
   for row in f.sections {
     for one in try row.listed(f.repo) {
       let p = try sure_section(f.repo, one);
       try write(to, "ok: section " + hex(one.digest) + ": " + str(one.size) + " bytes, " + str(len(p.facts)) + " facts\n");
-      read_by = dedup(concat(read_by, grammars_of(p)));
+      words = dedup(concat(words, read_by(p)));
     }
   }
-  return Ok(read_by);
+  return Ok(words);
 }
 
 // The sources of the branch, in the order they were read, each once.
@@ -505,6 +516,17 @@ def Files.answer(f: Files, q: Question) -> Result<String, String> with io, actor
     Against(limit) => {
       return f.one_by_one(q, limit);
     }
+    Entry(name) => {
+      try f.gather(inout g, forms_asked(name), 0);
+      if (g.program.held() == 0) {   // no fact names it, but some may say it: "locate"
+        g.program = try f.program(f.count() - 1);
+        g.looked = 1;
+        g.left = f.count() - 1;
+      }
+    }
+    Parts => {
+      return f.counted();
+    }
     Like(name, _) => {
       // its facts, and those that say the same of another: alike but for the end where it stands
       try f.gather(inout g, forms_asked(name), 0);
@@ -633,6 +655,26 @@ def Files.path(f: Files, a: String, b: String) -> Result<String, String> with io
     steps += 1;
   }
   return Err("");   // not reached
+}
+
+// Every part of the index, counted: the language once, and what each file of the branch says, put in the space by itself.
+def Files.counted(f: Files) -> Result<String, String> with io, actor_io {
+  var rows = language_counted();
+  let language = len(rows);
+  for i in 0 .. f.count() {
+    let p = try f.program(i);
+    let c = compile_program(p);
+    let its = expand(p, c).counted(p, c);
+    emptied();
+    for k in 0 .. len(its) {
+      if (i == 0) {
+        rows.append(its[k]);
+      } else {
+        rows[language + k] = Counted(its[k].part, rows[language + k].there + its[k].there, rows[language + k].found + its[k].found);
+      }
+    }
+  }
+  return Ok(counted_text(rows));
 }
 
 // A question that names nothing, asked of one file after another until there are as many lines as it may give.

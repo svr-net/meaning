@@ -75,6 +75,3 @@ tests/data/
 
 meaning-core-st.wasm
 meaning-core-st.mjs
-
-# made by the build of grammar/words.txt (Dockerfile, stage words)
-/src/engine/words.conforma

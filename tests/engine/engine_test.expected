@@ -1,17 +1,13 @@
-ok grammar file: one of a release before 9.0.0 is refused
-ok grammar file: one of a later format is refused
-ok grammar file: any other file is refused
-ok grammar file: one cut short is refused
-ok grammar file: one that goes on is refused
-ok grammar file: a part of another length than it says is refused
-ok grammar file: it names its words by their SHA-256
-ok words file: read
-ok words file: a grammar is none
-ok words file: one that goes on is refused
-ok words file: one of a later format is refused
-ok words file: "poodle" is a word there and not in the grammar
-ok words file: "Mary" is a word there and not in the grammar
-ok words file: "photosynthesis" is a word there and not in the grammar
+ok language: the space holds the grammar and the words
+ok language: the words name the grammar whose patterns they fill
+ok language: words made for another grammar are refused
+ok language: a file cut short or changed is refused
+ok language: it carries WordNet's license
+ok language: "poodle" is a stem of the words, and no word of the grammar
+ok language: "Mary" is a stem of the words, and no word of the grammar
+ok language: "photosynthesis" is a stem of the words, and no word of the grammar
+ok language: a list is found by its name, a word by the lists it is in, and a rule by what it rules
+ok language: it stays when a program's names go
 ok forms: one of "women"
 ok forms: one of "vertices"
 ok forms: one of "feet"
@@ -121,7 +117,6 @@ ok reader: the noun or the verb that takes the preposition, and a noun made of s
 ok reader: a time says when it is done, and a way how
 ok reader: what a thing is said to be keeps its phrase, as the thing does
 ok reader: where nothing tells, both say it
-ok reader: without definitions of phrases, both
 ok facts read
 ok the kinds are the grammar's
 ok source is the SHA-1 of the text
@@ -147,12 +142,12 @@ ok short forms: the sentence that gives one keeps the name it uses
 ok ask: a name asks for its short form too
 ok short forms: one given twice stands for the last, and is asked for by neither name
 ok short forms: the questions of a program held leave all of it in the space
-ok short forms: those of a part leave the space empty
+ok short forms: those of a part leave nothing of it in the space
 ok short forms: 34 questions answered the same of the whole as of a part
 ok short forms: the same asked before all of it is in, and again after
 ok short forms: then all of it is in, each once
 ok a short form of one thing: the questions of a program held leave all of it in the space
-ok a short form of one thing: those of a part leave the space empty
+ok a short form of one thing: those of a part leave nothing of it in the space
 ok a short form of one thing: 14 questions answered the same of the whole as of a part
 ok a short form of one thing: the same asked before all of it is in, and again after
 ok a short form of one thing: then all of it is in, each once
@@ -177,9 +172,9 @@ ok a truncated file is refused
 ok not a program is refused
 ok a file of an older format is refused: its sources are read again
 ok a later format is refused
-ok grammar: a source names the grammar that read it
-ok grammar: a grammar not named by 32 bytes is refused
-ok grammar: a file of format 4 is read, its sources naming no grammar
+ok words: a source names those that read it
+ok words: some not named by 32 bytes are refused
+ok words: a file of format 4 is read, its sources naming none
 ok texts: a file of format 5 is read, each source one text
 ok texts: a fact is kept once for each text that says it, where that says it first
 ok texts: the file holds each place, and where the texts that say a fact start
@@ -193,7 +188,7 @@ ok uses: the spheres hold what the edges say
 ok uses: a fact is an edge between the names as its text uses them
 ok uses: and one between the names themselves
 ok texts: the questions of a program held leave all of it in the space
-ok texts: those of a part leave the space empty
+ok texts: those of a part leave nothing of it in the space
 ok texts: 228 questions answered the same of the whole as of a part
 ok texts: the same asked before all of it is in, and again after
 ok texts: then all of it is in, each once
@@ -261,7 +256,7 @@ ok sections: like answers from the facts of all files
 ok sections: like of a name no file holds is an error
 ok sections: a branch of them is held for questions
 ok sections: names are counted in all files
-ok sections: the grammar of the last source is found where it is
+ok sections: the words of the last source are found where it is
 read engine_test_sections/barges: 27 bytes, 1 parts, 1 facts read, 0 new, sha1 4a02d7fc022c575795b624fa3c07a8003e5fd485
 read engine_test_sections/towns: 45235 bytes, 1 parts, 1980 facts read, 0 new, sha1 b794e2095c1eea279fa73591e68edbac3e2a5152
 read engine_test_sections/world: 342 bytes, 1 parts, 14 facts read, 0 new, sha1 7374d5c03b496d570c28d3531907e861502c6baa
@@ -339,6 +334,7 @@ ok find: nothing says so
 ok find: what is said of what lies in both ends follows, with the way
 ok find: a stretch of years
 ok find: one year
+ok index: a year gives its dates
 ok find: a stretch of figures
 ok values: a larger figure, and a later date, lies further along its arc
 ok impact: what a thing does something to, said either way
@@ -352,7 +348,15 @@ ok like: nothing said alike
 ok like: a name the program does not hold
 ok like: the most said of both comes first
 ok like: no more than asked for
-ok space: the fixed part is what world.conforma says it is (else run src/engine/fixed_make.conforma)
+ok index: every part of the language and of the program is found
+ok index: what it holds under "modal", and where that is kept
+ok index: what it holds under "-ness", and where that is kept
+ok index: what it holds under "MV", and where that is kept
+ok index: what it holds under "poodle", and where that is kept
+ok index: what it holds under "Poodle", and where that is kept
+ok index: what it holds under "located", and where that is kept
+ok index: what it holds under "2100000", and where that is kept
+ok index: what it holds under "xyzzy", and where that is kept
 ok space: a sphere lies inside what holds it, by the space's links
 ok space: a name that holds nothing lies in the sphere of what holds it
 ok space: every sphere given, and how many entries and edges there are
@@ -374,7 +378,7 @@ ok ask: what a word is made of, step by step, and what is made of it
 ok find: what is so, by the noun made of the adjective
 ok find: a measure does not say a thing is so, nor "of" that what one is aware of is aware
 ok adjectives and nouns: the questions of a program held leave all of it in the space
-ok adjectives and nouns: those of a part leave the space empty
+ok adjectives and nouns: those of a part leave nothing of it in the space
 ok adjectives and nouns: 84 questions answered the same of the whole as of a part
 ok adjectives and nouns: the same asked before all of it is in, and again after
 ok adjectives and nouns: then all of it is in, each once
@@ -401,7 +405,7 @@ ok expanded: and says the fact it is an edge for
 ok expanded: the same program expands to the same space
 ok space: a verb said only as a participle is called by it
 ok space: how many entries and edges it holds
-ok space: a question leaves it empty for the next
+ok space: a question leaves nothing in it for the next
 ok file: names, kinds and facts, and no space
 ok file: a space stored by an earlier release is passed over
 ok file: its questions are answered from its facts
@@ -409,7 +413,7 @@ ok file: a stored space that was changed is refused with its file
 ok info: a file's size against its text, to a tenth, either way
 ok store: a branch with a stored space is written again without it
 ok kinds, places and dates: the questions of a program held leave all of it in the space
-ok kinds, places and dates: those of a part leave the space empty
+ok kinds, places and dates: those of a part leave nothing of it in the space
 ok kinds, places and dates: 149 questions answered the same of the whole as of a part
 ok kinds, places and dates: the same asked before all of it is in, and again after
 ok kinds, places and dates: then all of it is in, each once
@@ -427,7 +431,7 @@ ok held: the whole space is drawn as the file read alone
 ok held: all of the program is in the space between its questions
 ok held: a name's spheres are drawn as the file read alone, in the space of the whole program
 ok held: what is held is let go, and the space with it
-ok held: the space is empty once it is
+ok held: nothing of it is left in the space once it is
 ok held: a file changed at the same path is read again
 ok held: a file that is not there is an error
 ok held: after an error the next question reads its file
