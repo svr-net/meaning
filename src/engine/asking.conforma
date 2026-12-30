@@ -6,6 +6,7 @@
 
 import "std:files";
 import "std:list";
+import "std:set";
 import "std:text";
 import "program.conforma";
 import "file.conforma";
@@ -147,7 +148,7 @@ def Files.verify(f: Files, to: File) -> Result<List<Bytes>, String> with io {
     for one in try row.listed(f.repo) {
       let p = try sure_section(f.repo, one);
       try write(to, "ok: section " + hex(one.digest) + ": " + str(one.size) + " bytes, " + str(len(p.facts)) + " facts\n");
-      words = dedup(concat(words, read_by(p)));
+      words = set_of(concat(words, read_by(p))).values();
     }
   }
   return Ok(words);

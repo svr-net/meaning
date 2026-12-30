@@ -5,8 +5,10 @@
 //   Conforma    the grammar: the links and their templates, patterns, endings, suffixes, lists of words, and the rules of phrases
 //   the store   the words (stems and first names), and what each branch says (names, kinds of link, figures, dates and facts)
 
+import "std:links";
 import "std:list";
 import "std:map";
+import "std:set";
 import "std:text";
 import "program.conforma";
 import "language.conforma";
@@ -79,7 +81,7 @@ def Run.counted(r: Run, p: Program, known: Compiled) -> List<Counted> with actor
   let names = collect(range(0, len(p.names)), fn(n: Int) => entry_of(n));
   let uses = collect(keys(c.nodes.uses), fn(n: Int) => entry_of(n));
   let said = c.wordings(p, range(0, len(p.facts)));
-  let stems = dedup(collect(values(said), fn(w: Wording) => w.doing.stem));
+  let stems = set_of(collect(values(said), fn(w: Wording) => w.doing.stem)).values();
   let wordings = keys(said);
   var values: Map<String, Bool> = map();
   var facts = 0;
@@ -134,7 +136,9 @@ def Run.entries_text(inout r: Run, p: Program, c: Compiled, asked: String) -> St
   let word = trim(asked);
   var out = "";
   var shown: List<String> = [];
-  let written = [word, lower(word), replace(word, " ", "_"), replace(lower(word), " ", "_")];
+  // as it is written, and the stems it is a form of ("whales", "whale")
+  let as_written = set_of([word, lower(word), replace(word, " ", "_"), replace(lower(word), " ", "_")]).values();
+  let written = set_of(concat(as_written, fold(as_written, [], fn(all: List<String>, w: String) => concat(all, collect(links_forms(w), fn(f: LinkForm) => f.stem))))).values();
   for part in keep(language_parts(), fn(part: Part) => !contains(NUMBERED, part.begins) || starts_with(word, part.begins)) {
     for w in concat(written, match (part.begins == "=") { true => collect(["word:", "phrase:"], fn(b: String) => b + word), false => [], }) {
       let entry = match (starts_with(w, part.begins)) { true => w, false => part.begins + w, };
@@ -203,7 +207,7 @@ def shown_as(what: String, all: List<String>) -> String {
 // The figures and dates of a number, a year or a stretch of them, the first SHOWN.
 def Run.values_text(inout r: Run, p: Program, c: Compiled, end: Asked) -> String with actor_io {
   let its = keep(range(0, len(p.facts)), fn(i: Int) => end.holds(p.fact(i).o));
-  let values = dedup(collect(its, fn(i: Int) => value_entry(p.fact(i).o)));
+  let values = set_of(collect(its, fn(i: Int) => value_entry(p.fact(i).o))).values();
   let some = slice(values, 0, min(SHOWN, len(values)));
   r.need_facts(p, c, fn(k: Picks) => keep(its, fn(i: Int) => contains(some, value_entry(p.fact(i).o))));
   var out = "";
@@ -216,7 +220,7 @@ def Run.values_text(inout r: Run, p: Program, c: Compiled, end: Asked) -> String
 // The stems a word may be written for: "v locate" for "locate", "locates" and "located", "a toxic" for "toxic".
 def stems_asked(word: String) -> List<String> {
   var out: List<String> = [];
-  for w in dedup(concat([lower(word)], asked_verbs(word))) {
+  for w in set_of(concat([lower(word)], asked_verbs(word))).values() {
     for said in [w, the("be") + " " + w] {
       let stem = Kind("", said).doing().stem;
       if (!contains(out, stem)) {

@@ -6,6 +6,7 @@
 
 import "std:hash";
 import "std:list";
+import "std:set";
 import "std:text";
 import "program.conforma";
 import "file.conforma";
@@ -1099,7 +1100,7 @@ def Run.asked_tags(r: Run, asked: AskedKind, any_doing: Bool) -> List<String> wi
       out.append(s);
     }
   }
-  for words in dedup(asked.words) {
+  for words in set_of(asked.words).values() {
     let d = "d " + words;
     out = concat(out, match (grade(Meaning, d) > 0) { true => [d], false => tagged(DOES + words), });
   }
@@ -1808,7 +1809,7 @@ def link_spheres(p: Program, c: Compiled, run: Run, labels: List<String>, all: B
   out.spheres.append(Drawn(LINKS, world, "world", -1, -1, 0, []));
   var at: Map<String, Int> = map();
   let label_of = fn(entry: String, stem: String) => match (get(called, entry)) { Some(l) => l, None => run.stem_said(p, stem), };
-  for v in match (all) { true => dedup(concat(keys(stems), said_entries(false))), false => keys(stems), } {
+  for v in match (all) { true => set_of(concat(keys(stems), said_entries(false))).values(), false => keys(stems), } {
     at[v] = len(out.spheres);
     out.spheres.append(Drawn(v, world, label_of(v, v), -1, -1, 1, [0]));
   }

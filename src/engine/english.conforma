@@ -5,6 +5,7 @@
 
 import "std:links";
 import "std:list" as list;
+import "std:set";
 import "std:text";
 import "language.conforma";
 
@@ -317,7 +318,7 @@ struct Made {
 // The suffixes, each once.
 def suffixes() -> List<String> {
   let all = list.concat(list.concat(all_makings("of-verb"), all_makings("of-adjective")), all_makings("of-word"));
-  return list.dedup(list.concat(list.collect(all, fn(m: Making) => m.suffix), [the("suffix-of-measure")]));
+  return set_of(list.concat(list.collect(all, fn(m: Making) => m.suffix), [the("suffix-of-measure")])).values();
 }
 
 // What such a noun is made of, as one key: the entry it has in the space (world.conforma), but for a noun, which has its name's.

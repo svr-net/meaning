@@ -355,10 +355,12 @@ ok index: what it holds under "modal", and where that is kept
 ok index: what it holds under "-ness", and where that is kept
 ok index: what it holds under "MV", and where that is kept
 ok index: what it holds under "poodle", and where that is kept
+ok index: what it holds under "poodles", and where that is kept
 ok index: what it holds under "Poodle", and where that is kept
 ok index: what it holds under "located", and where that is kept
 ok index: what it holds under "2100000", and where that is kept
 ok index: what it holds under "xyzzy", and where that is kept
+ok space: each sphere is drawn once
 ok space: a sphere lies inside what holds it, by the space's links
 ok space: a name that holds nothing lies in the sphere of what holds it
 ok space: every sphere given, and how many entries and edges there are

@@ -116,7 +116,7 @@ try {
     return page.textContent('#entry-out');
   };
   for (const [name, is, kept] of [['MV', 'u:MV\n  is         a link of the grammar', 'Conforma'], ['-ness', '-ness\n  is         a suffix', 'Conforma'],
-                                  ['modal', '=modal\n  is         a list or a rule of phrases', 'Conforma'], ['whales', 's:whales\n  is         a stem, a form of one or a name', 'the store'],
+                                  ['modal', '=modal\n  is         a list or a rule of phrases', 'Conforma'], ['whales', 's:whale\n  is         a stem, a form of one or a name', 'the store'],
                                   ['Marie Curie', 'Marie Curie\n  is         a name of the texts', 'the store'], ['1867', '1867\n  is         a figure of the texts', 'the store']]) {
     const told = await entry(async () => { await page.fill('#entry', name); await page.press('#entry', 'Enter'); });
     check(`the index: "${name}" and where it is kept`, told.includes(is + '\n  kept in    ' + kept + '\n'), told.slice(0, 300));

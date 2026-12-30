@@ -1867,6 +1867,7 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   check("index: every part of the language and of the program is found", len(sums) == 24 && ends_with(sums[23], "every one is found through the index"), join(sums, "\n"));
   for asked in [["modal", "=modal\n  is         a list or a rule of phrases\n  kept in    Conforma\n"], ["-ness", "-ness\n  is         a suffix\n  kept in    Conforma\n"],
                 ["MV", "u:MV\n  is         a link of the grammar\n  kept in    Conforma\n"], ["poodle", "s:poodle\n  is         a stem, a form of one or a name\n  kept in    the store\n"],
+                ["poodles", "s:poodle\n  is         a stem, a form of one or a name\n  kept in    the store\n"],
                 ["Poodle", "poodle\n  is         a name of the texts\n  kept in    the store\n"], ["located", "v locate\n  is         a kind of link the texts say\n  kept in    the store\n"],
                 ["2100000", "2100000\n  is         a figure of the texts\n  kept in    the store\n"], ["xyzzy", "no entry of the index is called xyzzy\n"]] {
     let said = try p.answer(compile_program(p), Entry(asked[0]));
@@ -1878,14 +1879,17 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   var sphere_of: Map<String, String> = map();   // a sphere's number, by its label
   var inside_of: Map<String, String> = map();   // the spheres the space links it into
   var spheres = 0;
+  var called: Map<List<String>, Int> = map();   // the spheres of a drawing: each is called what no other of its kind in the same is
   for line in lines(drawn) {
     let fs = split(line, "\t");
     if (fs[0] == "sphere") {
       spheres += 1;
+      called[[fs[2], fs[3], fs[6]]] = spheres;
       sphere_of[fs[3]] = fs[1];
       inside_of[fs[3]] = fs[6];
     }
   }
+  check("space: each sphere is drawn once", len(called) == spheres, drawn);
   check("space: a sphere lies inside what holds it, by the space's links",
         has(sphere_of, "mammal") && has(sphere_of, "animal") && contains(split(inside_of["mammal"], ","), sphere_of["animal"]), drawn);
   check("space: a name that holds nothing lies in the sphere of what holds it",
