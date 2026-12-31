@@ -218,6 +218,11 @@
 - "Try the short pause" (settled as: a thread of Conforma's that has waited for most of a millisecond pauses between looks, a millisecond at
   most, still by spin-wait and compare-exchange alone; so a waiting `serve` takes 2 to 3% of one processor, not all of them. Questions are
   no faster for it, and one asked after a rest takes 0.7 ms more)
+- "How we can make conforma and meaning actually one and all is programming language for synaptic", then "Go ahead with one repository
+  svr-net/synaptic, then read_into" (settled as: both projects go on in svr-net/synaptic, joined with their histories, with one build, one
+  version, one release and one website, and its `CLAUDE.md` is the one that is kept up from here on. Reading a text is a call of the
+  language there, `read_into(S, path)`, with the reader that was here. This replaces the border with Conforma agreed below. Nothing more is
+  developed in this repository)
 
 The specification these add up to, as confirmed with the owner:
 
